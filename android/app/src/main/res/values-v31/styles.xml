@@ -3,10 +3,11 @@
     <!-- Android 12+（API 31）系统强制使用 SplashScreen API，values/styles.xml 的
          windowBackground 在此版本上不决定启动画面，必须单独配置。
 
-         ★ 图标放在系统圆形遮罩内（已确认可接受）：
-           windowSplashScreenAnimatedIcon 会被系统裁进直径 192dp 的圆。画布取
-           288dp、group scale 0.72（内容高 ≈141dp），对角最远点距圆心 91.1dp，
-           动画峰值 92.2dp —— 圆半径 96dp，尖角不会被切。
+         ★ 图标用静态 vector，不用 AVD：
+           部分 ROM 不解析 animated-vector 形式的启动图标，会静默回退到应用
+           图标 —— 用户看到的就是一块白色直角方块（adaptive icon 的 #FFFFFF
+           未经 mask 渲染）。改用静态 drawable 换成各 ROM 都支持的路径。
+           画布 108dp、内容内切 108dp 圆，见 drawable/splash_system_icon.xml。
 
          ★ 为什么系统阶段固定 mint 配色：
            这段启动画面由系统在应用进程启动_之前_绘制，读不到 SharedPreferences
@@ -15,8 +16,9 @@
            见 lib/app_lifecycle/splash/）。
 
          ★ windowSplashScreenIconBackgroundColor：
-           不写时系统会给非 adaptive 的启动图标垫一层白色圆底，浅色主题下就是
-           启动页正中一块白斑。这里与启动底色取同值，等于让它不可见。
+           不写时系统会给启动图标垫一层白色圆底，浅色主题下就是启动页正中
+           一块白斑。这里与启动底色取同值，等于让它不可见 —— 即便某条 ROM
+           路径回退到 adaptive 应用图标，垫底也与窗口底同色。
 
          ★ 状态栏/导航栏：
            平台主题默认的 statusBarColor 是 colorPrimaryDark（#AAAAAA 一类灰），
@@ -27,8 +29,7 @@
     <style name="LaunchTheme" parent="@android:style/Theme.Light.NoTitleBar">
         <item name="android:windowBackground">@color/splash_background</item>
         <item name="android:windowSplashScreenBackground">@color/splash_background</item>
-        <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash_icon_animated</item>
-        <item name="android:windowSplashScreenAnimationDuration">900</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash_system_icon</item>
         <item name="android:windowSplashScreenIconBackgroundColor">@color/splash_background</item>
         <item name="android:statusBarColor">@color/splash_background</item>
         <item name="android:navigationBarColor">@color/splash_background</item>

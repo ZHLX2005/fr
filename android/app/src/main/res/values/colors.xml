@@ -1,6 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="ic_launcher_background">#FFFFFF</color>
+    <!-- 桌面图标底色。
+         ★ 为什么不取纯白：冷启动时系统（以及 ColorOS / HyperOS 一类 ROM 的
+           图标放大过渡）会把 adaptive icon 的完整 108dp 画布未经 mask 地贴在
+           启动窗上方，纯白 background 就是一块扎眼的直角白卡。取启动底色后，
+           这块「卡」与窗口底连成一片，只剩一颗豆荚浮在中间。
+         该色与 splash_background 相同，但刻意不引用同一个 color 名：启动底色
+         属于启动画面的语义，本项属于品牌图标，将来改一处不应牵动另一处。 -->
+    <color name="ic_launcher_background">#FAF8F3</color>
 
     <!-- 系统 SplashScreen 底色（Android 12+）。
          这段启动画面由系统在应用进程启动_之前_绘制，读不到 SharedPreferences
