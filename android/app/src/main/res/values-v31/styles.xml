@@ -7,7 +7,8 @@
            部分 ROM 不解析 animated-vector 形式的启动图标，会静默回退到应用
            图标 —— 用户看到的就是一块白色直角方块（adaptive icon 的 #FFFFFF
            未经 mask 渲染）。改用静态 drawable 换成各 ROM 都支持的路径。
-           画布 108dp、内容内切 108dp 圆，见 drawable/splash_system_icon.xml。
+           画布 288dp、内容高 141dp（落在 192dp 可见圆内），见
+           drawable/splash_system_icon.xml。
 
          ★ 为什么系统阶段固定 mint 配色：
            这段启动画面由系统在应用进程启动_之前_绘制，读不到 SharedPreferences

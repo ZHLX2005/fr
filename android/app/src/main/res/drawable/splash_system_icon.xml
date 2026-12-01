@@ -3,13 +3,16 @@
      不参与主题选择：系统在应用进程启动前就绘制了它，读不到 SharedPreferences，
      固定用默认主题 zen 的 mint 配色。
 
-     ★ 画布为什么是 108dp（而不是 288dp）：
-       AOSP 的 SplashScreenView 把 `windowSplashScreenAnimatedIcon` 统一缩放进
-       一个 108dp 的方框里，与图标自身的 intrinsic 尺寸无关 —— 图形在 viewport
-       里占多大比例，显示出来就是多大。此前画布取 288dp、内容占 viewport 49%，
-       落到 108dp 方框里只剩 53dp 的豆荚，看起来像个误入的小图标。
-       这里改成「画布 108dp + 内容刚好内切于 108dp 圆」：内容对角半径 54dp，
-       等于系统可见圆半径，既能撑满又不被圆形遮罩切到尖角。
+     ★ 画布为什么是 288dp：
+       系统（SplashScreenView）把 `windowSplashScreenAnimatedIcon` 放进一个
+       288dp 的图标区域里，并按「内容占 intrinsic 的比例」等比呈现 —— 与
+       intrinsic 的具体数值无关，比例才是尺寸。上一版误按 108dp 画布设计，
+       同一份内容占 intrinsic 的比例从 45.6% 涨到 77%，放大到 288dp 区域后
+       豆荚撑到屏宽 45%（实测截图 570/1260 px，高宽比 0.931 = 原稿 bbox），
+       比 Flutter 首帧的 141dp 大出近六成。
+       288dp 画布 × scale 0.72 → 内容高 141dp、宽 131dp，落在 192dp 可见圆内
+       （对角半径 91.1dp < 96dp），与 lib/app_lifecycle/splash/ 的 artSize 同尺寸，
+       系统 → Flutter 交接不再有缩放跳变。
 
      ★ 为什么不用 animated-vector：
        部分 ROM（ColorOS / HyperOS 一类）不解析 AVD 形式的启动图标，会静默回退
@@ -18,19 +21,19 @@
        各 ROM 都支持的路径，稳定性优先。动效由 Flutter 首帧的全屏动画承担
        （lib/app_lifecycle/splash/），系统这段只负责「别闪、别白卡」。
 
-     结构：外层 group（几何变换，scale 1.138）> group name="bounce" > 内容。
+     结构：外层 group（几何变换，scale 0.72）> group name="bounce" > 内容。
      splash_icon_animated.xml 仍引用本文件，需要时可重新启用动效。 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp"
-    android:height="108dp"
+    android:width="288dp"
+    android:height="288dp"
     android:viewportWidth="448"
     android:viewportHeight="448">
 
     <group
         android:pivotX="224"
         android:pivotY="224"
-        android:scaleX="1.138"
-        android:scaleY="1.138">
+        android:scaleX="0.72"
+        android:scaleY="0.72">
 
         <group
             android:name="bounce"

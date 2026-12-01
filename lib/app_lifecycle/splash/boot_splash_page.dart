@@ -12,11 +12,9 @@
 //   所以「原生启动窗口 → Flutter 启动页」两次交接都是零色差。
 //
 // 尺寸衔接：
-//   系统阶段（Android 12+ 的 SplashScreenView）会把启动图标统一缩进一个 108dp
-//   的方框，与图标自身的 intrinsic 尺寸无关 —— splash_system_icon 的内容在那里
-//   实际只有约 84dp。本页是全屏构图，不受这个方框约束，取 141dp 让动效更有
-//   主角感；交接时因此会有一次约 1.7 倍的放大，作为「动效登场」接受。
-//   画布尺寸按内容反算、而不是写死屏宽比例，保证不同屏宽上都是同一个物理尺寸。
+//   画布尺寸按「内容 = 系统图标的 141dp」反算，而不是写死屏宽比例。系统那边
+//   （splash_system_icon，288dp 画布 × 0.72）与这里是同一个物理尺寸，交接只差
+//   「遮罩消失 + 换配色」，logo 不会在首帧忽然变大或变小。
 //   弹跳动效由 PeaPodSplashArt 自己承担，本页不再叠入场缩放。
 
 import 'package:flutter/material.dart';
@@ -30,10 +28,8 @@ import 'splash_palette.dart';
 class BootSplashPage extends ConsumerWidget {
   const BootSplashPage({super.key});
 
-  /// Flutter 层豆荚的内容边长（dp）。
-  ///
-  /// 系统阶段的 splash_system_icon 内容约 84dp（被系统 108dp 方框压小），
-  /// 本页取 141dp —— 全屏构图下更有存在感，也是各主题下 artSize 的统一基准。
+  /// Flutter 层豆荚的内容边长（dp），与系统阶段 splash_system_icon 的内容
+  /// 高 141dp 同值（288dp 画布 × 0.72 缩放 × bbox 比例 305.1/448）。
   static const double _contentSize = 141;
 
   @override
