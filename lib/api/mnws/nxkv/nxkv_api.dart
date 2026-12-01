@@ -171,6 +171,20 @@ class NxKvApi extends MnWsAppClient {
   /// **不在这里拆信封**：`{ok, data}` 的拆解由生成物统一做（唯一一份），
   /// 这里只负责把「回的不是 JSON」变成说得清的错误 —— 桥在应用掉线时回的是
   /// 一段 HTML/纯文本，直接丢给生成物只会得到「data 不是对象」这种废话。
+  /// 面板包（`nx_kv_lab`）的 `NxKvHost.transport` 入口。
+  ///
+  /// 与 [bind] 内部完全同一个闭包，只是把「发一次请求、拿完整信封」直接交出去：
+  /// 面板包自己构造生成客户端，宿主不必重复实现编码、鉴权与应用前缀。
+  /// 包那边的 `NxKvTransport` 与这里同形（method/path/query/body → 信封 JSON）。
+  Future<Object?> sendRaw(
+    MnWsEndpoint endpoint,
+    String method,
+    String path,
+    Map<String, String> query,
+    Object? body,
+  ) =>
+      _send(endpoint, method, path, query, body);
+
   Future<dynamic> _send(
     MnWsEndpoint endpoint,
     String method,

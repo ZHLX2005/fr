@@ -32,7 +32,7 @@ jobs:
         # 其余依赖按 pubspec.lock 钉住。
         run: |
           flutter pub get
-          flutter pub upgrade nx_kv_client
+          flutter pub upgrade nx_kv_client nx_kv_lab
 
       - name: Build Flutter web
         run: flutter build web --release --pwa-strategy=none

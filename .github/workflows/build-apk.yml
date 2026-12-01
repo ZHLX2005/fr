@@ -42,7 +42,7 @@ jobs:
         # pubspec.lock 钉住，保证构建可复现；lock 里那条只是 IDE/本地的初始值。
         run: |
           flutter pub get
-          flutter pub upgrade nx_kv_client
+          flutter pub upgrade nx_kv_client nx_kv_lab
 
       - name: Generate code
         run: dart run build_runner build --delete-conflicting-outputs

@@ -55,6 +55,7 @@ import 'demos/xiangqi_lua_demo.dart';
 import 'demos/sudoku_lua/sudoku_demo.dart' show registerSudokuLuaDemo;
 import 'demos/remotetype_demo.dart' show registerRemoteTypeDemo;
 import 'demos/mnws/mnws_demo.dart' show registerMnWsDemo;
+import 'demos/mnws/nxkv_lab/nxkv_lab_demo.dart' show registerNxKvLabDemo;
 import 'demos/auth_login_demo.dart';
 import 'demos/ai_gallery_demo.dart';
 import 'demos/notification_pull/notification_pull_demo.dart';
@@ -115,6 +116,7 @@ void registerAllDemos() {
   registerSudokuLuaDemo();
   registerRemoteTypeDemo();
   registerMnWsDemo();
+  registerNxKvLabDemo();
   registerAiGalleryDemo();
   registerNotificationPullDemo();
 }

@@ -178,8 +178,10 @@ dependencies:
   #     （含 built_collection 5→6）。CI 里无所谓 —— 它不提交 lock。
   #   - pubspec.lock 里那条因此只是本地/IDE 的初始快照，会随时更新，不必吝惜。
   #
-  # 面板 UI 也随 nx_kv_lab 走同一个版本号；将来接 panel 时加一行即可：
-  #     nx_kv_lab: ^1.76.0
+  # 面板 UI：整页由包提供（客户端 + 会话编排 + UI 全在包里），fr 只实现 NxKvHost
+  # （transport + 称呼），见 lib/lab/demos/mnws/nxkv_lab/。
+  # 版本与本行上方同一个口径：每次构建 upgrade 到范围内最新，本文件不用再改。
+  nx_kv_lab: ^1.76.6
   nx_kv_client: ^1.76.0
 
 dev_dependencies:
