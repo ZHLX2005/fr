@@ -19,6 +19,7 @@
 //   弹跳动效由 PeaPodSplashArt 自己承担，本页不再叠入场缩放。
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/theme/state/theme_provider.dart';
@@ -36,19 +37,38 @@ class BootSplashPage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final mode = ref.watch(themeNotifierProvider);
     final palette = SplashPalette.of(mode);
-    final surface = Theme.of(context).colorScheme.surface;
+    final scheme = Theme.of(context).colorScheme;
+    final surface = scheme.surface;
 
     // ≈270.8dp 画布 → 内容 141dp，与系统图标同尺寸；clamp 仅防御极端屏幕
     final artSize = (_systemIconContent / PeaPodSplashArt.contentRatio)
         .clamp(240.0, 300.0);
 
-    return ColoredBox(
-      color: surface,
-      child: Center(
-        child: PeaPodSplashArt(
-          key: ValueKey(mode),
-          palette: palette,
-          size: artSize,
+    // 状态栏/导航栏与底色同色：原生 LaunchTheme 已按主题设过一遍，这里是同一套
+    // 取值再声明一次 —— Android 15 起 window.statusBarColor 被强制忽略，
+    // 系统栏透明、由本层底色透出；提前声明可保证两种情况观感一致，也保证用户
+    // 在启动页期间切换主题时状态栏跟着变。
+    final isDark = scheme.brightness == Brightness.dark;
+    final iconBrightness = isDark ? Brightness.light : Brightness.dark;
+    final overlay = SystemUiOverlayStyle(
+      statusBarColor: surface,
+      statusBarIconBrightness: iconBrightness,
+      statusBarBrightness: isDark ? Brightness.dark : Brightness.light,
+      systemNavigationBarColor: surface,
+      systemNavigationBarIconBrightness: iconBrightness,
+      systemNavigationBarDividerColor: surface,
+    );
+
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: overlay,
+      child: ColoredBox(
+        color: surface,
+        child: Center(
+          child: PeaPodSplashArt(
+            key: ValueKey(mode),
+            palette: palette,
+            size: artSize,
+          ),
         ),
       ),
     );

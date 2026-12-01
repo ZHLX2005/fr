@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 中性启动背景（浅色/深色共用，底色由 @color/splash_background 按夜间限定符取值）。
+
+     为什么是一张「底色 + 图标」的 layer-list，而不是纯色：
+       Android 11 及以下的 starting window（以及不少 ROM 的启动过渡）在
+       windowBackground 只是纯色时，会自动把 launcher icon 画在正中 —— 桌面
+       adaptive icon 的白底 + 原稿配色豆荚，于是用户先看到「米色底 + 白色方块
+       小图标」，然后才跳到真正的启动画面。
+       把图标直接画进 windowBackground 后，preview 阶段显示的就是本 App 的
+       启动构图（中性底 + mint 豆荚，内容 141dp），与 Android 12+ 的系统启动页
+       以及 Flutter 首帧同尺寸，三段交接只剩「底色/配色变化」，不再有额外的
+       白色卡片和尺寸跳变。
+
+     尺寸：画布 271dp → 内容 141dp（与 splash_bg_<theme>.xml、splash_system_icon
+     以及 Flutter 的 artSize 一致）。 -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@color/splash_background" />
+    <item
+        android:width="271dp"
+        android:height="271dp"
+        android:drawable="@drawable/splash_peapod_mint"
+        android:gravity="center" />
+</layer-list>

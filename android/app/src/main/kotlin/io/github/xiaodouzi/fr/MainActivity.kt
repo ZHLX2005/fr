@@ -57,47 +57,108 @@ class MainActivity : FlutterActivity() {
         //   FlutterActivity.onCreate 第一行会 switchLaunchThemeForNormalTheme()，
         //   把 manifest 的 LaunchTheme 换成 NormalTheme，onCreate 之前 setTheme 会被覆盖。
         //   这里直接换 window 背景 drawable，绕开 theme 切换，效果等价且更可控。
-        applyThemedSplashBackground()
+        applyThemedSplash()
     }
 
     /**
-     * 按用户在上次会话里选中的主题，替换启动窗口背景（主题底色 + 对应配色豆荚）。
+     * 按用户在上次会话里选中的主题，把启动窗口的背景与系统栏一起换成该主题配色。
      *
      * 为什么能读到：主题持久化在 shared_preferences 的 legacy 后端，落盘位置是
      * `shared_prefs/FlutterSharedPreferences.xml`，键名带 `flutter.` 前缀。
      * SharedPreferencesAsync（DataStore 后端）不适用，本工程 TopicNotifier 用的是
      * `SharedPreferences.getInstance()`，故可直接读。
-     * 读不到（首启 / 插件将来换后端 / IO 异常）时保持 manifest 的中性底色，不影响启动。
+     * 读不到（首启 / 插件将来换后端 / IO 异常）时保持 manifest 的中性色，不影响启动。
+     *
+     * ★ 系统栏必须一起换：
+     *   平台主题的 statusBarColor 默认取 colorPrimaryDark（#AAAAAA 一类灰），
+     *   不显式给色的话启动时状态栏是一条灰带，用户看到的「开屏没有全屏」就是它。
+     *   这里取与该主题 surface 完全相同的值，状态栏、导航栏与窗口底连成一片。
      *
      * 局限：Android 12+ 的系统启动页（SplashScreen API）由系统进程在应用进程启动前
-     * 绘制，读不到应用数据，因此仍走 values-v31 的中性底色；本方法在这段之后生效。
+     * 绘制，读不到应用数据，因此仍走 values-v31 的中性底 + 中性系统栏；本方法在这段
+     * 之后生效。
      */
-    private fun applyThemedSplashBackground() {
-        val drawableRes = try {
-            themedSplashDrawableRes()
-        } catch (e: Throwable) {
-            android.util.Log.w("MainActivity", "读取主题失败，沿用中性启动底色: ${e.message}")
-            return
-        }
+    private fun applyThemedSplash() {
+        val mode = readThemeMode()
+
         try {
-            window?.setBackgroundDrawable(getDrawable(drawableRes))
+            window?.setBackgroundDrawable(getDrawable(themedSplashDrawableRes(mode)))
         } catch (e: Throwable) {
             android.util.Log.w("MainActivity", "设置启动背景失败: ${e.message}")
         }
+
+        try {
+            val surface = getColor(surfaceColorRes(mode))
+            window?.statusBarColor = surface
+            window?.navigationBarColor = surface
+            setLightSystemBars(isLightColor(surface))
+        } catch (e: Throwable) {
+            android.util.Log.w("MainActivity", "设置系统栏配色失败: ${e.message}")
+        }
     }
 
-    private fun themedSplashDrawableRes(): Int {
-        val prefs = getSharedPreferences(FLUTTER_PREFS_NAME, Context.MODE_PRIVATE)
-        return when (prefs.getString(FLUTTER_THEME_KEY, null)) {
-            "rose" -> R.drawable.splash_bg_rose
-            "lemon" -> R.drawable.splash_bg_lemon
-            "cobalt" -> R.drawable.splash_bg_cobalt
-            "ink" -> R.drawable.splash_bg_ink
-            "purple" -> R.drawable.splash_bg_purple
-            "dark" -> R.drawable.splash_bg_dark
-            // "zen" 或首次启动（尚未写入偏好）：ThemeNotifier 的默认值就是 zen
-            else -> R.drawable.splash_bg_zen
+    private fun readThemeMode(): String? = try {
+        getSharedPreferences(FLUTTER_PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(FLUTTER_THEME_KEY, null)
+    } catch (e: Throwable) {
+        android.util.Log.w("MainActivity", "读取主题失败，沿用中性启动配色: ${e.message}")
+        null
+    }
+
+    private fun themedSplashDrawableRes(mode: String?): Int = when (mode) {
+        "rose" -> R.drawable.splash_bg_rose
+        "lemon" -> R.drawable.splash_bg_lemon
+        "cobalt" -> R.drawable.splash_bg_cobalt
+        "ink" -> R.drawable.splash_bg_ink
+        "purple" -> R.drawable.splash_bg_purple
+        "dark" -> R.drawable.splash_bg_dark
+        // "zen" 或首次启动（尚未写入偏好）：ThemeNotifier 的默认值就是 zen
+        else -> R.drawable.splash_bg_zen
+    }
+
+    /** 与 themedSplashDrawableRes 一一对应：同一主题的 surface 纯色。 */
+    private fun surfaceColorRes(mode: String?): Int = when (mode) {
+        "rose" -> R.color.splash_bg_rose
+        "lemon" -> R.color.splash_bg_lemon
+        "cobalt" -> R.color.splash_bg_cobalt
+        "ink" -> R.color.splash_bg_ink
+        "purple" -> R.color.splash_bg_purple
+        "dark" -> R.color.splash_bg_dark
+        else -> R.color.splash_bg_zen
+    }
+
+    /** 系统栏图标用深色还是浅色：按 WCAG 相对亮度判定（阈值 0.5）。 */
+    private fun isLightColor(color: Int): Boolean {
+        fun channel(c: Int): Double {
+            val v = (c and 0xFF) / 255.0
+            return if (v <= 0.03928) v / 12.92 else Math.pow((v + 0.055) / 1.055, 2.4)
         }
+        val luminance = 0.2126 * channel(color shr 16) +
+            0.7152 * channel(color shr 8) +
+            0.0722 * channel(color)
+        return luminance > 0.5
+    }
+
+    /**
+     * 只切 systemUiVisibility 的图标亮度位，不动布局位 —— 避免影响 Flutter 的
+     * edge-to-edge 行为。Flutter 首帧后由 Dart 侧的 SystemUiOverlayStyle 接管。
+     */
+    private fun setLightSystemBars(light: Boolean) {
+        val decor = window?.decorView ?: return
+        var flags = decor.systemUiVisibility
+        flags = if (light) {
+            flags or android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+        } else {
+            flags and android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR.inv()
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            flags = if (light) {
+                flags or android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+            } else {
+                flags and android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR.inv()
+            }
+        }
+        decor.systemUiVisibility = flags
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {

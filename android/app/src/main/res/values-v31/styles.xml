@@ -5,14 +5,22 @@
 
          ★ 图标放在系统圆形遮罩内（已确认可接受）：
            windowSplashScreenAnimatedIcon 会被系统裁进直径 192dp 的圆。画布取
-           288dp、内容 153dp，对角最远点半径 75.4dp —— 圆半径 96dp，留 21%
-           余量，豆荚两端的尖角不会被切。
+           288dp、group scale 0.72（内容高 ≈141dp），对角最远点距圆心 91.1dp，
+           动画峰值 92.2dp —— 圆半径 96dp，尖角不会被切。
 
          ★ 为什么系统阶段固定 mint 配色：
            这段启动画面由系统在应用进程启动_之前_绘制，读不到 SharedPreferences
            里的 app_theme_mode，无法按主题改色。固定用默认主题（zen）的 mint
            配色；其余主题用户在 Flutter 首帧看到自己的配色接管（全屏、无遮罩，
            见 lib/app_lifecycle/splash/）。
+
+         ★ windowSplashScreenIconBackgroundColor：
+           不写时系统会给非 adaptive 的启动图标垫一层白色圆底，浅色主题下就是
+           启动页正中一块白斑。这里与启动底色取同值，等于让它不可见。
+
+         ★ 状态栏/导航栏：
+           平台主题默认的 statusBarColor 是 colorPrimaryDark（#AAAAAA 一类灰），
+           启动时顶部会出现一条灰带。显式给成启动底色，系统阶段就是真正的全屏。
 
          注意：版本限定符优先于 night，深色版本见 values-night-v31/styles.xml，
          两处需同步修改。 -->
@@ -21,5 +29,9 @@
         <item name="android:windowSplashScreenBackground">@color/splash_background</item>
         <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash_icon_animated</item>
         <item name="android:windowSplashScreenAnimationDuration">900</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">@color/splash_background</item>
+        <item name="android:statusBarColor">@color/splash_background</item>
+        <item name="android:navigationBarColor">@color/splash_background</item>
+        <item name="android:windowLightStatusBar">true</item>
     </style>
 </resources>

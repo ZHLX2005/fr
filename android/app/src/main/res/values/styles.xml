@@ -1,39 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- manifest 里声明的启动主题。
-         · Android 12+：该阶段被系统 SplashScreen 接管，只看 values-v31/styles.xml。
-         · Android 11 及以下：这里是进程启动到 MainActivity.onCreate 之间的窗口背景，
-           只给中性纯色（无图标），随后由 MainActivity 按用户主题切换为
-           LaunchTheme_Zen / _Rose / ... 之一。中性色与各主题 surface 差 ≤ 8/255，
-           所以这次换肤不可见，观感是「底色上浮出图标」。 -->
+         · Android 12+：该阶段由系统 SplashScreen 接管，看 values-v31/styles.xml。
+         · Android 11 及以下：这里是进程启动到 MainActivity.onCreate 之间的窗口
+           preview。★ 必须是「底色 + 图标」的 layer-list：只给纯色时，系统会把
+           launcher icon（白底 adaptive icon）画在正中，形成一段与本 App 无关的
+           白色卡片动画。图标用中性 mint（系统阶段读不到用户主题）。
+         · 状态栏/导航栏显式给色：不写会落到平台主题的 colorPrimaryDark
+           （#AAAAAA 一类灰），启动时顶部出现一条灰带，破坏全屏观感。 -->
     <style name="LaunchTheme" parent="@android:style/Theme.Light.NoTitleBar">
-        <item name="android:windowBackground">@color/splash_background</item>
-    </style>
-
-    <!-- ===== 主题化启动窗口（7 套，1:1 对应 AppThemeMode） =====
-         由 MainActivity.onCreate 读 SharedPreferences 后 setTheme 选中。
-         底色 = 该主题 surface，图标 = 对应配色方案（drawable/splash_bg_*.xml）。
-         深色主题显式走 _Purple / _Dark，因此系统深浅色设置不会污染用户已选主题。 -->
-    <style name="LaunchTheme_Zen" parent="@android:style/Theme.Light.NoTitleBar">
-        <item name="android:windowBackground">@drawable/splash_bg_zen</item>
-    </style>
-    <style name="LaunchTheme_Rose" parent="@android:style/Theme.Light.NoTitleBar">
-        <item name="android:windowBackground">@drawable/splash_bg_rose</item>
-    </style>
-    <style name="LaunchTheme_Lemon" parent="@android:style/Theme.Light.NoTitleBar">
-        <item name="android:windowBackground">@drawable/splash_bg_lemon</item>
-    </style>
-    <style name="LaunchTheme_Cobalt" parent="@android:style/Theme.Light.NoTitleBar">
-        <item name="android:windowBackground">@drawable/splash_bg_cobalt</item>
-    </style>
-    <style name="LaunchTheme_Ink" parent="@android:style/Theme.Light.NoTitleBar">
-        <item name="android:windowBackground">@drawable/splash_bg_ink</item>
-    </style>
-    <style name="LaunchTheme_Purple" parent="@android:style/Theme.Black.NoTitleBar">
-        <item name="android:windowBackground">@drawable/splash_bg_purple</item>
-    </style>
-    <style name="LaunchTheme_Dark" parent="@android:style/Theme.Black.NoTitleBar">
-        <item name="android:windowBackground">@drawable/splash_bg_dark</item>
+        <item name="android:windowBackground">@drawable/splash_bg_neutral</item>
+        <item name="android:statusBarColor">@color/splash_background</item>
+        <item name="android:navigationBarColor">@color/splash_background</item>
+        <item name="android:windowLightStatusBar">true</item>
     </style>
 
     <!-- Theme applied to the Android Window as soon as the process has started.
@@ -41,16 +20,21 @@
          Flutter UI initializes, as well as behind your Flutter UI while its
          running.
 
-         This Theme is only used starting with V2 of Flutter's Android embedding. -->
+         This Theme is only used starting with V2 of Flutter's Android embedding.
+
+         底色用纯色而非带图标的 layer-list：Flutter 视图若某帧透明，露出的应该
+         是底色，不能是上一次的图标残影。真正的主题化背景由 MainActivity 的
+         setBackgroundDrawable 覆盖。 -->
     <style name="NormalTheme" parent="@android:style/Theme.Light.NoTitleBar">
-        <!-- 与启动底色同色：Flutter 首帧绘制之前露出的窗口底色不再是纯白，
-             避免「启动图 → 白底 → 首帧」两段闪变。 -->
         <item name="android:windowBackground">@color/splash_background</item>
+        <item name="android:statusBarColor">@color/splash_background</item>
+        <item name="android:navigationBarColor">@color/splash_background</item>
+        <item name="android:windowLightStatusBar">true</item>
     </style>
 
     <!--
         课表单元格统一样式
-        ─────────────────
+         ─────────────────
         - 三行排版：课程名(2 行 × 4 字) + 地点(1 行)，由 Kotlin 端用 \n 拼好
         - 标题 > 8 字会被 Kotlin 端截断为 7 字 + … 后再切两行
         - autoSize 范围 7~11sp，三行 Chinese 约 8sp 时 ~45dp 宽可容 4 字/行
