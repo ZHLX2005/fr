@@ -1043,19 +1043,17 @@ packages:
   nx_kv_client:
     dependency: "direct main"
     description:
-      name: nx_kv_client
-      sha256: e7e8cb6170b544716a435eb9d6fad917eedfbc3e0f1fa7fc285b1434074e1e49
-      url: "https://pub.flutter-io.cn"
-    source: hosted
-    version: "1.76.6"
+      path: "../nx-kv/contract/dart"
+      relative: true
+    source: path
+    version: "0.78.1"
   nx_kv_lab:
     dependency: "direct main"
     description:
-      name: nx_kv_lab
-      sha256: b634e6cd4b3a044553951264e943bdb2b6ac68856aea57290caeb9d02446bd77
-      url: "https://pub.flutter-io.cn"
-    source: hosted
-    version: "1.76.6"
+      path: "../nx-kv/packages/nx_kv_lab"
+      relative: true
+    source: path
+    version: "0.1.0"
   objective_c:
     dependency: transitive
     description:

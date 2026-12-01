@@ -10,10 +10,10 @@
 ///       mnws_service           编排（登录态 → 业务令牌 → 目录 / 请求）
 ///       mnws_providers         DI 装配
 ///       mnws_app_client        被代理应用的接口客户端基类
-///       <应用>/                ← 子目录：这个应用的**非 UI 全部**
+///       <应用>/                ← 子目录：这个应用的**非 UI 部分**
 ///                                 · 接口客户端（nxkv_api / nxnx_api）
-///                                 · 状态编排（nxkv_controller）
-///                                 · 协议数据的解析（nxkv_md：正文的 frontmatter / 轮次）
+///                                 · nx-kv 只剩「怎么发一次请求」：模型、编排、
+///                                   正文解析、组树都随 `nx_kv_lab` 走
 ///
 ///     lib/lab/demos/mnws/      ← 提供应用的 UI
 ///       mnws_home_page         首页：哪几台电脑接上来了，每台上跑着什么

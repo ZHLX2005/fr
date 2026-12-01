@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../../api/mnws/mnws.dart';
-import 'nxkv/nxkv_page.dart';
+import 'nxkv_lab/nxkv_panel.dart';
 import 'nxnx/nxnx_page.dart';
 
 // `MnWsAppTarget`（哪台 PC 上的哪个应用）在 `api/mnws/mnws_models.dart` ——
@@ -56,8 +56,9 @@ const List<MnWsAppView> kMnWsAppViews = <MnWsAppView>[
 Widget _nxNxBuilder(BuildContext context, MnWsAppTarget target) =>
     NxNxPage(target: target);
 
+/// nx-kv 的整页来自 `nx_kv_lab`（fr 只注入 transport、称呼、选图）。
 Widget _nxKvBuilder(BuildContext context, MnWsAppTarget target) =>
-    NxKvPage(target: target);
+    NxKvPanelPage(target: target);
 
 /// 按路由标识找应用；**找不到返回 null** —— 那说明 fr 不认得它，
 /// 得走通用请求台，而不是假装认得。

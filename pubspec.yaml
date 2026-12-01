@@ -179,10 +179,13 @@ dependencies:
   #   - pubspec.lock 里那条因此只是本地/IDE 的初始快照，会随时更新，不必吝惜。
   #
   # 面板 UI：整页由包提供（客户端 + 会话编排 + UI 全在包里），fr 只实现 NxKvHost
-  # （transport + 称呼），见 lib/lab/demos/mnws/nxkv_lab/。
+  # （transport + 称呼 + 选图），见 lib/lab/demos/mnws/nxkv_lab/。
   # 版本与本行上方同一个口径：每次构建 upgrade 到范围内最新，本文件不用再改。
-  nx_kv_lab: ^1.76.6
-  nx_kv_client: ^1.76.0
+  #
+  # 下界写 1.76.9 而不是更小：这一版才把 board.list / file.upload 写进契约
+  # （组树与插图依赖它），解析到更早的版本会编译不过。
+  nx_kv_lab: ^1.76.9
+  nx_kv_client: ^1.76.9
 
 dev_dependencies:
   flutter_test:

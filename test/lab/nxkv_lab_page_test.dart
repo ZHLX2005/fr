@@ -35,6 +35,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('fr · 本机 · 0.77.0'), findsOneWidget);
+    // 侧栏有两层：项目组（移动端）与项目（工程 A）
+    expect(find.text('移动端'), findsOneWidget);
     expect(find.text('工程 A'), findsWidgets);
 
     await tester.tap(find.text('修一下登录'));
@@ -42,6 +44,25 @@ void main() {
 
     expect(find.text('#42'), findsOneWidget);
     expect(find.textContaining('复现步骤'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('点项目组进的是组自己的清单（不是成员清单）', (tester) async {
+    tester.view.physicalSize = const Size(1200, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(MaterialApp(
+      theme: ThemeData(useMaterial3: true),
+      home: NxKvLabPage(host: FrNxKvHost(api: _SpyApi(), endpoint: _endpoint(), label: 'fr · 本机')),
+    ));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('移动端'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('组里的活'), findsOneWidget, reason: '组页列的是组任务');
+    expect(find.text('在组里新建'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }
@@ -90,7 +111,7 @@ class _SpyApi extends NxKvApi {
               'claimed': 0,
               'done': 3,
               'total': 4,
-              'repo': {'name': 'acme', 'key': 'github.com/acme/app'},
+              'repo': {'name': '工程 A', 'key': 'github.com/acme/app'},
             },
           ],
           'waiting': 1,
@@ -100,6 +121,48 @@ class _SpyApi extends NxKvApi {
             'maxSec': 1800,
             'ackPromptList': const [],
           },
+        });
+      case '/api/boards':
+        return _ok({
+          'boards': [
+            {
+              'id': 'b_1',
+              'key': 'group/mobile',
+              'name': '移动端',
+              'desc': '手机上的活',
+              'repos': [
+                {'key': 'github.com/acme/app', 'name': '工程 A'},
+              ],
+            },
+          ],
+        });
+      case '/api/localtasks/boardtasks':
+        return _ok({
+          'boards': [
+            {
+              'id': 'b_1',
+              'key': 'group/mobile',
+              'name': '移动端',
+              'pending': 1,
+              'total': 1,
+              'tasks': [
+                {
+                  'id': 7,
+                  'status': 'pending',
+                  'title': '组里的活',
+                  'round': 1,
+                  'ready': true,
+                  'project': '工程 A',
+                  'topicKey': 'github.com/acme/app',
+                  'createdAt': '2026-11-30T09:00:00Z',
+                  'consumedAt': '',
+                  'completedAt': '',
+                  'claimedByName': '',
+                  'roundSummary': '',
+                },
+              ],
+            },
+          ],
         });
       case '/api/localtasks/tasks':
         return _ok({
