@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 口袋豆荚启动图 · creamorange 配色（源自 temp/splash_svg/pea_pod_splash_*.svg）
+     几何：viewport 448 / 画布 192dp / group scale 0.7647。
+     位置沿用原稿：设计稿把 bbox 摆在画布偏左上 14.8/18.1 单位处，
+     使斜向豆荚的视觉重心落在画布中心；这一偏移不要"修正"，否则观感偏左下。
+     这是 Flutter 层启动页与 Android 11- 全屏窗口背景共用的图形，
+     不参与 Android 12+ 系统 SplashScreen 的圆形 mask。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="192dp"
+    android:height="192dp"
+    android:viewportWidth="448"
+    android:viewportHeight="448">
+
+    <group
+        android:pivotX="224"
+        android:pivotY="224"
+        android:scaleX="0.7647"
+        android:scaleY="0.7647">
+
+        <path
+            android:fillColor="#F7A269"
+            android:pathData="M104 328 C64 309 70 263 92 231 C111 204 145 198 169 180 C190 164 196 136 221 116 C246 95 266 94 282 73 C302 45 320 52 337 63 C348 70 345 81 331 80 C316 77 309 91 319 111 C341 151 343 192 325 233 C303 281 267 321 221 344 C179 365 129 366 104 328 Z" />
+
+        <path
+            android:fillColor="#FFFFFF"
+            android:fillAlpha="0.5"
+            android:pathData="M103 329 C127 341 161 337 190 326 C229 311 264 286 291 257 C317 228 332 190 328 153 C327 143 321 141 317 153 C307 173 293 175 274 182 C256 190 249 206 246 224 C241 244 224 242 210 250 C193 261 184 277 163 278 C143 279 129 291 123 309 C119 321 111 325 103 329 Z" />
+
+        <group>
+            <clip-path android:pathData="M104 328 C64 309 70 263 92 231 C111 204 145 198 169 180 C190 164 196 136 221 116 C246 95 266 94 282 73 C302 45 320 52 337 63 C348 70 345 81 331 80 C316 77 309 91 319 111 C341 151 343 192 325 233 C303 281 267 321 221 344 C179 365 129 366 104 328 Z" />
+
+            <path
+                android:fillColor="#F0894A"
+                android:pathData="M129,305 a36,36 0 1,0 72,0 a36,36 0 1,0 -72,0 Z" />
+            <path
+                android:fillColor="#F0894A"
+                android:pathData="M195,272 a36,36 0 1,0 72,0 a36,36 0 1,0 -72,0 Z" />
+            <path
+                android:fillColor="#F0894A"
+                android:pathData="M250,219 a34,34 0 1,0 68,0 a34,34 0 1,0 -68,0 Z" />
+
+            <group android:name="dot1">
+                <path
+                    android:fillColor="#F5877A"
+                    android:pathData="M135,305 a30,30 0 1,0 60,0 a30,30 0 1,0 -60,0 Z" />
+                <path
+                    android:fillColor="#FFFFFF"
+                    android:fillAlpha="0.8"
+                    android:pathData="M149,295 a6,6 0 1,0 12,0 a6,6 0 1,0 -12,0 Z" />
+            </group>
+
+            <group android:name="dot2">
+                <path
+                    android:fillColor="#AC9AE1"
+                    android:pathData="M201,272 a30,30 0 1,0 60,0 a30,30 0 1,0 -60,0 Z" />
+                <path
+                    android:fillColor="#FFFFFF"
+                    android:fillAlpha="0.8"
+                    android:pathData="M215,262 a6,6 0 1,0 12,0 a6,6 0 1,0 -12,0 Z" />
+            </group>
+
+            <group android:name="dot3">
+                <path
+                    android:fillColor="#7FAFF0"
+                    android:pathData="M256,219 a28,28 0 1,0 56,0 a28,28 0 1,0 -56,0 Z" />
+                <path
+                    android:fillColor="#FFFFFF"
+                    android:fillAlpha="0.8"
+                    android:pathData="M269.0,209.5 a5.5,5.5 0 1,0 11.0,0 a5.5,5.5 0 1,0 -11.0,0 Z" />
+            </group>
+
+        </group>
+    </group>
+</vector>

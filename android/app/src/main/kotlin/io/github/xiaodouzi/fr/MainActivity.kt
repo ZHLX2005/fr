@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.media.projection.MediaProjectionManager
 import android.os.Build
+import android.os.Bundle
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.github.xiaodouzi.fr.native.clock.ClockChannel
@@ -21,6 +22,14 @@ import io.github.xiaodouzi.fr.native.volume.VolumeChannel
 import io.github.xiaodouzi.fr.native.widget.WidgetChannel
 
 class MainActivity : FlutterActivity() {
+    private companion object {
+        /** shared_preferences 插件的 Android legacy 后端固定用这个文件名。 */
+        const val FLUTTER_PREFS_NAME = "FlutterSharedPreferences"
+
+        /** ThemeNotifier 的落盘键，插件会加 `flutter.` 前缀。 */
+        const val FLUTTER_THEME_KEY = "flutter.app_theme_mode"
+    }
+
     private lateinit var widgetChannel: WidgetChannel
     private lateinit var clockChannel: ClockChannel
     private lateinit var systemChannel: SystemChannel
@@ -41,6 +50,55 @@ class MainActivity : FlutterActivity() {
     // - cold start：onNewIntent 不回调，深链只能在首次 onResume 兜底一次
     // - 普通前后台切换：不得重复处理，杜绝每次回到前台都再 push 一层
     private var hasHandledInitialIntent = false
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        // ★ 必须在 super.onCreate 之后设置：
+        //   FlutterActivity.onCreate 第一行会 switchLaunchThemeForNormalTheme()，
+        //   把 manifest 的 LaunchTheme 换成 NormalTheme，onCreate 之前 setTheme 会被覆盖。
+        //   这里直接换 window 背景 drawable，绕开 theme 切换，效果等价且更可控。
+        applyThemedSplashBackground()
+    }
+
+    /**
+     * 按用户在上次会话里选中的主题，替换启动窗口背景（主题底色 + 对应配色豆荚）。
+     *
+     * 为什么能读到：主题持久化在 shared_preferences 的 legacy 后端，落盘位置是
+     * `shared_prefs/FlutterSharedPreferences.xml`，键名带 `flutter.` 前缀。
+     * SharedPreferencesAsync（DataStore 后端）不适用，本工程 TopicNotifier 用的是
+     * `SharedPreferences.getInstance()`，故可直接读。
+     * 读不到（首启 / 插件将来换后端 / IO 异常）时保持 manifest 的中性底色，不影响启动。
+     *
+     * 局限：Android 12+ 的系统启动页（SplashScreen API）由系统进程在应用进程启动前
+     * 绘制，读不到应用数据，因此仍走 values-v31 的中性底色；本方法在这段之后生效。
+     */
+    private fun applyThemedSplashBackground() {
+        val drawableRes = try {
+            themedSplashDrawableRes()
+        } catch (e: Throwable) {
+            android.util.Log.w("MainActivity", "读取主题失败，沿用中性启动底色: ${e.message}")
+            return
+        }
+        try {
+            window?.setBackgroundDrawable(getDrawable(drawableRes))
+        } catch (e: Throwable) {
+            android.util.Log.w("MainActivity", "设置启动背景失败: ${e.message}")
+        }
+    }
+
+    private fun themedSplashDrawableRes(): Int {
+        val prefs = getSharedPreferences(FLUTTER_PREFS_NAME, Context.MODE_PRIVATE)
+        return when (prefs.getString(FLUTTER_THEME_KEY, null)) {
+            "rose" -> R.drawable.splash_bg_rose
+            "lemon" -> R.drawable.splash_bg_lemon
+            "cobalt" -> R.drawable.splash_bg_cobalt
+            "ink" -> R.drawable.splash_bg_ink
+            "purple" -> R.drawable.splash_bg_purple
+            "dark" -> R.drawable.splash_bg_dark
+            // "zen" 或首次启动（尚未写入偏好）：ThemeNotifier 的默认值就是 zen
+            else -> R.drawable.splash_bg_zen
+        }
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)

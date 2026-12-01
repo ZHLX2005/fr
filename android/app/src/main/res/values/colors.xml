@@ -1,4 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="ic_launcher_background">#FFFFFF</color>
+
+    <!-- 系统 SplashScreen 底色（Android 12+）。
+         这段启动画面由系统在应用进程启动_之前_绘制，读不到 SharedPreferences
+         里的 app_theme_mode，因此只能取一个与所有主题都接近的中性色。
+         取 7 套主题「浅色 surface」的公约数：zen #FBF8F1 / ink #F7F5F2 /
+         rose #FFFCFA / lemon #FFFEFA / cobalt #FFFFFF，与之通道差均 ≤ 8/255，
+         原生阶段 -> Flutter 首帧肉眼不可辨。
+         图标见 values-v31/styles.xml（固定 mint 配色，落在圆形遮罩内）。 -->
+    <color name="splash_background">#FAF8F3</color>
+
+    <!-- 主题化启动窗口底色：逐个取自对应主题的 ColorScheme.surface，
+         保证窗口背景与 Flutter 首帧零色差。由 MainActivity 按
+         SharedPreferences 的 flutter.app_theme_mode 选中。 -->
+    <color name="splash_bg_zen">#FBF8F1</color>
+    <color name="splash_bg_rose">#FFFCFA</color>
+    <color name="splash_bg_lemon">#FFFEFA</color>
+    <color name="splash_bg_cobalt">#FFFFFF</color>
+    <color name="splash_bg_ink">#F7F5F2</color>
+    <color name="splash_bg_purple">#1B1B1F</color>
+    <color name="splash_bg_dark">#131311</color>
 </resources>

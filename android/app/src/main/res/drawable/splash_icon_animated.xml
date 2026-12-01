@@ -1,0 +1,144 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12+ 系统 SplashScreen 的弹跳动效：
+     bounce 围绕画布中心做果冻式挤压拉伸，两颗豆子按原稿节奏依次 pop。
+     时长 900ms —— 系统给启动图标的动画上限是 1000ms 且只播放一次，
+     原稿的 2.8s 循环在此等比压缩，保留完整节奏而非砍掉后半段。 -->
+<animated-vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:drawable="@drawable/splash_system_icon">
+
+    <target android:name="bounce">
+        <aapt:attr name="android:animation">
+            <set>
+                <objectAnimator
+                    android:propertyName="scaleX"
+                    android:duration="900"
+                    android:valueType="floatType"
+                    android:valueFrom="1.0"
+                    android:valueTo="1.0">
+                    <keyframe android:fraction="0" android:value="1.0" />
+                    <keyframe android:fraction="0.12" android:value="1.07" />
+                    <keyframe android:fraction="0.26" android:value="0.965" />
+                    <keyframe android:fraction="0.4" android:value="1.02" />
+                    <keyframe android:fraction="0.55" android:value="0.99" />
+                    <keyframe android:fraction="0.7" android:value="1.008" />
+                    <keyframe android:fraction="1" android:value="1.0" />
+                </objectAnimator>
+                <objectAnimator
+                    android:propertyName="scaleY"
+                    android:duration="900"
+                    android:valueType="floatType"
+                    android:valueFrom="1.0"
+                    android:valueTo="1.0">
+                    <keyframe android:fraction="0" android:value="1.0" />
+                    <keyframe android:fraction="0.12" android:value="0.935" />
+                    <keyframe android:fraction="0.26" android:value="1.035" />
+                    <keyframe android:fraction="0.4" android:value="0.982" />
+                    <keyframe android:fraction="0.55" android:value="1.012" />
+                    <keyframe android:fraction="0.7" android:value="0.994" />
+                    <keyframe android:fraction="1" android:value="1.0" />
+                </objectAnimator>
+            </set>
+        </aapt:attr>
+    </target>
+
+    <target android:name="dot1">
+        <aapt:attr name="android:animation">
+            <set>
+                <objectAnimator
+                    android:propertyName="scaleX"
+                    android:duration="900"
+                    android:valueType="floatType"
+                    android:valueFrom="0.62"
+                    android:valueTo="1.0">
+                    <keyframe android:fraction="0" android:value="0.62" />
+                    <keyframe android:fraction="0.16" android:value="0.62" />
+                    <keyframe android:fraction="0.28" android:value="1.13" />
+                    <keyframe android:fraction="0.38" android:value="0.96" />
+                    <keyframe android:fraction="0.48" android:value="1.0" />
+                    <keyframe android:fraction="1" android:value="1.0" />
+                </objectAnimator>
+                <objectAnimator
+                    android:propertyName="scaleY"
+                    android:duration="900"
+                    android:valueType="floatType"
+                    android:valueFrom="0.62"
+                    android:valueTo="1.0">
+                    <keyframe android:fraction="0" android:value="0.62" />
+                    <keyframe android:fraction="0.16" android:value="0.62" />
+                    <keyframe android:fraction="0.28" android:value="1.13" />
+                    <keyframe android:fraction="0.38" android:value="0.96" />
+                    <keyframe android:fraction="0.48" android:value="1.0" />
+                    <keyframe android:fraction="1" android:value="1.0" />
+                </objectAnimator>
+            </set>
+        </aapt:attr>
+    </target>
+
+    <target android:name="dot2">
+        <aapt:attr name="android:animation">
+            <set>
+                <objectAnimator
+                    android:propertyName="scaleX"
+                    android:duration="900"
+                    android:valueType="floatType"
+                    android:valueFrom="0.62"
+                    android:valueTo="1.0">
+                    <keyframe android:fraction="0" android:value="0.62" />
+                    <keyframe android:fraction="0.3" android:value="0.62" />
+                    <keyframe android:fraction="0.42" android:value="1.13" />
+                    <keyframe android:fraction="0.52" android:value="0.96" />
+                    <keyframe android:fraction="0.62" android:value="1.0" />
+                    <keyframe android:fraction="1" android:value="1.0" />
+                </objectAnimator>
+                <objectAnimator
+                    android:propertyName="scaleY"
+                    android:duration="900"
+                    android:valueType="floatType"
+                    android:valueFrom="0.62"
+                    android:valueTo="1.0">
+                    <keyframe android:fraction="0" android:value="0.62" />
+                    <keyframe android:fraction="0.3" android:value="0.62" />
+                    <keyframe android:fraction="0.42" android:value="1.13" />
+                    <keyframe android:fraction="0.52" android:value="0.96" />
+                    <keyframe android:fraction="0.62" android:value="1.0" />
+                    <keyframe android:fraction="1" android:value="1.0" />
+                </objectAnimator>
+            </set>
+        </aapt:attr>
+    </target>
+
+    <target android:name="dot3">
+        <aapt:attr name="android:animation">
+            <set>
+                <objectAnimator
+                    android:propertyName="scaleX"
+                    android:duration="900"
+                    android:valueType="floatType"
+                    android:valueFrom="0.62"
+                    android:valueTo="1.0">
+                    <keyframe android:fraction="0" android:value="0.62" />
+                    <keyframe android:fraction="0.44" android:value="0.62" />
+                    <keyframe android:fraction="0.56" android:value="1.13" />
+                    <keyframe android:fraction="0.66" android:value="0.96" />
+                    <keyframe android:fraction="0.76" android:value="1.0" />
+                    <keyframe android:fraction="1" android:value="1.0" />
+                </objectAnimator>
+                <objectAnimator
+                    android:propertyName="scaleY"
+                    android:duration="900"
+                    android:valueType="floatType"
+                    android:valueFrom="0.62"
+                    android:valueTo="1.0">
+                    <keyframe android:fraction="0" android:value="0.62" />
+                    <keyframe android:fraction="0.44" android:value="0.62" />
+                    <keyframe android:fraction="0.56" android:value="1.13" />
+                    <keyframe android:fraction="0.66" android:value="0.96" />
+                    <keyframe android:fraction="0.76" android:value="1.0" />
+                    <keyframe android:fraction="1" android:value="1.0" />
+                </objectAnimator>
+            </set>
+        </aapt:attr>
+    </target>
+
+</animated-vector>

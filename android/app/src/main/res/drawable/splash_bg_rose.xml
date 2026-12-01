@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 主题 rose 的启动窗口背景：底色取该主题 ColorScheme.surface，
+     图标用 sakura 配色（画布 271dp → 内容 141dp，与 Android 12+ 系统图标、
+     Flutter 首帧同尺寸，交接不缩放）。
+     由 MainActivity 在 onCreate 里按 SharedPreferences 的
+     flutter.app_theme_mode 选中，替代 manifest 里的中性 LaunchTheme。 -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@color/splash_bg_rose" />
+    <item
+        android:width="271dp"
+        android:height="271dp"
+        android:drawable="@drawable/splash_peapod_sakura"
+        android:gravity="center" />
+</layer-list>

@@ -32,6 +32,7 @@ import 'app_lifecycle/fr_method_channel_translator.dart';
 import 'app_lifecycle/apk_startup_hook.dart';
 import 'app_lifecycle/crash_log_startup_hook.dart';
 import 'app_lifecycle/main_screen.dart';
+import 'app_lifecycle/splash/splash_gate.dart';
 import './screens/containers/game_center_container.dart';
 import 'core/ui/global_ring/global_ring_host.dart';
 import 'core/ui/global_ring/ring_enabled_provider.dart';
@@ -134,19 +135,10 @@ void main() async {
   const channel = MethodChannel(_kWidgetChannel);
   channel.setMethodCallHandler(_handleRootMethodCall);
 
-  await RiveNative.init();
-
-  // 初始化 APK 后台下载服务（Android Foreground Service）—— web 无此插件，跳过
-  if (!kIsWeb) {
-    await ApkDownloadService().initialize();
-  }
-
-  // APK 自动下载生命周期：先 hydrate 状态（lastSeenUploadTime / autoDownloadEnabled）
-  // 再触发启动期检查；开关关闭时静默返回，不影响冷启动。
-  // ★ web 端不跑：APK 分发是 Android 专属能力，web 构建里纯属噪音。
-  if (!kIsWeb) {
-    unawaited(runApkAutoDownloadOnStartup());
-  }
+  // ★ 首帧不必需的初始化（Rive 运行时、APK 前台下载服务）只发起、不 await，
+  //   由 SplashGate 等待完成。它们不参与首帧渲染，串进 main() 的 await 链
+  //   只会把「系统启动页 → Flutter 启动页」的交接往后推。
+  final deferredBoot = _runDeferredBoot();
 
   // 崩溃日志摄入：启动时一次性把原生侧累积的 crash 日志导入系统消息面板。
   // ★ web 端不跑：读的是原生 MethodChannel，web 上必然失败（内部 catch 兜底），
@@ -209,15 +201,46 @@ void main() async {
       noteRoot: noteRoot,
       child: UncontrolledProviderScope(
         container: container,
-        child: const MyApp(),
+        child: MyApp(deferredBoot: deferredBoot),
       ),
     ),
   );
 }
 
+/// 首帧不必需的初始化，在 runApp 之后由启动页（SplashGate）等待。
+///
+/// 移出 main() 的 await 链可以把「引擎就绪 → 首帧」压到最短：
+/// 原生启动窗口一撤，Flutter 立刻能画出启动页，而不是先黑/白几百毫秒。
+/// 任何一项失败都只记录日志，不阻塞启动页退出。
+Future<void> _runDeferredBoot() async {
+  try {
+    await RiveNative.init();
+  } catch (e, st) {
+    debugPrint('[boot] RiveNative.init 失败（不影响启动）: $e');
+    debugPrint('$st');
+  }
+
+  // APK 分发是 Android 专属能力，web 构建里纯属噪音
+  if (kIsWeb) return;
+
+  try {
+    await ApkDownloadService().initialize();
+  } catch (e, st) {
+    debugPrint('[boot] ApkDownloadService.initialize 失败（不影响启动）: $e');
+    debugPrint('$st');
+  }
+
+  // APK 自动下载生命周期：先 hydrate 状态（lastSeenUploadTime / autoDownloadEnabled）
+  // 再触发启动期检查；开关关闭时静默返回。必须排在 initialize 之后。
+  unawaited(runApkAutoDownloadOnStartup());
+}
+
 /// App 根 widget — ConsumerWidget（无状态，主题走 Riverpod）
 class MyApp extends ConsumerWidget {
-  const MyApp({super.key});
+  const MyApp({super.key, required this.deferredBoot});
+
+  /// 首帧之外的必要初始化，交给启动页门控等待
+  final Future<void> deferredBoot;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -267,9 +290,16 @@ class MyApp extends ConsumerWidget {
           //   AI 助手）及底部导航，任意 URL 都直接落到游戏中心 —— 游戏中心
           //   就是 web 端的全部界面。kIsWeb 是编译期常量，原生 AOT 构建会把
           //   该分支摇树剔除，GameCenterPage 不会进原生包的执行路径。
+          // ★ 首帧先画启动页（全屏品牌图形 + 弹跳动效，跟随用户主题），
+          //   等 deferredBoot 完成并播完一轮动画后原地换成 MainScreen。
+          //   同一个 route 内切换，不新增导航栈条目。
           return MaterialPageRoute(
-            builder: (_) =>
-                kIsWeb ? const GameCenterPage() : const MainScreen(),
+            builder: (_) => kIsWeb
+                ? const GameCenterPage()
+                : SplashGate(
+                    deferredBoot: deferredBoot,
+                    child: const MainScreen(),
+                  ),
             settings: settings,
           );
         },

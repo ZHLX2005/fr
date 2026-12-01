@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Android 12+ 夜间：版本限定符优先于 night，因此 values-v31 会压过
+         values-night，必须在这里单独给出深色父主题，否则夜间状态栏图标
+         会是深色、落在深色启动图上不可见。
+
+         图标与时长同浅色版，理由见 values-v31/styles.xml：mint 配色在
+         #17171A 底色上相对亮度 0.53 vs 0.008，对比充足，无需另配深色版。 -->
+    <style name="LaunchTheme" parent="@android:style/Theme.Black.NoTitleBar">
+        <item name="android:windowBackground">@color/splash_background</item>
+        <item name="android:windowSplashScreenBackground">@color/splash_background</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash_icon_animated</item>
+        <item name="android:windowSplashScreenAnimationDuration">900</item>
+    </style>
+</resources>

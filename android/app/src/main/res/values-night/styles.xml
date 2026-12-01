@@ -2,10 +2,33 @@
 <resources>
     <!-- Theme applied to the Android Window while the process is starting when the OS's Dark Mode setting is on -->
     <style name="LaunchTheme" parent="@android:style/Theme.Black.NoTitleBar">
-        <!-- Show a splash screen on the activity. Automatically removed when
-             the Flutter engine draws its first frame -->
-        <item name="android:windowBackground">@drawable/launch_background</item>
+        <item name="android:windowBackground">@color/splash_background</item>
     </style>
+
+    <!-- 主题化启动窗口与 values/styles.xml 同定义。这里重复声明是为了配置变更
+         （深浅色切换导致 Activity 重建）时，显式 setTheme 的样式仍可解析。 -->
+    <style name="LaunchTheme_Zen" parent="@android:style/Theme.Light.NoTitleBar">
+        <item name="android:windowBackground">@drawable/splash_bg_zen</item>
+    </style>
+    <style name="LaunchTheme_Rose" parent="@android:style/Theme.Light.NoTitleBar">
+        <item name="android:windowBackground">@drawable/splash_bg_rose</item>
+    </style>
+    <style name="LaunchTheme_Lemon" parent="@android:style/Theme.Light.NoTitleBar">
+        <item name="android:windowBackground">@drawable/splash_bg_lemon</item>
+    </style>
+    <style name="LaunchTheme_Cobalt" parent="@android:style/Theme.Light.NoTitleBar">
+        <item name="android:windowBackground">@drawable/splash_bg_cobalt</item>
+    </style>
+    <style name="LaunchTheme_Ink" parent="@android:style/Theme.Light.NoTitleBar">
+        <item name="android:windowBackground">@drawable/splash_bg_ink</item>
+    </style>
+    <style name="LaunchTheme_Purple" parent="@android:style/Theme.Black.NoTitleBar">
+        <item name="android:windowBackground">@drawable/splash_bg_purple</item>
+    </style>
+    <style name="LaunchTheme_Dark" parent="@android:style/Theme.Black.NoTitleBar">
+        <item name="android:windowBackground">@drawable/splash_bg_dark</item>
+    </style>
+
     <!-- Theme applied to the Android Window as soon as the process has started.
          This theme determines the color of the Android Window while your
          Flutter UI initializes, as well as behind your Flutter UI while its
@@ -13,6 +36,7 @@
 
          This Theme is only used starting with V2 of Flutter's Android embedding. -->
     <style name="NormalTheme" parent="@android:style/Theme.Black.NoTitleBar">
-        <item name="android:windowBackground">?android:colorBackground</item>
+        <!-- 与夜间启动底色同色，避免首帧前露出纯白窗口。 -->
+        <item name="android:windowBackground">@color/splash_background</item>
     </style>
 </resources>
