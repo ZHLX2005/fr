@@ -138,7 +138,7 @@ class NxKvController extends ChangeNotifier {
     tasksError = null;
     notifyListeners();
     try {
-      final out = await _client.localtaskTasks(key, null, status ?? statusFilter);
+      final out = await _client.localtaskTasks(key: key, status: status ?? statusFilter);
       // 期间切了主题：这份结果已经过时，别把别人的清单贴到当前主题上
       if (selectedKey != key) return;
       // 显示序 = 待领取 → 已领取 → 终态，桶内最新在前（`sortTasksForDisplay`）。
@@ -270,7 +270,7 @@ class NxKvController extends ChangeNotifier {
   /// 而是说明「组任务数暂时拿不到」—— 让人知道这是没数，不是没活。
   Future<void> loadBoardTasks() async {
     try {
-      final out = await _client.localtaskBoardtasks(null);
+      final out = await _client.localtaskBoardtasks();
       boardTasks = out.boards;
       boardTasksKnown = true;
     } catch (_) {
@@ -329,20 +329,20 @@ class NxKvController extends ChangeNotifier {
   // ── 动作（全部走生成客户端）────────────────────────────────
 
   Future<kv.LocaltaskTasksOutput> tasksOf(String key, {String? status}) =>
-      _client.localtaskTasks(key, null, status);
+      _client.localtaskTasks(key: key, status: status);
 
   /// 看一条任务的详情（契约 0.65.x 起：详情走 `localtaskShow`，
   /// `localtaskGet` 改成「领一条」的语义）。
   Future<kv.LocaltaskShowOutput> task(int id, String? key) =>
-      _client.localtaskShow(id, null, key);
+      _client.localtaskShow(id: id, key: key);
 
   /// 领一条（契约 0.65.x 起：`localtaskGet` = 领一条 + 返回任务信封；
   /// 旧的 `localtaskClaim` 已并入它）。
   Future<kv.LocaltaskGetOutput> claim(kv.LocaltaskListTopic topic) =>
-      _client.localtaskGet(topic.cwd, null, true, null);
+      _client.localtaskGet(cwd: topic.cwd, noOpen: true);
 
   Future<kv.LocaltaskDoneOutput> done(int id, String? key, String summary) =>
-      _client.localtaskDone(id, null, key, summary);
+      _client.localtaskDone(id: id, key: key, summary: summary);
 
   Future<kv.LocaltaskReopenOutput> feedback(
     int id,
@@ -352,26 +352,31 @@ class NxKvController extends ChangeNotifier {
     String? quote,
     String? heading,
   }) =>
-      _client.localtaskReopen(id, null, key, null, kind, quote, md, heading, null);
+      _client.localtaskReopen(
+        id: id,
+        key: key,
+        kind: kind,
+        quote: quote,
+        feedback: md,
+        feedbackHeading: heading,
+      );
 
   /// 改一条**已存在**任务的正文（服务端 `localtask.update --text`）。
   ///
   /// 「再编辑」不是「再派一条」：编号不变、队列位置不变、领取状态与轮次历史
   /// 都不动，换掉的只是文件内容。服务端按首个 `#` 行取标题，所以改标题也走这里。
   ///
-  /// 十个位置参数是生成客户端的形制（`id, text, cwd, key, ...`），后面的时间目标
-  /// 与 DAG 字段手机端不碰 —— 全传 null 就是「这几样别动」。
+  /// 客户端从契约 1.77 起是**具名参数**：没写的字段就是「别动」，不再需要按
+  /// 位置补齐一串 null（那种写法一加字段就全体编译失败）。
   Future<kv.LocaltaskUpdateOutput> editTask(int id, String? key, String text) =>
-      _client.localtaskUpdate(id, text, null, key, null, null, null, null, null, null);
+      _client.localtaskUpdate(id: id, key: key, text: text);
 
   /// 派一条任务。
   ///
-  /// 契约 0.55.x 起 `localtaskAdd` 多了第二个参数 `file`（正文可以走文件，
-  /// 长文本/多行不必再靠引号硬拼，见 nx-kv `feat(localtask): 提交任务支持 --file`）。
-  /// 这里正文一直是从编辑页读出来的字符串，`file` 传 null —— 但**位置不能漏**，
-  /// 少了它后面每个参数都会左移一格（CI 上就是这么炸的：13 required, 12 given）。
+  /// 正文一直是从编辑页读出来的字符串，所以 `file`（正文走文件那条路）不传。
+  /// 具名参数下「不传」等于「不设置」，不会再因为少一个占位符把后面全左移。
   Future<kv.LocaltaskAddOutput> add(String text, String cwd) =>
-      _client.localtaskAdd(text, null, cwd, null, null, null, null, null, null, null, null, null, null);
+      _client.localtaskAdd(text: text, cwd: cwd);
 
   /// 在**组里**派一条：落点选一个成员仓库，归属写进正文 frontmatter。
   ///
@@ -386,7 +391,7 @@ class NxKvController extends ChangeNotifier {
     required String boardId,
     required String projectKey,
   }) =>
-      _client.localtaskAdd(text, null, null, null, null, boardId, projectKey, null, null, null, null, null, null);
+      _client.localtaskAdd(text: text, board: boardId, project: projectKey);
 
   // ── 附件本体（手机端要真的画出来）──────────────────────────
   //

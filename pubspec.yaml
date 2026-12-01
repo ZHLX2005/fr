@@ -159,16 +159,28 @@ dependencies:
 
   # nx-kv 契约客户端 —— **生成物**，来自 nx-kv 仓库的 contract/dart（零依赖）。
   # 不手写接口：服务端自述出参类型，生成为强类型 Dart 方法，指纹见 contractHash。
-  # 跟 nx-kv 的 main，不锁 sha：真正的版本钉在 pubspec.lock 的 resolved-ref 上
-  # （实测：`pub get` 不会把它往分支新提交挪，只有 `pub upgrade nx_kv_client` 才会），
-  # 所以这个文件永远不用改、构建仍然可重现。跟新的动作交给
-  # .github/workflows/sync-nxkv-contract.yml 每夜判定 + 开 PR（scripts/nxkv-contract.mjs）；
-  # 兜底靠运行期 GET /api/contract 对账（见 lib/api/mnws/nxkv/nxkv_api.dart）。
-  nx_kv_client:
-    git:
-      url: https://github.com/On-DevPlan/nx-kv.git
-      ref: main
-      path: contract/dart
+  #
+  # 来源是 pub.dev 的语义版本，不再跟 git 分支：
+  # 版本号口径 = <兼容纪元>.<发布计数>.0，nx-kv 侧推标签 dart-v* 即发布，
+  # caret 语义（>=1.76.0 <2.0.0）覆盖日常契约演进 —— 只有删字段/改类型/改必填
+  # 才会升到 2.0.0，那是需要人确认的一次。
+  # 因此**本文件此后不用再改**，也不再需要「每夜开分支改 lock」的流水线。
+  #
+  # 版本推进策略（定案 2026-12-01）：**不钉具体版本，每次构建取范围内最新**。
+  #   - CI（build-apk / deploy-web）在 `flutter pub get` 之后多跑一句
+  #     `flutter pub upgrade nx_kv_client`，pub.dev 上 nx-kv 发的新包自动生效，
+  #     本仓库不会有任何 diff、不需要分支或 PR。
+  #   - 本地想跟上同样的版本，手跑一次 `flutter pub upgrade nx_kv_client`。
+  #     注意 pubspec.lock 存在时 `pub get` 本身**不会**前进（pub 的规则），
+  #     所以「取最新」这件事只能由 upgrade 触发，不是 get。
+  #     本地跑 upgrade 请带上镜像口径：`PUB_HOSTED_URL=https://pub.flutter-io.cn`，
+  #     否则 lock 里 243 条源 url 会从镜像改写成 pub.dev，还会顺带升 6 个无关包
+  #     （含 built_collection 5→6）。CI 里无所谓 —— 它不提交 lock。
+  #   - pubspec.lock 里那条因此只是本地/IDE 的初始快照，会随时更新，不必吝惜。
+  #
+  # 面板 UI 也随 nx_kv_lab 走同一个版本号；将来接 panel 时加一行即可：
+  #     nx_kv_lab: ^1.76.0
+  nx_kv_client: ^1.76.0
 
 dev_dependencies:
   flutter_test:

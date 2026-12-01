@@ -1043,12 +1043,11 @@ packages:
   nx_kv_client:
     dependency: "direct main"
     description:
-      path: "contract/dart"
-      ref: main
-      resolved-ref: "95fa2ee4b869911db8d1b048c933a2411f54d1de"
-      url: "https://github.com/On-DevPlan/nx-kv.git"
-    source: git
-    version: "0.65.4"
+      name: nx_kv_client
+      sha256: "e7e8cb6170b544716a435eb9d6fad917eedfbc3e0f1fa7fc285b1434074e1e49"
+      url: "https://pub.flutter-io.cn"
+    source: hosted
+    version: "1.76.6"
   objective_c:
     dependency: transitive
     description:

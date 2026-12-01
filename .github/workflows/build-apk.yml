@@ -36,7 +36,13 @@ jobs:
           java-version: '17'
 
       - name: Get Flutter dependencies
-        run: flutter pub get
+        # nx_kv_client 的版本策略（定案 2026-12-01）：pubspec 只写 caret 范围
+        # `^1.76.0`，每次构建主动升到范围内最新 —— pub.dev 上 nx-kv 发的新包
+        # 自动生效，本仓库不需要任何分支/PR/lock 改动。其余依赖仍按
+        # pubspec.lock 钉住，保证构建可复现；lock 里那条只是 IDE/本地的初始值。
+        run: |
+          flutter pub get
+          flutter pub upgrade nx_kv_client
 
       - name: Generate code
         run: dart run build_runner build --delete-conflicting-outputs

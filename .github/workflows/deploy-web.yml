@@ -28,7 +28,11 @@ jobs:
           cache: true
 
       - name: Get Flutter dependencies
-        run: flutter pub get
+        # 同 build-apk.yml：每次构建把 nx_kv_client 升到 caret 范围内最新，
+        # 其余依赖按 pubspec.lock 钉住。
+        run: |
+          flutter pub get
+          flutter pub upgrade nx_kv_client
 
       - name: Build Flutter web
         run: flutter build web --release --pwa-strategy=none

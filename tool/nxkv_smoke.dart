@@ -59,7 +59,7 @@ Future<void> main(List<String> args) async {
     var boardTasks = const <kv.LocaltaskBoardTasksBoard>[];
     var known = true;
     try {
-      boardTasks = (await client.localtaskBoardtasks(null)).boards;
+      boardTasks = (await client.localtaskBoardtasks()).boards;
     } catch (e) {
       known = false;
       print('组任务    读不到（$e）—— 组徽标标「数暂时没有」，项目队列不受影响');
@@ -95,7 +95,7 @@ Future<void> main(List<String> args) async {
     return;
   }
   final topic = withWork.first;
-  final list = await client.localtaskTasks(topic.key, null, null);
+  final list = await client.localtaskTasks(key: topic.key);
   print('清单      ${list.name} · ${list.tasks.length}/${list.total} 条');
   final row = list.tasks.isEmpty ? null : list.tasks.last;
   if (row == null) {
@@ -103,7 +103,7 @@ Future<void> main(List<String> args) async {
     return;
   }
   // 契约 0.65.x 起：详情走 localtaskShow（localtaskGet 改成「领一条」语义）。
-  final task = await client.localtaskShow(row.id, null, topic.key);
+  final task = await client.localtaskShow(id: row.id, key: topic.key);
   print('详情      #${task.id} ${task.status} · 第 ${task.round} 轮 · '
       '正文 ${task.text.length} 字 · 附件 ${task.attachments?.length ?? 0} 个');
   final contract = await client.systemContract();
