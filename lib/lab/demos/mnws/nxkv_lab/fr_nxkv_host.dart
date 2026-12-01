@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:nx_kv_lab/nx_kv_lab.dart';
@@ -7,9 +9,10 @@ import '../../../../api/mnws/nxkv/nxkv_api.dart';
 
 /// fr 对 nx-kv 面板包的**全部接入面**。
 ///
-/// 包要的两件必填（怎么发请求、怎么称呼这台服务）加上一件可选（选图）都在这里，
-/// 其余东西 —— 队列树、组页、任务正文、新建/完成/反馈/编辑、契约对账、
-/// 窄屏抽屉与返回键 —— 全在包内，随包升级，fr 不再跟。
+/// 包要的两件必填（怎么发请求、怎么称呼这台服务）加上两件可选（选图、取附件字节）
+/// 都在这里，其余东西 —— 队列树、组页、任务正文（含正文里的图与段落评价）、
+/// 新建/完成/反馈/编辑、队列总览、契约对账、窄屏抽屉与返回键 —— 全在包内，
+/// 随包升级，fr 不再跟。
 ///
 /// 注意是 `extends` 不是 `implements`：`NxKvHost` 是 base 类，可选钩子的默认
 /// 实现只有继承才拿得到（`implements` 会把它们全变成必须重写的抽象成员）。
@@ -34,6 +37,14 @@ base class FrNxKvHost extends NxKvHost {
   @override
   NxKvTransport get transport =>
       (method, path, query, body) => api.sendRaw(endpoint, method, path, query, body);
+
+  /// 附件本体：只按 id 取字节，画不画、怎么画由包决定。
+  ///
+  /// 正文里的 `![名](fileId)`、附件缩略图、全屏看图都走这条。失败**照实抛**：
+  /// 包会把异常翻成「取不回来：xxx」贴在那一块的位置，不连累正文其余部分
+  /// （返回 null 只会得到一句笼统的「宿主没有提供字节」）。
+  @override
+  Future<Uint8List?> readAttachment(String id) => api.attachmentBytes(endpoint, id);
 
   /// 选图：只给字节，**不上传** —— 落盘、命名、拼 embed 语法都由包走
   /// `file.upload` 完成（服务端返回现成片段），所以这里不必知道附件仓在哪。

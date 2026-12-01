@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import '../mnws_app_client.dart';
 import '../mnws_endpoint.dart';
@@ -47,5 +48,27 @@ class NxKvApi extends MnWsAppClient {
       );
     }
     return json;
+  }
+
+  /// 取**附件本体**的字节（正文里的 `![名](fileId)`、附件缩略图、全屏看图）。
+  ///
+  /// 为什么不能走 [sendRaw]：那条路要求回 JSON，而 `GET /api/file/content/:id`
+  /// 回的是 png/jpeg/zip 原件 —— 按 JSON 解会把整个包丢掉。图片的 id 是附件仓的
+  /// **不透明键**，不是 http 地址也不是本机路径，所以 `Image.network` 也取不到。
+  Future<Uint8List> attachmentBytes(MnWsEndpoint endpoint, String fileId) async {
+    final id = fileId.trim();
+    if (id.isEmpty) {
+      throw const MnWsException(MnWsErrorKind.malformed, '附件没有 id，取不到本体');
+    }
+    final res = await callBytes(endpoint, path: '/api/file/content/$id');
+    if (!res.ok) {
+      final detail = res.errorText.trim();
+      throw MnWsException(
+        res.status == 404 ? MnWsErrorKind.rejected : MnWsErrorKind.malformed,
+        '附件取不回来（HTTP ${res.status}）${detail.isEmpty ? '' : '：$detail'}',
+        status: res.status,
+      );
+    }
+    return res.bytes;
   }
 }

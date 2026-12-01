@@ -43,4 +43,22 @@ abstract class MnWsAppClient {
         headers: headers,
         body: body,
       );
+
+  /// 经桥取**字节**（附件本体、图片、下载）。
+  ///
+  /// 与 [call] 是两条路：`call` 要求回 JSON，这里要的是原样字节（附件仓的
+  /// `GET /api/file/content/:id` 回的可能是 png/zip，按 JSON 解会把整个包丢掉）。
+  Future<MnWsBytesResponse> callBytes(
+    MnWsEndpoint endpoint, {
+    required String path,
+    String method = 'GET',
+    Duration? timeout,
+  }) =>
+      endpoint.requestBytes(
+        method: method,
+        path: path,
+        app: app,
+        pc: pc,
+        timeout: timeout,
+      );
 }
