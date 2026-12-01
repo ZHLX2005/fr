@@ -184,8 +184,8 @@ dependencies:
   #
   # 下界写 1.76.9 而不是更小：这一版才把 board.list / file.upload 写进契约
   # （组树与插图依赖它），解析到更早的版本会编译不过。
-  nx_kv_lab: ^1.76.9
-  nx_kv_client: ^1.76.9
+  nx_kv_lab: ^1.76.11
+  nx_kv_client: ^1.76.11
 
 dev_dependencies:
   flutter_test:
