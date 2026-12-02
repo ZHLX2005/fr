@@ -1,6 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <!-- 系统 SplashScreen 深色中性底：取 purple #1B1B1F 与 dark #131311 的中值，
-         与两者通道差均 ≤ 4/255。 -->
-    <color name="splash_background">#17171A</color>
-</resources>

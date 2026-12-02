@@ -25,8 +25,10 @@
            平台主题默认的 statusBarColor 是 colorPrimaryDark（#AAAAAA 一类灰），
            启动时顶部会出现一条灰带。显式给成启动底色，系统阶段就是真正的全屏。
 
-         注意：版本限定符优先于 night，深色版本见 values-night-v31/styles.xml，
-         两处需同步修改。 -->
+         注意：启动阶段不跟随系统深色模式 —— 曾用 values-night(-v31) 覆盖出
+         #17171A 深色底，导致开深色模式的设备（无论 App 内选什么主题）冷启动
+         都是黑屏。现全机型统一走本文件的浅色中性底，App 主题色由
+         MainActivity.applyThemedSplash 在 onCreate 接管。 -->
     <style name="LaunchTheme" parent="@android:style/Theme.Light.NoTitleBar">
         <item name="android:windowBackground">@color/splash_background</item>
         <item name="android:windowSplashScreenBackground">@color/splash_background</item>

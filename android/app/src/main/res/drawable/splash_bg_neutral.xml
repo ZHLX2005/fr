@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 中性启动背景（浅色/深色共用，底色由 @color/splash_background 按夜间限定符取值）。
+<!-- 中性启动背景（底色固定走 values/ 的 @color/splash_background #FAF8F3，
+     启动阶段不跟随系统深色模式，深色接管见 MainActivity.applyThemedSplash）。
 
      为什么是一张「底色 + 图标」的 layer-list，而不是纯色：
        Android 11 及以下的 starting window（以及不少 ROM 的启动过渡）在
