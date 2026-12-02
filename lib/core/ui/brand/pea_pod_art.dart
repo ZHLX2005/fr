@@ -1,17 +1,24 @@
-// 豌豆荚启动图形（矢量 + Q 弹动效）。
+// 豌豆荚品牌图形（矢量 + Q 弹动效）。
 //
 // 直接对应设计稿 pea_pod_splash.svg 的几何：viewport 448，豆荚一条 10 段三次贝塞尔，
 // 内部 clip 到豆荚轮廓后画三层豆窝 + 三颗豆 + 豆上白点高光。
 // 坐标与 Android 侧 res/drawable/splash_peapod_*.xml 逐一相同（含设计稿自带的
-// 偏左上摆位），这样「原生启动窗口 / 系统图标 → Flutter 首帧」图形不会跳位。
+// 偏左上摆位），所以同一个品牌图形在「冷启动图标」与「设置页页头」看起来是同一个。
 //
 // 动效：豆荚本身做 squash & stretch（jelly），三颗豆按 0 / 10% / 20% 的相位错峰
-// Q 弹（pop）。原稿 2.8s 循环，这里压缩成单次 1.3s —— 启动页只播一轮，
-// 节奏与 Android 12 系统启动动画的 1s 上限接近，不显得拖沓。
+// Q 弹（pop）。原稿 2.8s 循环，这里压缩成单次 1.3s。
+//
+// 播放策略（页头用法）：
+//   autoPlay = false 时**不自己播**，只在被点按时从 0 播到 1 一次，播完停在
+//   终态 —— 而终态与首帧的关键帧完全相同（jelly 0/1.000/1.000、pop 1.00），
+//   所以「播完」与「暂停」在像素上是同一个静止画面，不会留下夸张的收尾姿势。
+//   这也正是「专业软件不该在自己首页放会动的 SVG」的落地方式：默认静止，
+//   动效只在用户主动点它时发生。
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
-import 'splash_palette.dart';
+import 'pea_pod_palette.dart';
 
 /// 豆荚轮廓（顺时针，起点在左下）
 final Path _podPath = Path()
@@ -88,7 +95,7 @@ const List<(double, double)> _popFrames = [
   (1.00, 1.00),
 ];
 
-/// 内容相对画布的占比：192dp 画布内画约 100dp 内容。
+/// 内容相对画布的占比：448 画布内画 305.1 单位的内容。
 ///
 /// 位置不做平移：设计稿把 bbox（305.1 单位，中心 209.2/205.9）摆在画布偏左上
 /// 14.8/18.1 单位处，让斜向豆荚的视觉重心落在画布中心。若按 bbox 做几何居中，
@@ -127,34 +134,54 @@ double _popAt(double t, double phase) {
   return _popFrames.last.$2;
 }
 
-/// 启动图形。默认 240dp 画布 → 内容约 125dp，与原生启动窗口的 layer-list 同尺寸。
-class PeaPodSplashArt extends StatefulWidget {
-  const PeaPodSplashArt({
+/// 豆荚品牌图形。
+///
+/// [size] 是**画布**边长，实际内容（bbox）边长 = size × [contentRatio]（≈0.52），
+/// 视觉重心在画布中心 —— 取尺寸时按内容算，别把画布当内容。
+class PeaPodArt extends StatefulWidget {
+  const PeaPodArt({
     super.key,
     required this.palette,
-    this.size = 240,
+    this.size = 44,
     this.duration = const Duration(milliseconds: 1300),
+    this.autoPlay = false,
   });
 
-  /// 豆荚内容（bbox 305.1×305.1 单位）占画布边长的比例。
-  /// 画布 448 单位里内容按 _contentScale 缩放，所以内容边长 = size × 本值。
-  /// BootSplashPage 用它把首帧内容对齐到系统启动图标的 128dp，实现尺寸零跳变。
-  static const double contentRatio = 305.1 * _contentScale / 448;
-
-  final SplashPalette palette;
+  final PeaPodPalette palette;
   final double size;
   final Duration duration;
 
+  /// 内容（bbox 305.1 单位）边长占画布边长的比例。
+  /// 想要「内容像标题一样高」时用 size = 目标高度 / contentRatio。
+  static const double contentRatio = 305.1 * _contentScale / 448;
+
+  /// 可见内容距画布左沿的留白占画布边长的比例。
+  ///
+  /// 画布是 448 的 viewport，而豆荚实际占据横向 206/448、左沿距画布左沿
+  /// 106/448 —— 即左右共有约 24% 的透明留白。把本组件摆在页面左边距时，
+  /// 需要往左补偿这么多，可见左沿才会与正文对齐（否则看着比正文缩进一截）。
+  static const double contentLeftInsetRatio = 106 / 448;
+
+  /// true：挂载即播一轮（历史启动页用法）。
+  /// false：默认静止，点按才播一轮，播完回到静止。
+  final bool autoPlay;
+
   @override
-  State<PeaPodSplashArt> createState() => _PeaPodSplashArtState();
+  State<PeaPodArt> createState() => _PeaPodArtState();
 }
 
-class _PeaPodSplashArtState extends State<PeaPodSplashArt>
+class _PeaPodArtState extends State<PeaPodArt>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller = AnimationController(
     vsync: this,
     duration: widget.duration,
-  )..forward();
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.autoPlay) _controller.forward();
+  }
 
   @override
   void dispose() {
@@ -162,16 +189,27 @@ class _PeaPodSplashArtState extends State<PeaPodSplashArt>
     super.dispose();
   }
 
+  void _play() {
+    HapticFeedback.selectionClick();
+    _controller.forward(from: 0);
+  }
+
   @override
   Widget build(BuildContext context) {
-    return SizedBox.square(
+    final art = SizedBox.square(
       dimension: widget.size,
       child: CustomPaint(
-        painter: _PeaPodPainter(
-          progress: _controller,
-          palette: widget.palette,
-        ),
+        painter: _PeaPodPainter(progress: _controller, palette: widget.palette),
       ),
+    );
+
+    if (widget.autoPlay) return art;
+
+    // 点按播放：捕获整块画布（含内容外的留白），命中面积比图形本身大。
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: _play,
+      child: art,
     );
   }
 }
@@ -181,7 +219,7 @@ class _PeaPodPainter extends CustomPainter {
     : super(repaint: progress);
 
   final Animation<double> progress;
-  final SplashPalette palette;
+  final PeaPodPalette palette;
 
   @override
   void paint(Canvas canvas, Size size) {

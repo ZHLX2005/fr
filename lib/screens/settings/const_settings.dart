@@ -58,6 +58,16 @@ const double kSettingsTrashBarHoverScale = 1.06;
 /// 垃圾桶投放条的定位 key（widget 测试 / 探针用）。
 const Key kSettingsTrashBarKey = Key('settings-trash-bar');
 
+// ── 页头品牌图形（豆荚） ────────────────────────────────────────
+// 页头原本是 titleLarge 的「设置」二字，现改为品牌图形（文字去掉）。
+// 尺寸取「内容 30dp」：22sp 的汉字视觉高度约 23dp，直接等高时豆荚（斜向、
+// 无笔画）看着比文字轻一档，实测偏小；30dp 与右侧 40dp 胶囊按钮的比例才立得住。
+// 画布 = 30 / PeaPodArt.contentRatio ≈ 57.6dp，画布中心即内容中心，行高按画布走。
+const double kSettingsBrandContentSize = 30.0;
+
+/// 页头品牌图形的 key（widget 测试用它定位 / 点按）。
+const Key kSettingsBrandArtKey = Key('settings-brand-peapod');
+
 // ── 钉选管理弹窗 ────────────────────────────────────────────────
 const double kSettingsSheetRadius = 28.0;
 const double kSettingsSheetBarrierAlpha = 0.28;

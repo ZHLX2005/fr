@@ -13,6 +13,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/nav/nav_catalog.dart';
 import '../../core/nav/nav_pins_notifier.dart';
 import '../../core/theme/state/theme_provider.dart';
+import '../../core/ui/brand/pea_pod_art.dart';
+import '../../core/ui/brand/pea_pod_palette.dart';
 import '../../core/ui/global/nav/main.dart';
 import '../containers/theme_container.dart';
 import 'const_settings.dart';
@@ -60,7 +62,10 @@ class _AppSettingsPageState extends ConsumerState<AppSettingsPage> {
                 16 + QuickNavBottomBar.bodyBottomReserve(context),
               ),
               children: [
-                _Header(onManage: () => showPinEditorSheet(context)),
+                _Header(
+                  onManage: () => showPinEditorSheet(context),
+                  themeMode: themeMode,
+                ),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(4, 6, 4, 12),
                   child: Text(
@@ -178,20 +183,33 @@ class _TrashFab extends StatelessWidget {
 }
 
 class _Header extends StatelessWidget {
-  const _Header({required this.onManage});
+  const _Header({required this.onManage, required this.themeMode});
 
   final VoidCallback onManage;
+  final AppThemeMode themeMode;
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
+    // 画布 = 内容 30dp / 内容占比；画布里约有 24% 是透明留白（设计稿把豆荚摆在
+    // 偏左上，让斜向图形的视觉重心落在画布中心），直接摆会比正文缩进 ~14dp，
+    // 所以往左补偿留白，让可见左沿对齐页面 16dp 边距。
+    final artSize = kSettingsBrandContentSize / PeaPodArt.contentRatio;
     return Row(
       children: [
-        Text(
-          '设置',
-          style: Theme.of(context).textTheme.titleLarge?.copyWith(
-            fontWeight: FontWeight.w800,
-            letterSpacing: -0.3,
+        // 品牌图形取代「设置」二字：默认静止，点按才播一轮 Q 弹，播完回到静止。
+        // 语义仍标为「设置」—— 标题文字去掉后，屏幕阅读器与自动化测试对页面的
+        // 认知不应跟着丢掉。
+        Semantics(
+          label: '设置',
+          button: true,
+          child: Transform.translate(
+            offset: Offset(-artSize * PeaPodArt.contentLeftInsetRatio, 0),
+            child: PeaPodArt(
+              key: kSettingsBrandArtKey,
+              palette: PeaPodPalette.of(themeMode),
+              size: artSize,
+            ),
           ),
         ),
         const Spacer(),
