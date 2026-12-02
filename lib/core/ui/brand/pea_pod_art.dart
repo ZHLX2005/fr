@@ -145,6 +145,7 @@ class PeaPodArt extends StatefulWidget {
     this.size = 44,
     this.duration = const Duration(milliseconds: 1300),
     this.autoPlay = false,
+    this.onPlay,
   });
 
   final PeaPodPalette palette;
@@ -162,9 +163,23 @@ class PeaPodArt extends StatefulWidget {
   /// 需要往左补偿这么多，可见左沿才会与正文对齐（否则看着比正文缩进一截）。
   static const double contentLeftInsetRatio = 106 / 448;
 
+  /// 可见内容右沿之后的透明留白占画布边长的比例（与 [contentLeftInsetRatio] 成对）。
+  ///
+  /// 豆荚是斜向图形，水平可见宽度比 contentRatio 的对角线口径窄：path 曲线
+  /// 极值实测 74.7 → 343.7（局部 448 坐标），经内容缩放映射后可见右沿在
+  /// 画布 70.43% 处 → 右侧透明 29.57%。
+  ///
+  /// lockup 排版用「净透明」= 左补偿位移 + 右透明 = 0.2366 + 0.2957 ≈ 0.5323：
+  /// 字标左移 artSize × 0.5323 后，再留 gap 即为墨迹级可见间距。
+  static const double contentRightInsetRatio = 1 - 0.7043;
+
   /// true：挂载即播一轮（历史启动页用法）。
   /// false：默认静止，点按才播一轮，播完回到静止。
   final bool autoPlay;
+
+  /// 点按播动效时的回调（autoPlay 挂载播不触发）。设置页头用它让
+  /// 「第四颗豆」句点与豆荚 Q 弹同步跳出，见 fr_wordmark.dart。
+  final VoidCallback? onPlay;
 
   @override
   State<PeaPodArt> createState() => _PeaPodArtState();
@@ -192,6 +207,7 @@ class _PeaPodArtState extends State<PeaPodArt>
   void _play() {
     HapticFeedback.selectionClick();
     _controller.forward(from: 0);
+    widget.onPlay?.call();
   }
 
   @override

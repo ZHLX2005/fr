@@ -58,12 +58,22 @@ const double kSettingsTrashBarHoverScale = 1.06;
 /// 垃圾桶投放条的定位 key（widget 测试 / 探针用）。
 const Key kSettingsTrashBarKey = Key('settings-trash-bar');
 
-// ── 页头品牌图形（豆荚） ────────────────────────────────────────
-// 页头原本是 titleLarge 的「设置」二字，现改为品牌图形（文字去掉）。
-// 尺寸取「内容 30dp」：22sp 的汉字视觉高度约 23dp，直接等高时豆荚（斜向、
-// 无笔画）看着比文字轻一档，实测偏小；30dp 与右侧 40dp 胶囊按钮的比例才立得住。
-// 画布 = 30 / PeaPodArt.contentRatio ≈ 57.6dp，画布中心即内容中心，行高按画布走。
-const double kSettingsBrandContentSize = 30.0;
+// ── 页头品牌 lockup（豆荚 + 「fr」字标，方向 02「第四颗豆」） ─────
+// 页头是品牌 lockup：豆荚做标志、Nunito「fr」做字标、豆色句点收尾
+// （见 fr_wordmark.dart；原型 temp/fr_brand_header.html）。「设置」二字
+// 不上页面，页面语义由 Semantics(label: '设置') 承担。
+//
+// 尺寸口径（原型定稿）：豆荚内容 26dp（画布 = 26 / contentRatio ≈ 50dp），
+// 字标 25px —— 标志高 : 字号 ≈ 1.04，标志略高于字头；可见间距 = 字号 × 0.4。
+const double kSettingsBrandContentSize = 26.0;
+
+/// 字标字号；句点直径/左距/跳出高度在 FrWordmark 内按它派生。
+const double kSettingsWordmarkSize = 25.0;
+
+/// 字标与豆荚的墨迹级可见间距（= 25 × 0.4）。注意这是**补偿后**的可见值：
+/// 豆荚画布左侧自带 23.66% 透明留白（左补偿对齐页边），右侧透明 29.57%，
+/// 字标须左移 artSize × (left + right) ≈ artSize × 0.5323 才能贴出这个间距。
+const double kSettingsWordmarkGap = 10.0;
 
 /// 页头品牌图形的 key（widget 测试用它定位 / 点按）。
 const Key kSettingsBrandArtKey = Key('settings-brand-peapod');

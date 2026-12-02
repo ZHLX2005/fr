@@ -13,6 +13,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/nav/nav_catalog.dart';
 import '../../core/nav/nav_pins_notifier.dart';
 import '../../core/theme/state/theme_provider.dart';
+import '../../core/ui/brand/fr_wordmark.dart';
 import '../../core/ui/brand/pea_pod_art.dart';
 import '../../core/ui/brand/pea_pod_palette.dart';
 import '../../core/ui/global/nav/main.dart';
@@ -31,6 +32,10 @@ class AppSettingsPage extends ConsumerStatefulWidget {
 class _AppSettingsPageState extends ConsumerState<AppSettingsPage> {
   /// 有钉选格子正在被拖动（仅用于显隐屏幕底部垃圾桶 FAB）。
   bool _dragging = false;
+
+  /// 「第四颗豆」句点的联动入口：豆荚 onPlay 时经它调 play()。
+  /// 挂在页面 State 上，主题切换重建 _Header 也不会丢句点的动画状态。
+  final GlobalKey<FrWordmarkState> _brandBeanKey = GlobalKey();
 
   @override
   Widget build(BuildContext context) {
@@ -65,6 +70,7 @@ class _AppSettingsPageState extends ConsumerState<AppSettingsPage> {
                 _Header(
                   onManage: () => showPinEditorSheet(context),
                   themeMode: themeMode,
+                  beanKey: _brandBeanKey,
                 ),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(4, 6, 4, 12),
@@ -183,33 +189,60 @@ class _TrashFab extends StatelessWidget {
 }
 
 class _Header extends StatelessWidget {
-  const _Header({required this.onManage, required this.themeMode});
+  const _Header({
+    required this.onManage,
+    required this.themeMode,
+    required this.beanKey,
+  });
 
   final VoidCallback onManage;
   final AppThemeMode themeMode;
+  final GlobalKey<FrWordmarkState> beanKey;
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    // 画布 = 内容 30dp / 内容占比；画布里约有 24% 是透明留白（设计稿把豆荚摆在
-    // 偏左上，让斜向图形的视觉重心落在画布中心），直接摆会比正文缩进 ~14dp，
-    // 所以往左补偿留白，让可见左沿对齐页面 16dp 边距。
+    final palette = PeaPodPalette.of(themeMode);
+    // 画布 = 内容 26dp / 内容占比；画布左侧自带 23.66% 透明留白（设计稿把豆荚
+    // 摆在偏左上，让斜向图形的视觉重心落在画布中心），左补偿让可见左沿对齐
+    // 页面 16dp 边距。
     final artSize = kSettingsBrandContentSize / PeaPodArt.contentRatio;
+    // 字标补偿：豆荚水平可见右沿只到画布 70.4%（右侧透明 29.57%，斜向图形的
+    // 水平宽比对角线口径窄），叠加左补偿位移后净透明 ≈ 53.23%。字标左移这段
+    // 再留 gap 才是墨迹级可见间距——用 SizedBox 留 gap 会被透明区撑到 ~27dp。
+    final wordmarkShift = -(artSize *
+        (PeaPodArt.contentLeftInsetRatio + PeaPodArt.contentRightInsetRatio) -
+        kSettingsWordmarkGap);
     return Row(
       children: [
-        // 品牌图形取代「设置」二字：默认静止，点按才播一轮 Q 弹，播完回到静止。
-        // 语义仍标为「设置」—— 标题文字去掉后，屏幕阅读器与自动化测试对页面的
+        // 品牌 lockup 取代「设置」二字：豆荚做标志、「fr」做字标、豆色句点收尾。
+        // 默认静止；点豆荚播一轮 Q 弹，句点经 onPlay 同步跳出回落。
+        // 语义仍标为「设置」—— 页面不写字，屏幕阅读器与自动化测试对页面的
         // 认知不应跟着丢掉。
         Semantics(
           label: '设置',
           button: true,
-          child: Transform.translate(
-            offset: Offset(-artSize * PeaPodArt.contentLeftInsetRatio, 0),
-            child: PeaPodArt(
-              key: kSettingsBrandArtKey,
-              palette: PeaPodPalette.of(themeMode),
-              size: artSize,
-            ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Transform.translate(
+                offset: Offset(-artSize * PeaPodArt.contentLeftInsetRatio, 0),
+                child: PeaPodArt(
+                  key: kSettingsBrandArtKey,
+                  palette: palette,
+                  size: artSize,
+                  onPlay: () => beanKey.currentState?.play(),
+                ),
+              ),
+              Transform.translate(
+                offset: Offset(wordmarkShift, 0),
+                child: FrWordmark(
+                  key: beanKey,
+                  beanColor: palette.dots.first,
+                  fontSize: kSettingsWordmarkSize,
+                ),
+              ),
+            ],
           ),
         ),
         const Spacer(),
