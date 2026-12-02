@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../ui/global/sheet/main.dart';
 import 'calendar_controls.dart';
 import 'calendar_palette.dart';
 
@@ -17,120 +18,103 @@ Future<void> showCalendarSettingsSheet(
   var currentShowCompleted = showCompleted;
   var currentMondayFirst = mondayFirst;
 
-  return showModalBottomSheet<void>(
+  return showBaseSheet<void>(
     context: context,
     isScrollControlled: false,
-    backgroundColor: Colors.transparent,
-    barrierColor: Colors.black.withValues(alpha: 0.16),
+    barrierAlpha: 0.16,
     builder: (sheetContext) {
       return StatefulBuilder(
         builder: (context, setSheetState) {
-          return Container(
-            decoration: BoxDecoration(
-              color: palette.overlay,
-              borderRadius: const BorderRadius.vertical(
-                top: Radius.circular(26),
-              ),
-            ),
-            child: SafeArea(
-              top: false,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(18, 10, 18, 18),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Center(
-                      child: Container(
-                        width: 38,
-                        height: 4,
-                        decoration: BoxDecoration(
-                          color: palette.divider,
-                          borderRadius: BorderRadius.circular(2),
+          return BaseSheetScaffold.fullWidth(
+            surfaceColor: palette.overlay,
+            handleColor: palette.divider,
+            radius: 26,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(18, 0, 18, 18),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const SizedBox(height: 16),
+                  Row(
+                    children: [
+                      Text(
+                        '日历设置',
+                        style: TextStyle(
+                          fontSize: 19,
+                          fontWeight: FontWeight.w600,
+                          color: palette.textPrimary,
                         ),
                       ),
-                    ),
-                    const SizedBox(height: 16),
-                    Row(
-                      children: [
-                        Text(
-                          '日历设置',
-                          style: TextStyle(
-                            fontSize: 19,
-                            fontWeight: FontWeight.w600,
-                            color: palette.textPrimary,
-                          ),
-                        ),
-                        const Spacer(),
-                        GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onTap: () => Navigator.of(sheetContext).pop(),
-                          child: Container(
-                            width: 30,
-                            height: 30,
-                            decoration: BoxDecoration(
-                              color: palette.surfaceAlt,
-                              shape: BoxShape.circle,
-                            ),
-                            child: Icon(
-                              Icons.close,
-                              size: 16,
-                              color: palette.textSecondary,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 18),
-                    Text(
-                      '偏好',
-                      style: TextStyle(
-                        fontSize: 12,
-                        letterSpacing: 0.6,
-                        color: palette.textSecondary,
-                      ),
-                    ),
-                    const SizedBox(height: 9),
-                    _SettingSwitchRow(
-                      icon: Icons.check_circle_outline,
-                      label: '显示已完成任务',
-                      value: currentShowCompleted,
-                      palette: palette,
-                      onChanged: (value) {
-                        setSheetState(() => currentShowCompleted = value);
-                        onShowCompletedChanged(value);
-                      },
-                    ),
-                    _SettingSwitchRow(
-                      icon: Icons.today_outlined,
-                      label: '周一作为一周开始',
-                      value: currentMondayFirst,
-                      palette: palette,
-                      onChanged: (value) {
-                        setSheetState(() => currentMondayFirst = value);
-                        onMondayFirstChanged(value);
-                      },
-                    ),
-                    _SettingActionRow(
-                      icon: Icons.my_location_outlined,
-                      label: '回到今天',
-                      palette: palette,
-                      onTap: () {
-                        Navigator.of(sheetContext).pop();
-                        onGoToday();
-                      },
-                    ),
-                    const SizedBox(height: 12),
-                    SizedBox(
-                      width: double.infinity,
-                      child: CalendarActionButton(
-                        label: '完成',
-                        palette: palette,
+                      const Spacer(),
+                      GestureDetector(
+                        behavior: HitTestBehavior.opaque,
                         onTap: () => Navigator.of(sheetContext).pop(),
+                        child: Container(
+                          width: 30,
+                          height: 30,
+                          decoration: BoxDecoration(
+                            color: palette.surfaceAlt,
+                            shape: BoxShape.circle,
+                          ),
+                          child: Icon(
+                            Icons.close,
+                            size: 16,
+                            color: palette.textSecondary,
+                          ),
+                        ),
                       ),
+                    ],
+                  ),
+                  const SizedBox(height: 18),
+                  Text(
+                    '偏好',
+                    style: TextStyle(
+                      fontSize: 12,
+                      letterSpacing: 0.6,
+                      color: palette.textSecondary,
                     ),
-                  ],
-                ),
+                  ),
+                  const SizedBox(height: 9),
+                  _SettingSwitchRow(
+                    icon: Icons.check_circle_outline,
+                    label: '显示已完成任务',
+                    value: currentShowCompleted,
+                    palette: palette,
+                    onChanged: (value) {
+                      setSheetState(() => currentShowCompleted = value);
+                      onShowCompletedChanged(value);
+                    },
+                  ),
+                  _SettingSwitchRow(
+                    icon: Icons.today_outlined,
+                    label: '周一作为一周开始',
+                    value: currentMondayFirst,
+                    palette: palette,
+                    onChanged: (value) {
+                      setSheetState(() => currentMondayFirst = value);
+                      onMondayFirstChanged(value);
+                    },
+                  ),
+                  _SettingActionRow(
+                    icon: Icons.my_location_outlined,
+                    label: '回到今天',
+                    palette: palette,
+                    onTap: () {
+                      Navigator.of(sheetContext).pop();
+                      onGoToday();
+                    },
+                  ),
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    width: double.infinity,
+                    child: CalendarActionButton(
+                      label: '完成',
+                      palette: palette,
+                      onTap: () => Navigator.of(sheetContext).pop(),
+                    ),
+                  ),
+                ],
               ),
             ),
           );
@@ -168,11 +152,7 @@ class _SettingSwitchRow extends StatelessWidget {
             style: TextStyle(fontSize: 14, color: palette.textPrimary),
           ),
           const Spacer(),
-          CalendarSwitch(
-            value: value,
-            palette: palette,
-            onChanged: onChanged,
-          ),
+          CalendarSwitch(value: value, palette: palette, onChanged: onChanged),
         ],
       ),
     );
@@ -208,11 +188,7 @@ class _SettingActionRow extends StatelessWidget {
               style: TextStyle(fontSize: 14, color: palette.textPrimary),
             ),
             const Spacer(),
-            Icon(
-              Icons.chevron_right,
-              size: 20,
-              color: palette.textSecondary,
-            ),
+            Icon(Icons.chevron_right, size: 20, color: palette.textSecondary),
           ],
         ),
       ),

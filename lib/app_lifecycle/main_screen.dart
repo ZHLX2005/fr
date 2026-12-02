@@ -14,6 +14,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/nav/nav_catalog.dart';
 import '../core/nav/nav_pins_notifier.dart';
 import '../core/ui/global/nav/main.dart';
+import '../core/ui/global/sheet/main.dart';
 import 'apk_auto_update_host.dart';
 import 'press_bounce_curve.dart';
 
@@ -60,11 +61,8 @@ class _MainScreenState extends ConsumerState<MainScreen> {
   Future<void> _openMore(NavPinsState initialPins) async {
     // Consumer 包 sheet 让 grid 在 setPins 后实时重建——用户拖完一项
     // 列表立刻反映新顺序，不必先关弹窗再开。
-    await showModalBottomSheet<void>(
+    await showBaseSheet<void>(
       context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      barrierColor: Colors.black.withValues(alpha: 0.28),
       builder: (ctx) => Consumer(
         builder: (ctx, ref, _) {
           final cs = Theme.of(ctx).colorScheme;
@@ -73,173 +71,129 @@ class _MainScreenState extends ConsumerState<MainScreen> {
               .map(navEntryById)
               .whereType<NavEntry>()
               .toList();
-          return Padding(
-            padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                color: cs.surface,
-                borderRadius: BorderRadius.circular(28),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.18),
-                    blurRadius: 40,
-                    offset: const Offset(0, 12),
-                  ),
-                ],
-              ),
-              child: SafeArea(
-                top: false,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const SizedBox(height: 10),
-                    Container(
-                      width: 36,
-                      height: 4,
-                      decoration: BoxDecoration(
-                        color: cs.outlineVariant,
-                        borderRadius: BorderRadius.circular(99),
-                      ),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(18, 12, 8, 8),
-                      child: Row(
-                        children: [
-                          Text(
-                            '更多',
-                            style: Theme.of(ctx).textTheme.titleMedium
-                                ?.copyWith(fontWeight: FontWeight.w700),
-                          ),
-                          const Spacer(),
-                          TextButton(
-                            onPressed: () {
-                              Navigator.pop(ctx);
-                              WidgetsBinding.instance.addPostFrameCallback((_) {
-                                if (!mounted) return;
-                                _select(kSettingsNavId);
-                              });
-                            },
-                            child: const Text('设置'),
-                          ),
-                        ],
-                      ),
-                    ),
-                    if (overflow.isEmpty)
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(18, 8, 18, 28),
-                        child: Text(
-                          '没有溢出快捷。在设置里打开更多入口，或把容量调成 3。',
-                          style: TextStyle(color: cs.onSurfaceVariant),
-                        ),
-                      )
-                    else
-                      // 重绘隔离：拖拽拾起/邻居让位/落位飞回的动画帧只允许
-                      // 重绘网格自身图层。若不隔离，每帧动画都会把整张弹窗
-                      // 图层标脏，连带重绘卡片的 blur-40 大阴影 —— 拖拽掉帧
-                      // 的根源（设置页钉选网格已做同款隔离，见 app_settings_page）。
-                      RepaintBoundary(
-                        child: Padding(
-                          padding: const EdgeInsets.fromLTRB(14, 0, 14, 20),
-                          // 拖拽排序：复用 lab 收藏同款 ReorderableBuilder，但
-                          // longPressDelay 缩短到 200ms 提速、feedback 放 1.10
-                          // 弹起（iOS 触控反馈），拖动项带阴影（lab 收藏关闭
-                          // 阴影是为适应面板暗底，这里 sheet 明底需要浮起）。
-                          //
-                          // iOS q 弹感四件套（曲线全部 easeOutBack，过冲 ~10%
-                          // 再收敛）：拾起 200ms 弹到 1.10（包默认 0ms 生切）；
-                          // 邻居让位 280ms 过冲（不设 curve 时包内部裸
-                          // controller 是线性，机械感的根源）；落位 360ms 快速
-                          // 飞回槽位并过冲 settle；提交重排 260ms 同曲线兜底。
-                          child: ReorderableBuilder<String>.builder(
-                            longPressDelay: const Duration(milliseconds: 200),
-                            feedbackScaleFactor: 1.10,
-                            animationConfig: const ReorderableAnimationConfig(
-                              dragFeedbackDuration: Duration(milliseconds: 200),
-                              dragFeedbackCurve: Curves.easeOutBack,
-                              draggingPositionChangeDuration: Duration(
-                                milliseconds: 280,
-                              ),
-                              draggingPositionChangeCurve: Curves.easeOutBack,
-                              releasedItemDuration: Duration(milliseconds: 360),
-                              releasedItemCurve: Curves.easeOutBack,
-                              positionChangeDuration: Duration(
-                                milliseconds: 260,
-                              ),
-                              positionChangeCurve: Curves.easeOutBack,
-                            ),
-                            dragChildBoxDecoration: BoxDecoration(
-                              color: cs.onSurface.withValues(alpha: 0.06),
-                              borderRadius: BorderRadius.circular(16),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: Colors.black.withValues(alpha: 0.22),
-                                  blurRadius: 24,
-                                  offset: const Offset(0, 10),
-                                ),
-                              ],
-                            ),
-                            onDragStarted: (_) => HapticFeedback.lightImpact(),
-                            // 跨格换位 tick（包契约：仅真正换位时回调，非逐帧）
-                            onUpdatedDraggedChild: (_) =>
-                                HapticFeedback.selectionClick(),
-                            onDragEnd: (_) => HapticFeedback.mediumImpact(),
-                            onReorder: (reorderFn) {
-                              // 重组 overflow id 列表后回写 navPins
-                              // （保留可见槽顺序不动）。不在此处再打触感——
-                              // onDragEnd 先于 onReorder 触发，双 medium
-                              // 会糊成一声闷响，落位单响才清脆。
-                              final overflowIds = pins.overflowIds.toList(
-                                growable: false,
-                              );
-                              final reordered = reorderFn(overflowIds);
-                              ref.read(navPinsProvider.notifier).setPins([
-                                ...pins.visibleIds,
-                                ...reordered,
-                              ]);
-                            },
-                            itemCount: overflow.length,
-                            childBuilder: (itemBuilder) {
-                              return GridView.builder(
-                                shrinkWrap: true,
-                                physics: const NeverScrollableScrollPhysics(),
-                                gridDelegate:
-                                    const SliverGridDelegateWithFixedCrossAxisCount(
-                                      crossAxisCount: 4,
-                                      mainAxisSpacing: 10,
-                                      crossAxisSpacing: 10,
-                                      childAspectRatio: 1.0,
-                                    ),
-                                itemCount: overflow.length,
-                                itemBuilder: (gridCtx, i) {
-                                  return itemBuilder(
-                                    // ReorderableBuilder 强约束：每个子项必须
-                                    // 有唯一 key（initChildren 的 assert），
-                                    // 漏了 debug 下整个 sheet 直接 build 失败
-                                    _MoreCell(
-                                      key: ValueKey(overflow[i].id),
-                                      entry: overflow[i],
-                                      onTap: () {
-                                        final id = overflow[i].id;
-                                        Navigator.pop(ctx);
-                                        WidgetsBinding.instance
-                                            .addPostFrameCallback((_) {
-                                              if (!mounted) return;
-                                              _select(id);
-                                            });
-                                      },
-                                    ),
-                                    i,
-                                  );
-                                },
-                              );
-                            },
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
+          return BaseSheetScaffold(
+            shrinkToContent: true,
+            title: '更多',
+            trailing: TextButton(
+              onPressed: () {
+                Navigator.pop(ctx);
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (!mounted) return;
+                  _select(kSettingsNavId);
+                });
+              },
+              child: const Text('设置'),
             ),
+            child: overflow.isEmpty
+                ? Padding(
+                    padding: const EdgeInsets.fromLTRB(18, 8, 18, 28),
+                    child: Text(
+                      '没有溢出快捷。在设置里打开更多入口，或把容量调成 3。',
+                      style: TextStyle(color: cs.onSurfaceVariant),
+                    ),
+                  )
+                :
+                  // 重绘隔离：拖拽拾起/邻居让位/落位飞回的动画帧只允许
+                  // 重绘网格自身图层。若不隔离，每帧动画都会把整张弹窗
+                  // 图层标脏，连带重绘卡片的 blur-40 大阴影 —— 拖拽掉帧
+                  // 的根源（设置页钉选网格已做同款隔离，见 app_settings_page）。
+                  RepaintBoundary(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(14, 0, 14, 20),
+                      // 拖拽排序：复用 lab 收藏同款 ReorderableBuilder，但
+                      // longPressDelay 缩短到 200ms 提速、feedback 放 1.10
+                      // 弹起（iOS 触控反馈），拖动项带阴影（lab 收藏关闭
+                      // 阴影是为适应面板暗底，这里 sheet 明底需要浮起）。
+                      //
+                      // iOS q 弹感四件套（曲线全部 easeOutBack，过冲 ~10%
+                      // 再收敛）：拾起 200ms 弹到 1.10（包默认 0ms 生切）；
+                      // 邻居让位 280ms 过冲（不设 curve 时包内部裸
+                      // controller 是线性，机械感的根源）；落位 360ms 快速
+                      // 飞回槽位并过冲 settle；提交重排 260ms 同曲线兜底。
+                      child: ReorderableBuilder<String>.builder(
+                        longPressDelay: const Duration(milliseconds: 200),
+                        feedbackScaleFactor: 1.10,
+                        animationConfig: const ReorderableAnimationConfig(
+                          dragFeedbackDuration: Duration(milliseconds: 200),
+                          dragFeedbackCurve: Curves.easeOutBack,
+                          draggingPositionChangeDuration: Duration(
+                            milliseconds: 280,
+                          ),
+                          draggingPositionChangeCurve: Curves.easeOutBack,
+                          releasedItemDuration: Duration(milliseconds: 360),
+                          releasedItemCurve: Curves.easeOutBack,
+                          positionChangeDuration: Duration(milliseconds: 260),
+                          positionChangeCurve: Curves.easeOutBack,
+                        ),
+                        dragChildBoxDecoration: BoxDecoration(
+                          color: cs.onSurface.withValues(alpha: 0.06),
+                          borderRadius: BorderRadius.circular(16),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withValues(alpha: 0.22),
+                              blurRadius: 24,
+                              offset: const Offset(0, 10),
+                            ),
+                          ],
+                        ),
+                        onDragStarted: (_) => HapticFeedback.lightImpact(),
+                        // 跨格换位 tick（包契约：仅真正换位时回调，非逐帧）
+                        onUpdatedDraggedChild: (_) =>
+                            HapticFeedback.selectionClick(),
+                        onDragEnd: (_) => HapticFeedback.mediumImpact(),
+                        onReorder: (reorderFn) {
+                          // 重组 overflow id 列表后回写 navPins
+                          // （保留可见槽顺序不动）。不在此处再打触感——
+                          // onDragEnd 先于 onReorder 触发，双 medium
+                          // 会糊成一声闷响，落位单响才清脆。
+                          final overflowIds = pins.overflowIds.toList(
+                            growable: false,
+                          );
+                          final reordered = reorderFn(overflowIds);
+                          ref.read(navPinsProvider.notifier).setPins([
+                            ...pins.visibleIds,
+                            ...reordered,
+                          ]);
+                        },
+                        itemCount: overflow.length,
+                        childBuilder: (itemBuilder) {
+                          return GridView.builder(
+                            shrinkWrap: true,
+                            physics: const NeverScrollableScrollPhysics(),
+                            gridDelegate:
+                                const SliverGridDelegateWithFixedCrossAxisCount(
+                                  crossAxisCount: 4,
+                                  mainAxisSpacing: 10,
+                                  crossAxisSpacing: 10,
+                                  childAspectRatio: 1.0,
+                                ),
+                            itemCount: overflow.length,
+                            itemBuilder: (gridCtx, i) {
+                              return itemBuilder(
+                                // ReorderableBuilder 强约束：每个子项必须
+                                // 有唯一 key（initChildren 的 assert），
+                                // 漏了 debug 下整个 sheet 直接 build 失败
+                                _MoreCell(
+                                  key: ValueKey(overflow[i].id),
+                                  entry: overflow[i],
+                                  onTap: () {
+                                    final id = overflow[i].id;
+                                    Navigator.pop(ctx);
+                                    WidgetsBinding.instance
+                                        .addPostFrameCallback((_) {
+                                          if (!mounted) return;
+                                          _select(id);
+                                        });
+                                  },
+                                ),
+                                i,
+                              );
+                            },
+                          );
+                        },
+                      ),
+                    ),
+                  ),
           );
         },
       ),

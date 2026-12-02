@@ -75,3 +75,14 @@
 `plan/game-kit-unification.md` Phase 4（`GameRoomShell`）正是 S3 的对局页部分，且明确写着「**存量 9 个对局页不强迁；新游戏强制用壳**」。
 **建议修订为「新代码强制 + 存量按收益分批」**：现存重复量已达 7422 行量级，按原计划搁置不划算。
 该计划另有 Phase 3（表情包通路）标记 IN PROGRESS，与 §3 热点 C 的「9 个 demo 脚本未接共享段」是同一件事的两面。
+
+### S2 补缺落地记录（2026-12-02）—— BaseSheetScaffold
+
+| 项 | 结果 |
+|---|---|
+| 新建件 | `BaseSheetScaffold` + `showBaseSheet`（`lib/core/ui/global/sheet/main.dart`）。范式取自远程连接切布局抽屉（`rt_layout_picker`）与设置页钉选管理弹窗这对同款浮卡；两型：`floating`（四周留白浮卡：28 圆角 + 把手 + 标题行 + 高度封顶 + 键盘避让）/ `fullWidth`（通栏顶贴：只圆上角、无投影、高度随内容）。域内调色板（日历 CalendarPalette、环提交 ColorStrategy）经 surfaceColor / handleColor / borderColor 显式覆盖，不被 colorScheme 换掉 |
+| 接入点 | 8 个文件：rt 布局切换抽屉、设置钉选管理弹窗、⋯ 溢出面板（浮卡型）；日历日期/时间/设置/任务四面板、rt 触摸板灵敏度、环提交面板（通栏型） |
+| 消除的重复 | 各文件原先各存一份圆角卡壳（28 圆角 / 把手 36×4 / 投影 blur40 / 高度占屏比 0.85 / 键盘避让），共 8 份样板归一 |
+| 顺带修正 | rt 灵敏度面板此前连卡片都没有（透明底裸内容），迁移后获得浮卡外观；设置钉选管理弹窗与 RT 抽屉的视觉常量从模块自治改为全局单源 |
+| 验证 | `flutter analyze` 改动范围 0 error / 0 warning（3 条 info 为 reorderable 拖拽配置既有弃用提示）；新件消费方 8 文件（非零引用）；`dart format` 已归一缩进 |
+| 遗留 | lib/core 内仍有 13 个文件、28 处裸 `showModalBottomSheet`（选择器类为主：pi_chat / record_sheet / doubletime / focus_timer / gallery_manage / github_issues / md_composer / novel_reader / rt_ble_mouse / rt_layouts_card / rt_shortcut_bar / local_game / timetable / emoji_panel）——形态各异（列表选择器、全高表单页），待第二批按热点 A「已有件漏用」推进 |

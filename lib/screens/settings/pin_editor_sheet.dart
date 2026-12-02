@@ -3,8 +3,6 @@
 // OS 通知栏快捷开关编辑器的编排：设置主页面只留已钉格子，
 // 全量清单收进这个圆角弹窗。弹窗内只管钉与拔，排序在主页面长按拖动。
 
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -12,15 +10,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/nav/nav_catalog.dart';
 import '../../core/nav/nav_pins_notifier.dart';
 import '../../core/ui/global/nav/main.dart';
+import '../../core/ui/global/sheet/main.dart';
 import 'const_settings.dart';
 
 /// 打开钉选管理弹窗（圆角 · 分组 · 搜索 · 点选钉/拔）。
 Future<void> showPinEditorSheet(BuildContext context) {
-  return showModalBottomSheet<void>(
+  return showBaseSheet<void>(
     context: context,
-    isScrollControlled: true,
-    backgroundColor: Colors.transparent,
-    barrierColor: Colors.black.withValues(alpha: kSettingsSheetBarrierAlpha),
     builder: (_) => const _PinEditorSheet(),
   );
 }
@@ -55,171 +51,100 @@ class _PinEditorSheetState extends ConsumerState<_PinEditorSheet> {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    final mq = MediaQuery.of(context);
     final pins = ref.watch(navPinsProvider);
-    // 键盘弹出时收窄弹窗高度，避免整体被顶出屏幕顶端；
-    // 横屏 + 键盘时差值可能为负，clamp 到 0 防 BoxConstraints assert。
-    final height = math.max(
-      0.0,
-      math.min(
-        mq.size.height * kSettingsSheetHeightFactor,
-        mq.size.height - mq.viewInsets.bottom - 120,
-      ),
-    );
     final groups = _filter == null ? NavGroup.values : [_filter!];
 
-    return Padding(
-      padding: EdgeInsets.only(bottom: mq.viewInsets.bottom),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
-        child: SizedBox(
-          height: height,
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: cs.surface,
-              borderRadius: BorderRadius.circular(kSettingsSheetRadius),
-              boxShadow: const [
-                BoxShadow(
-                  color: Colors.black26,
-                  blurRadius: 40,
-                  offset: Offset(0, 12),
+    // 浮卡骨架（圆角 / 把手 / 标题行 / 高度封顶 / 键盘避让）由全局组件承担。
+    return BaseSheetScaffold(
+      title: '管理钉选',
+      trailing: Text(
+        '已钉 ${pins.pinIds.length}',
+        style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+      ),
+      subtitle: Text(
+        '点选格子钉上 / 拔下；排序请在设置页长按拖动',
+        style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+      ),
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+            child: TextField(
+              onChanged: (v) => setState(() => _query = v),
+              decoration: InputDecoration(
+                hintText: '搜索入口',
+                prefixIcon: const Icon(Icons.search, size: 20),
+                isDense: true,
+                filled: true,
+                fillColor: cs.surfaceContainerHighest.withValues(alpha: 0.55),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(980),
+                  borderSide: BorderSide.none,
                 ),
-              ],
-            ),
-            child: SafeArea(
-              top: false,
-              child: Column(
-                children: [
-                  const SizedBox(height: 10),
-                  Container(
-                    width: 36,
-                    height: 4,
-                    decoration: BoxDecoration(
-                      color: cs.outlineVariant,
-                      borderRadius: BorderRadius.circular(99),
-                    ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(18, 12, 18, 0),
-                    child: Row(
-                      children: [
-                        Text(
-                          '管理钉选',
-                          style: Theme.of(context).textTheme.titleMedium
-                              ?.copyWith(fontWeight: FontWeight.w700),
-                        ),
-                        const Spacer(),
-                        Text(
-                          '已钉 ${pins.pinIds.length}',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: cs.onSurfaceVariant,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(18, 6, 18, 0),
-                    child: Text(
-                      '点选格子钉上 / 拔下；排序请在设置页长按拖动',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: cs.onSurfaceVariant,
-                      ),
-                    ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
-                    child: TextField(
-                      onChanged: (v) => setState(() => _query = v),
-                      decoration: InputDecoration(
-                        hintText: '搜索入口',
-                        prefixIcon: const Icon(Icons.search, size: 20),
-                        isDense: true,
-                        filled: true,
-                        fillColor: cs.surfaceContainerHighest.withValues(
-                          alpha: 0.55,
-                        ),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(980),
-                          borderSide: BorderSide.none,
-                        ),
-                        contentPadding: const EdgeInsets.symmetric(
-                          vertical: 12,
-                        ),
-                      ),
-                    ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
-                    child: Row(
-                      children: [
-                        _FilterPill(
-                          label: '全部',
-                          selected: _filter == null,
-                          onTap: () => setState(() => _filter = null),
-                        ),
-                        for (final g in NavGroup.values)
-                          _FilterPill(
-                            label: _groupLabel(g),
-                            selected: _filter == g,
-                            onTap: () => setState(() => _filter = g),
-                          ),
-                      ],
-                    ),
-                  ),
-                  Expanded(
-                    child: Builder(
-                      builder: (context) {
-                        final sections = <Widget>[];
-                        for (final g in groups) {
-                          final entries = navEntriesInGroup(
-                            g,
-                          ).where(_match).toList(growable: false);
-                          if (entries.isEmpty) continue;
-                          sections
-                            ..add(
-                              _SectionHeader(group: g, total: entries.length),
-                            )
-                            ..add(
-                              _SectionGrid(
-                                entries: entries,
-                                pinnedIds: pins.pinIds,
-                              ),
-                            );
-                        }
-                        if (sections.isEmpty) {
-                          return Center(
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(
-                                  Icons.search_off_rounded,
-                                  size: 36,
-                                  color: cs.onSurfaceVariant,
-                                ),
-                                const SizedBox(height: 8),
-                                Text(
-                                  '无匹配项',
-                                  style: TextStyle(color: cs.onSurfaceVariant),
-                                ),
-                              ],
-                            ),
-                          );
-                        }
-                        return ListView(
-                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                          children: sections,
-                        );
-                      },
-                    ),
-                  ),
-                ],
+                contentPadding: const EdgeInsets.symmetric(vertical: 12),
               ),
             ),
           ),
-        ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
+            child: Row(
+              children: [
+                _FilterPill(
+                  label: '全部',
+                  selected: _filter == null,
+                  onTap: () => setState(() => _filter = null),
+                ),
+                for (final g in NavGroup.values)
+                  _FilterPill(
+                    label: _groupLabel(g),
+                    selected: _filter == g,
+                    onTap: () => setState(() => _filter = g),
+                  ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: Builder(
+              builder: (context) {
+                final sections = <Widget>[];
+                for (final g in groups) {
+                  final entries = navEntriesInGroup(
+                    g,
+                  ).where(_match).toList(growable: false);
+                  if (entries.isEmpty) continue;
+                  sections
+                    ..add(_SectionHeader(group: g, total: entries.length))
+                    ..add(
+                      _SectionGrid(entries: entries, pinnedIds: pins.pinIds),
+                    );
+                }
+                if (sections.isEmpty) {
+                  return Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.search_off_rounded,
+                          size: 36,
+                          color: cs.onSurfaceVariant,
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          '无匹配项',
+                          style: TextStyle(color: cs.onSurfaceVariant),
+                        ),
+                      ],
+                    ),
+                  );
+                }
+                return ListView(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                  children: sections,
+                );
+              },
+            ),
+          ),
+        ],
       ),
     );
   }

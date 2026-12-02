@@ -14,6 +14,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/theme/colors/strategy/color_strategy/color_strategy.dart';
 import '../global/notification/main.dart';
+import '../global/sheet/main.dart';
 import '../../kvcli/active_group_provider.dart';
 import '../../kvcli/todo_submit_service.dart';
 import '../../../core/theme/context/colors.dart';
@@ -24,10 +25,8 @@ import 'const_global_ring.dart';
 /// [context] 必须是一个带 Navigator 的 context —— 圆环挂在 Navigator 之上，
 /// 它自己的 context 里没有 Navigator，调用方要传 `navigatorKey.currentContext`。
 Future<bool> showRingSubmitSheet(BuildContext context) async {
-  final ok = await showModalBottomSheet<bool>(
+  final ok = await showBaseSheet<bool>(
     context: context,
-    isScrollControlled: true,
-    backgroundColor: Colors.transparent,
     builder: (_) => const _RingSubmitSheet(),
   );
   return ok ?? false;
@@ -71,8 +70,9 @@ class _RingSubmitSheetState extends ConsumerState<_RingSubmitSheet> {
   Future<void> _loadTopics() async {
     try {
       final gid = await _resolveGroupId();
-      final topics =
-          await ref.read(todoSubmitServiceProvider).loadTopics(groupId: gid);
+      final topics = await ref
+          .read(todoSubmitServiceProvider)
+          .loadTopics(groupId: gid);
       if (!mounted) return;
       setState(() => _topics = topics);
     } catch (_) {
@@ -113,33 +113,21 @@ class _RingSubmitSheetState extends ConsumerState<_RingSubmitSheet> {
   @override
   Widget build(BuildContext context) {
     final colors = context.colors;
-    // 键盘弹起时把面板顶上去
-    final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
 
-    return Padding(
-      padding: EdgeInsets.only(bottom: bottomInset),
-      child: Container(
-        decoration: BoxDecoration(
-          color: colors.surface,
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
-          border: Border.all(color: colors.outline),
-        ),
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+    // 通栏顶贴型：环提交面板用 ColorStrategy 自己的配色（surface / outline），
+    // 经显式覆盖传给全局骨架，避免被 colorScheme 换掉。
+    return BaseSheetScaffold.fullWidth(
+      surfaceColor: colors.surface,
+      handleColor: colors.outline,
+      borderColor: colors.outline,
+      radius: 20,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Center(
-              child: Container(
-                width: 36,
-                height: 4,
-                margin: const EdgeInsets.only(bottom: 12),
-                decoration: BoxDecoration(
-                  color: colors.outline,
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
-            ),
+            const SizedBox(height: 12),
             Text(
               '提交 KV 需求',
               style: TextStyle(

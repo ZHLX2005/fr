@@ -18,6 +18,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
 import '../../../core/theme/context/colors.dart';
+import '../../ui/global/sheet/main.dart';
 import '../data/rt_constants.dart';
 import '../protocol/rt_session.dart';
 import '../protocol/rt_touchpad_engine.dart';
@@ -390,42 +391,32 @@ Future<void> showRtSensitivitySheet(
   required double value,
   required ValueChanged<double> onChanged,
 }) {
-  return showModalBottomSheet<void>(
+  return showBaseSheet<void>(
     context: context,
-    backgroundColor: Colors.transparent,
     builder: (sheetCtx) {
       final cs = Theme.of(sheetCtx).colorScheme;
       return StatefulBuilder(
         builder: (sheetCtx, setSheet) {
-          return Padding(
-            padding: const EdgeInsets.fromLTRB(20, 18, 20, 24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  '触摸板灵敏度',
-                  style: Theme.of(sheetCtx).textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  '指针速度倍率（触摸板自己的加速度曲线，不受电脑设置影响）',
-                  style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
-                ),
-                Slider(
-                  value: value,
-                  min: kRtPadSensitivityMin,
-                  max: kRtPadSensitivityMax,
-                  divisions: 21,
-                  label: value.toStringAsFixed(1),
-                  onChanged: (v) {
-                    setSheet(() => value = v);
-                    onChanged(v);
-                  },
-                ),
-              ],
+          return BaseSheetScaffold(
+            shrinkToContent: true,
+            title: '触摸板灵敏度',
+            subtitle: Text(
+              '指针速度倍率（触摸板自己的加速度曲线，不受电脑设置影响）',
+              style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
+              child: Slider(
+                value: value,
+                min: kRtPadSensitivityMin,
+                max: kRtPadSensitivityMax,
+                divisions: 21,
+                label: value.toStringAsFixed(1),
+                onChanged: (v) {
+                  setSheet(() => value = v);
+                  onChanged(v);
+                },
+              ),
             ),
           );
         },

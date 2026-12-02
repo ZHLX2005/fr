@@ -16,18 +16,14 @@
 // 画布与写字页是同一张布局表的两种渲染形态（kind=canvas / kind=writer），
 // 所以切换抽屉对两者通用。
 
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../ui/global/sheet/main.dart';
 import '../data/rt_prefs.dart';
 
-// 视觉参数对齐 settings 钉选管理弹窗（screens/settings/const_settings.dart
-// 的格子/弹窗两组常量）：两个抽屉一套观感。按模块自治各存一份，不跨模块引常量。
-const double _kSheetRadius = 28.0;
-const double _kSheetBarrierAlpha = 0.28;
-const double _kSheetHeightFactor = 0.85;
+// 视觉参数（圆角 / 遮罩 / 高度 / 网格）统一由全局弹层骨架与设置页同款常量
+// 提供，见 lib/core/ui/global/sheet/main.dart 与 const_settings.dart。
 const int _kCellCrossAxisCount = 4;
 const double _kCellSpacing = 10.0;
 const double _kCellAspectRatio = 1.0;
@@ -51,11 +47,8 @@ Future<void> showRtLayoutPicker(
   required void Function(String id, String groupOrient) onPick,
   VoidCallback? onOpenSettings,
 }) {
-  return showModalBottomSheet<void>(
+  return showBaseSheet<void>(
     context: context,
-    isScrollControlled: true,
-    backgroundColor: Colors.transparent,
-    barrierColor: Colors.black.withValues(alpha: _kSheetBarrierAlpha),
     builder: (_) => _LayoutPickerSheet(
       layouts: layouts,
       onPick: onPick,
@@ -96,126 +89,56 @@ class _LayoutPickerSheet extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    final mq = MediaQuery.of(context);
     // 当前朝向从 MediaQuery 现读：转屏会重建本路由，勾与「当前」跟着设备
     // 走——面板得以驱动方向（点另一朝向组只转屏不关）。
     final orientation =
         MediaQuery.orientationOf(context) == Orientation.landscape
         ? kRtCanvasOrientLandscape
         : kRtCanvasOrientPortrait;
-    // 高度公式同 pin_editor：目标占屏比 + 底部 inset 兜底（本抽屉无输入框，
-    // 但写字页 composer 可能正拉着键盘，防极端横屏时被顶出屏幕）。
-    final height = math.max(
-      0.0,
-      math.min(
-        mq.size.height * _kSheetHeightFactor,
-        mq.size.height - mq.viewInsets.bottom - 120,
-      ),
-    );
     // 空组不渲染段头（两组全空 → 居中空态）。
     final sections = [
       for (final (groupOrient, entries) in _groups)
         if (entries.isNotEmpty) (groupOrient, entries),
     ];
 
-    return Padding(
-      padding: EdgeInsets.only(bottom: mq.viewInsets.bottom),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
-        child: SizedBox(
-          height: height,
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: cs.surface,
-              borderRadius: BorderRadius.circular(_kSheetRadius),
-              boxShadow: const [
-                BoxShadow(
-                  color: Colors.black26,
-                  blurRadius: 40,
-                  offset: Offset(0, 12),
-                ),
-              ],
+    // 浮卡骨架（圆角 / 把手 / 标题行 / 高度封顶 / 键盘避让）由全局组件承担。
+    return BaseSheetScaffold(
+      title: '切换布局',
+      trailing: onOpenSettings == null
+          ? null
+          : _MoreSettingsPill(
+              // 选中即关抽屉再进设置页（与格子选中同一时序）。
+              onTap: () {
+                Navigator.of(context).pop();
+                onOpenSettings!();
+              },
             ),
-            child: SafeArea(
-              top: false,
-              child: Column(
-                children: [
-                  const SizedBox(height: 10),
-                  Container(
-                    width: 36,
-                    height: 4,
-                    decoration: BoxDecoration(
-                      color: cs.outlineVariant,
-                      borderRadius: BorderRadius.circular(99),
-                    ),
+      subtitle: Text(
+        '当前：${layouts.activeFor(orientation)?.name ?? '—'}',
+        style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+      ),
+      child: sections.isEmpty
+          ? Center(
+              child: Text('暂无布局', style: TextStyle(color: cs.onSurfaceVariant)),
+            )
+          : ListView(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+              children: [
+                for (final (groupOrient, entries) in sections) ...[
+                  _GroupHeader(
+                    groupOrient: groupOrient,
+                    isCurrent: groupOrient == orientation,
                   ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(18, 12, 18, 0),
-                    child: Row(
-                      children: [
-                        Text(
-                          '切换布局',
-                          style: Theme.of(context).textTheme.titleMedium
-                              ?.copyWith(fontWeight: FontWeight.w700),
-                        ),
-                        const Spacer(),
-                        if (onOpenSettings != null)
-                          _MoreSettingsPill(
-                            // 选中即关抽屉再进设置页（与格子选中同一时序）。
-                            onTap: () {
-                              Navigator.of(context).pop();
-                              onOpenSettings!();
-                            },
-                          ),
-                      ],
-                    ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(18, 4, 18, 0),
-                    child: Align(
-                      alignment: Alignment.centerLeft,
-                      child: Text(
-                        '当前：${layouts.activeFor(orientation)?.name ?? '—'}',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: cs.onSurfaceVariant,
-                        ),
-                      ),
-                    ),
-                  ),
-                  Expanded(
-                    child: sections.isEmpty
-                        ? Center(
-                            child: Text(
-                              '暂无布局',
-                              style: TextStyle(color: cs.onSurfaceVariant),
-                            ),
-                          )
-                        : ListView(
-                            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                            children: [
-                              for (final (groupOrient, entries) in sections) ...[
-                                _GroupHeader(
-                                  groupOrient: groupOrient,
-                                  isCurrent: groupOrient == orientation,
-                                ),
-                                _GroupGrid(
-                                  groupOrient: groupOrient,
-                                  orientation: orientation,
-                                  layouts: layouts,
-                                  entries: entries,
-                                  onPick: onPick,
-                                ),
-                              ],
-                            ],
-                          ),
+                  _GroupGrid(
+                    groupOrient: groupOrient,
+                    orientation: orientation,
+                    layouts: layouts,
+                    entries: entries,
+                    onPick: onPick,
                   ),
                 ],
-              ),
+              ],
             ),
-          ),
-        ),
-      ),
     );
   }
 }
@@ -382,7 +305,9 @@ class _LayoutCell extends StatelessWidget {
                       textAlign: TextAlign.center,
                       style: TextStyle(
                         fontSize: _kCellLabelSize,
-                        fontWeight: isActive ? FontWeight.w700 : FontWeight.w600,
+                        fontWeight: isActive
+                            ? FontWeight.w700
+                            : FontWeight.w600,
                       ),
                     ),
                   ],
