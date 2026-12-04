@@ -54,10 +54,14 @@ const SpringDescription kCalendarPanelSpring = SpringDescription(
 );
 
 /// 月历 / 周条翻页轮盘弹簧。
+///
+/// 300/28 的阻尼比只有 0.81：零初速过冲 1.3%（358px 宽 ≈ 4.6px），叠上
+/// 松手速度后过冲更大——观感就是「新月份冲过头再弹回来」。提到 300/34
+/// （ζ≈0.98）后过冲 < 0.1%，落位是一次收敛。
 const SpringDescription kCalendarFlipSpring = SpringDescription(
   mass: 1,
   stiffness: 300,
-  damping: 28,
+  damping: 34,
 );
 
 /// 松手前动量投射时长（ms）。
@@ -107,6 +111,24 @@ double calendarRubberView(double x, double viewport) =>
 /// 动量投射：按松手速度 [velocityPxPerMs] 投射 130ms 后的值。
 double calendarProject(double value, double velocityPxPerMs, double range) =>
     value + velocityPxPerMs * kCalendarMomentumMs / math.max(1.0, range);
+
+/// 指针速度（px/ms）→ 归一化弹簧初速度（值域单位/秒）。
+///
+/// 弹簧的值域是 0..1（1 = 翻过一整屏），而指针速度是 px/ms，两者差一个
+/// 「1000ms/s ÷ 屏宽」因子。漏掉这个换算（曾写成 `v * width`）会让初速度
+/// 放大 width² 倍：358px 宽、轻扫 1.2px/ms 时初速从 3.35/s 变成 429.6/s，
+/// 峰值冲到 11.09 —— 表现就是松手后新月份飞过整屏再弹回来。
+///
+/// 归一化后仍要限幅：物理上再快的轻扫也只该「刚好落位」，超出部分
+/// 只会变成过冲。
+double calendarNormalizedVelocity(double velocityPxPerMs, double range) {
+  final v = velocityPxPerMs.abs() * 1000 / math.max(1.0, range);
+  return math.min(v, kCalendarMaxSpringVelocity);
+}
+
+/// 弹簧初速度上限（值域单位/秒）。约等于「4 屏/秒」——再快也不会让
+/// 落位过程出现可见过冲。
+const double kCalendarMaxSpringVelocity = 6.0;
 
 /// 弹簧驱动器：AnimationController.unbounded + SpringSimulation。
 ///

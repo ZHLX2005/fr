@@ -90,12 +90,23 @@ class _CalendarMonthPaneState extends State<CalendarMonthPane>
   bool _flipDragging = false;
   bool _collapseDragging = false;
 
+  /// 纵向拖拽是否已越过死区（越过后才开始驱动收展）。
+  bool _collapseArmed = false;
+
   /// 月历网格区宽度：布局期由 LayoutBuilder 写入，供翻月位移与拖拽换算。
   double _gridWidth = 0;
 
+  /// 行数的连续值。月份行数在 4/5/6 之间变化，直接用整数会让月历区
+  /// 高度在翻月提交那一帧跳 56px；走弹簧后高度连续变化。
+  final ValueNotifier<double> _rowsT = ValueNotifier<double>(0);
+  late final CalendarSpring _rowsSpring;
+
   int get _rows => _rowsFor(widget.month);
-  double get _monthHeight => _rows * widget.rowHeight;
-  double get _range => math.max(1.0, _monthHeight - widget.rowHeight);
+
+  /// 拖拽换算基准：手势开始时锁定，拖拽期间不随行数弹簧漂移——
+  /// 否则翻月后行数还在过渡时拖收展，手指位移对应的收展量会跟着变，
+  /// 跟手关系被破坏。
+  double get _range => math.max(1.0, _rows * widget.rowHeight - widget.rowHeight);
 
   int _rowsFor(DateTime month) {
     final first = DateTime(month.year, month.month, 1);
@@ -112,11 +123,20 @@ class _CalendarMonthPaneState extends State<CalendarMonthPane>
       description: kCalendarFlipSpring,
       onUpdate: _onFlipTick,
     );
+    _rowsSpring = CalendarSpring(
+      vsync: this,
+      description: kCalendarCollapseSpring,
+      onUpdate: () => _rowsT.value = _rowsSpring.value,
+    );
+    _rowsSpring.jump(_rows.toDouble());
+    _rowsT.value = _rows.toDouble();
   }
 
   @override
   void dispose() {
     _flipSpring.dispose();
+    _rowsSpring.dispose();
+    _rowsT.dispose();
     _flipT.dispose();
     super.dispose();
   }
@@ -125,6 +145,10 @@ class _CalendarMonthPaneState extends State<CalendarMonthPane>
   void didUpdateWidget(covariant CalendarMonthPane old) {
     super.didUpdateWidget(old);
     if (widget.month != old.month) {
+      // 行数变了：弹簧过渡到新月行数（不是瞬跳）。
+      if (_rowsFor(old.month) != _rows) {
+        _rowsSpring.to(_rows.toDouble());
+      }
       // 翻月提交后的外部状态变更：轮盘复位。
       if (_pendingMonth != null && !_flipDragging) {
         _flipSpring.stop();
@@ -133,6 +157,11 @@ class _CalendarMonthPaneState extends State<CalendarMonthPane>
         _pendingMonth = null;
         _flipT.value = 0;
       }
+    }
+    if (widget.rowHeight != old.rowHeight) {
+      // 行高随视口变化：直接落位（不是用户手势触发，不该有动效）。
+      _rowsSpring.jump(_rows.toDouble());
+      _rowsT.value = _rows.toDouble();
     }
   }
 
@@ -163,6 +192,7 @@ class _CalendarMonthPaneState extends State<CalendarMonthPane>
 
   void _onVerticalStart(DragStartDetails d) {
     _collapseDragging = true;
+    _collapseArmed = false;
     _dragStart = d.localPosition.dy;
     _collapseBase = widget.collapse.value;
     _velocity.reset(0);
@@ -176,10 +206,15 @@ class _CalendarMonthPaneState extends State<CalendarMonthPane>
     final startY = _dragStart;
     if (startY == null) return;
     final dy = d.localPosition.dy - startY;
-    if (dy.abs() <= kCalendarDragDeadZone && !_collapseDragging) return;
-    final drive = dy > 0
-        ? dy - kCalendarDragDeadZone
-        : dy + kCalendarDragDeadZone;
+    // 死区内不驱动：旧实现直接算 drive = dy ∓ deadZone，手指刚动 1px
+    // 就得到 -3 —— 内容先反向走 3px 再跟上，起手必抖一下。
+    // 越死区后一次性扣掉死区宽度（不做逐帧补偿），位移与手指 1:1。
+    if (!_collapseArmed) {
+      if (dy.abs() <= kCalendarDragDeadZone) return;
+      _collapseArmed = true;
+      _dragStart = startY + dy.sign * kCalendarDragDeadZone;
+    }
+    final drive = d.localPosition.dy - _dragStart!;
     _velocity.add(dy);
     widget.onCollapseDrive(_collapseBase + drive / _range);
   }
@@ -242,7 +277,7 @@ class _CalendarMonthPaneState extends State<CalendarMonthPane>
     _flipDragging = false;
     _flipStart = null;
     if (_pendingMonth != null && (proj > 0.5 || velocity.abs() > 0.35)) {
-      _flipSpring.to(1, velocity: velocity.abs() * width);
+      _flipSpring.to(1, velocity: calendarNormalizedVelocity(velocity, width));
     } else {
       _flipSpring.to(0);
     }
@@ -406,34 +441,40 @@ class _CalendarMonthPaneState extends State<CalendarMonthPane>
             ),
           ),
           // 月历区：高度随收展弹簧联动，内部支持纵向收展 / 横向翻月。
+          // 同时监听行数弹簧：翻月后行数 4/5/6 变化时高度连续过渡。
           ValueListenableBuilder<double>(
             valueListenable: widget.collapse,
             builder: (context, raw, _) {
               final p = calendarClamp01(raw);
-              final height =
-                  widget.rowHeight + (_monthHeight - widget.rowHeight) * p;
-              return GestureDetector(
-                behavior: HitTestBehavior.translucent,
-                onVerticalDragStart: _onVerticalStart,
-                onVerticalDragUpdate: _onVerticalUpdate,
-                onVerticalDragEnd: _onVerticalEnd,
-                onHorizontalDragStart: _onHorizontalStart,
-                onHorizontalDragUpdate: _onHorizontalUpdate,
-                onHorizontalDragEnd: _onHorizontalEnd,
-                child: ClipRect(
-                  child: SizedBox(
-                    key: widget.gridAreaKey,
-                    height: height,
-                    child: LayoutBuilder(
-                      builder: (context, constraints) {
-                        // 布局期记下网格区宽度供翻月位移用，免去逐帧
-                        // context.findRenderObject()。
-                        _gridWidth = constraints.maxWidth;
-                        return RepaintBoundary(child: flipStack);
-                      },
+              return ValueListenableBuilder<double>(
+                valueListenable: _rowsT,
+                builder: (context, rows, _) {
+                  final full = rows * widget.rowHeight;
+                  final height = widget.rowHeight + (full - widget.rowHeight) * p;
+                  return GestureDetector(
+                    behavior: HitTestBehavior.translucent,
+                    onVerticalDragStart: _onVerticalStart,
+                    onVerticalDragUpdate: _onVerticalUpdate,
+                    onVerticalDragEnd: _onVerticalEnd,
+                    onHorizontalDragStart: _onHorizontalStart,
+                    onHorizontalDragUpdate: _onHorizontalUpdate,
+                    onHorizontalDragEnd: _onHorizontalEnd,
+                    child: ClipRect(
+                      child: SizedBox(
+                        key: widget.gridAreaKey,
+                        height: height,
+                        child: LayoutBuilder(
+                          builder: (context, constraints) {
+                            // 布局期记下网格区宽度供翻月位移用，免去逐帧
+                            // context.findRenderObject()。
+                            _gridWidth = constraints.maxWidth;
+                            return RepaintBoundary(child: flipStack);
+                          },
+                        ),
+                      ),
                     ),
-                  ),
-                ),
+                  );
+                },
               );
             },
           ),
@@ -842,7 +883,8 @@ class CalendarMonthGridContent extends StatefulWidget {
       _CalendarMonthGridContentState();
 }
 
-class _CalendarMonthGridContentState extends State<CalendarMonthGridContent> {
+class _CalendarMonthGridContentState extends State<CalendarMonthGridContent>
+    with TickerProviderStateMixin {
   /// 固定 6 行上限：通知器一次建好，行数变化只影响用哪几个。
   static const int _maxRows = 6;
 
@@ -850,6 +892,12 @@ class _CalendarMonthGridContentState extends State<CalendarMonthGridContent> {
   late final List<ValueNotifier<double>> _rowAlpha = <ValueNotifier<double>>[
     for (var i = 0; i < _maxRows; i++) ValueNotifier<double>(1),
   ];
+
+  /// 选中周的连续位置。跨周时不是瞬跳，而是弹簧滑过去——否则收起态
+  /// 点另一个周，整层会瞬间位移 2~3 行（112~168px）。
+  late final CalendarSpring _selWeekSpring;
+  late final ValueNotifier<double> _selWeekT = ValueNotifier<double>(0);
+  int? _selWeekTarget;
 
   /// 行子树缓存：数据签名不变就复用同一批 Widget 实例。
   List<Widget>? _rowWidgets;
@@ -874,6 +922,18 @@ class _CalendarMonthGridContentState extends State<CalendarMonthGridContent> {
   @override
   void initState() {
     super.initState();
+    _selWeekSpring = CalendarSpring(
+      vsync: this,
+      description: kCalendarCollapseSpring,
+      onUpdate: () {
+        _selWeekT.value = _selWeekSpring.value;
+        _sync();
+      },
+    );
+    final sel = _selWeek;
+    _selWeekTarget = sel;
+    _selWeekSpring.jump(sel.toDouble());
+    _selWeekT.value = sel.toDouble();
     widget.collapseListenable?.addListener(_sync);
     _sync();
   }
@@ -886,12 +946,25 @@ class _CalendarMonthGridContentState extends State<CalendarMonthGridContent> {
       widget.collapseListenable?.addListener(_sync);
     }
     if (!_sameData(old)) _rowWidgets = null;
+    // 换月时周序基准整体变了（网格起点不同），直接落位不走弹簧——
+    // 此时通常正处在翻月轮盘里，再叠一层位移只会更乱。
+    if (old.month != widget.month) {
+      final sel = _selWeek;
+      _selWeekTarget = sel;
+      _selWeekSpring.jump(sel.toDouble());
+      _selWeekT.value = sel.toDouble();
+    } else if (_selWeekTarget != _selWeek) {
+      _selWeekTarget = _selWeek;
+      _selWeekSpring.to(_selWeekTarget!.toDouble());
+    }
     _sync();
   }
 
   @override
   void dispose() {
     widget.collapseListenable?.removeListener(_sync);
+    _selWeekSpring.dispose();
+    _selWeekT.dispose();
     _dy.dispose();
     for (final notifier in _rowAlpha) {
       notifier.dispose();
@@ -919,11 +992,16 @@ class _CalendarMonthGridContentState extends State<CalendarMonthGridContent> {
     final extraY = collapse < 0
         ? calendarRubber(-collapse * range)
         : (collapse > 1 ? -calendarRubber((collapse - 1) * range) : 0.0);
-    _dy.value = -_selWeek * widget.rowHeight * (1 - p) + extraY;
+    // 用连续周位置而非整数周：跨周过渡期间位移是连续的。
+    final selT = _selWeekT.value.clamp(0.0, (_rows - 1).toDouble());
+    _dy.value = -selT * widget.rowHeight * (1 - p) + extraY;
     final others = calendarSmootherstep((p - 0.12) / 0.5);
-    final sel = _selWeek;
+    // 行不透明度按「与当前连续周位置的距离」连续衰减，跨周时新旧两行
+    // 交叉淡变而不是同时硬切。
     for (var i = 0; i < _maxRows; i++) {
-      _rowAlpha[i].value = i == sel ? 1 : others;
+      final dist = (i - selT).abs();
+      final near = (1 - dist).clamp(0.0, 1.0);
+      _rowAlpha[i].value = others + (1 - others) * near;
     }
   }
 

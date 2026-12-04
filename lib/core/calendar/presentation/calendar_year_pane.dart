@@ -242,10 +242,11 @@ class _CalendarYearPaneState extends State<CalendarYearPane>
     if (!_dragging) return;
     _dragging = false;
     _startX = null;
+    final width = _width();
     final velocity = (d.primaryVelocity ?? 0) / 1000; // px/ms
-    final proj = calendarProject(_t.value, velocity.abs(), _width());
+    final proj = calendarProject(_t.value, velocity.abs(), width);
     if (_pendingYear != null && (proj > 0.5 || velocity.abs() > 0.35)) {
-      _spring.to(1, velocity: velocity.abs() * _width());
+      _spring.to(1, velocity: calendarNormalizedVelocity(velocity, width));
     } else {
       _spring.to(0);
     }

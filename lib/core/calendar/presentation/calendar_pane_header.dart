@@ -16,6 +16,7 @@ class CalendarPaneHeader extends StatelessWidget {
     this.subtitle,
     this.actions = const <Widget>[],
     this.titleSize = 25,
+    this.crossfade,
   });
 
   final String title;
@@ -23,6 +24,11 @@ class CalendarPaneHeader extends StatelessWidget {
   final CalendarPalette palette;
   final List<Widget> actions;
   final double titleSize;
+
+  /// 标题区的替代实现（收展交叉淡变用）。给了就取代默认的
+  /// 「title + subtitle」静态排版——[title] / [subtitle] 仍作为
+  /// 无障碍与测试的语义来源保留。
+  final Widget? crossfade;
 
   @override
   Widget build(BuildContext context) {
@@ -32,38 +38,7 @@ class CalendarPaneHeader extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
           Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: titleSize,
-                    height: 1.2,
-                    fontWeight: FontWeight.w600,
-                    letterSpacing: -0.2,
-                    color: palette.textPrimary,
-                  ),
-                ),
-                if (subtitle != null && subtitle!.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 2),
-                    child: Text(
-                      subtitle!,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        height: 1.3,
-                        color: palette.textSecondary.withValues(alpha: 0.72),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
+            child: crossfade ?? _staticText(),
           ),
           if (actions.isNotEmpty)
             Padding(
@@ -72,6 +47,41 @@ class CalendarPaneHeader extends StatelessWidget {
             ),
         ],
       ),
+    );
+  }
+
+  Widget _staticText() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          title,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontSize: titleSize,
+            height: 1.2,
+            fontWeight: FontWeight.w600,
+            letterSpacing: -0.2,
+            color: palette.textPrimary,
+          ),
+        ),
+        if (subtitle != null && subtitle!.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: Text(
+              subtitle!,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 11.5,
+                height: 1.3,
+                color: palette.textSecondary.withValues(alpha: 0.72),
+              ),
+            ),
+          ),
+      ],
     );
   }
 }

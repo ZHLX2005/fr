@@ -726,7 +726,13 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
   }
 
   void _onCollapseSettle(double target, double velocity, bool fromDrag) {
-    _collapseSpring.to(target, velocity: velocity);
+    // 初速度限幅：归一化换算已由调用方完成（v*1000/range），这里只防
+    // 极快轻扫把弹簧推过头——收展是全屏高度变化，过冲比翻页更刺眼。
+    final v = velocity.clamp(
+      -kCalendarMaxSpringVelocity,
+      kCalendarMaxSpringVelocity,
+    );
+    _collapseSpring.to(target, velocity: v);
   }
 
   /* ═══════════ 选择 / 翻页 ═══════════ */
@@ -1434,20 +1440,31 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
   /// 性能约定：标题/副标题只在收展跨过 0.5 阈值时重建（[_collapsedFlag]），
   /// 逐帧变化的只有收展箭头的角度（[_CollapseAction] 自己监听）——
   /// 否则整条页头连同三个按钮每帧都要重建一遍。
+  ///
+  /// 两串文案用 [_MonthHeaderText] 交叉淡变而不是硬切：跨阈值那一刻
+  /// 整串字突然换掉是「抖一下」的主要来源之一。
   Widget _buildMonthHeader(CalendarPalette palette) {
     return ValueListenableBuilder<bool>(
       valueListenable: _collapsedFlag,
       builder: (context, collapsed, _) {
         final markedInMonth = _markedInMonthCount();
-        final title = collapsed
-            ? '${_visibleMonth.month}月 · 第${_selectedWeekOfMonth()}周'
-            : '${_visibleMonth.year}年 ${_visibleMonth.month}月';
-        final subtitle = collapsed
-            ? '收起态 · 上滑展开整月'
-            : '${_lunarMonthText()} · 本月 $markedInMonth 天有安排';
+        final expandedTitle = '${_visibleMonth.year}年 ${_visibleMonth.month}月';
+        final expandedSubtitle =
+            '${_lunarMonthText()} · 本月 $markedInMonth 天有安排';
+        final collapsedTitle =
+            '${_visibleMonth.month}月 · 第${_selectedWeekOfMonth()}周';
+        const collapsedSubtitle = '收起态 · 上滑展开整月';
         return CalendarPaneHeader(
-          title: title,
-          subtitle: subtitle,
+          title: collapsed ? collapsedTitle : expandedTitle,
+          subtitle: collapsed ? collapsedSubtitle : expandedSubtitle,
+          crossfade: _MonthHeaderText(
+            collapse: _collapse,
+            expandedTitle: expandedTitle,
+            expandedSubtitle: expandedSubtitle,
+            collapsedTitle: collapsedTitle,
+            collapsedSubtitle: collapsedSubtitle,
+            palette: palette,
+          ),
           palette: palette,
           actions: [
             CalendarPaneAction(
@@ -1568,6 +1585,93 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
           ),
         ],
       ),
+    );
+  }
+}
+
+/// 月页页头的交叉淡变文字：收展跨阈值时两串文案按连续进度互相消长，
+/// 而不是整串硬切。两串都常驻（各自 RepaintBoundary），逐帧只改透明度。
+class _MonthHeaderText extends StatelessWidget {
+  const _MonthHeaderText({
+    required this.collapse,
+    required this.expandedTitle,
+    required this.expandedSubtitle,
+    required this.collapsedTitle,
+    required this.collapsedSubtitle,
+    required this.palette,
+  });
+
+  final ValueListenable<double> collapse;
+  final String expandedTitle;
+  final String expandedSubtitle;
+  final String collapsedTitle;
+  final String collapsedSubtitle;
+  final CalendarPalette palette;
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<double>(
+      valueListenable: collapse,
+      builder: (context, raw, _) {
+        // 0.35..0.65 之间完成切换：阈值两侧各留一段纯显示区，避免弹簧
+        // 在 0.5 附近来回时文字反复闪。
+        final p = calendarClamp01(raw);
+        final t = ((p - 0.35) / 0.3).clamp(0.0, 1.0);
+        // t 随展开进度增大：展开态（p=1）显示展开文案，收起态显示收起文案。
+        // 入树条件 = 谁可见谁在树里（展开串 t>0、收起串 t<1）：两端各只挂
+        // 当前态那一串，opacity=0 的那串不进树——测试与无障碍按「树里有没有
+        // 这串字」判断状态；中间段两串同在交叉淡变。两串结构相同（title +
+        // subtitle），Stack 高度全程不变。
+        return Stack(
+          alignment: Alignment.centerLeft,
+          children: [
+            if (t > 0)
+              Opacity(
+                opacity: t,
+                child: _pair(expandedTitle, expandedSubtitle),
+              ),
+            if (t < 1)
+              Opacity(
+                opacity: 1 - t,
+                child: _pair(collapsedTitle, collapsedSubtitle),
+              ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _pair(String title, String subtitle) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          title,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontSize: 25,
+            height: 1.2,
+            fontWeight: FontWeight.w600,
+            letterSpacing: -0.2,
+            color: palette.textPrimary,
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.only(top: 2),
+          child: Text(
+            subtitle,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 11.5,
+              height: 1.3,
+              color: palette.textSecondary.withValues(alpha: 0.72),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

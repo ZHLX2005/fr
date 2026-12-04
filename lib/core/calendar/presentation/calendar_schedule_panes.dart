@@ -125,12 +125,13 @@ class _CalendarWeekStripState extends State<CalendarWeekStrip>
           _spring.jump(calendarClamp01(dx.abs() / _width()));
         },
         onHorizontalDragEnd: (d) {
+          final width = _width();
           final velocity = (d.primaryVelocity ?? 0) / 1000;
-          final proj = calendarProject(_t.value, velocity.abs(), _width());
+          final proj = calendarProject(_t.value, velocity.abs(), width);
           _dragging = false;
           _startX = null;
           if (_pendingBase != null && (proj > 0.5 || velocity.abs() > 0.35)) {
-            _spring.to(1, velocity: velocity.abs() * _width());
+            _spring.to(1, velocity: calendarNormalizedVelocity(velocity, width));
           } else {
             _spring.to(0);
           }
@@ -694,6 +695,14 @@ class _TimelineEventState extends State<_TimelineEvent> {
   double get _gridHeight =>
       CalendarTimeline._hours * CalendarTimeline._rowHeight;
 
+  /// 父级给块体留的缝（`height = bottom - top - _edgeGap`）。拖拽下缘时
+  /// 必须把它加回去再反算时刻，否则每次松手都会把结束时刻提前约 2px，
+  /// 表现为「拖完块体缩一下」并逐次累积变矮。
+  static const double _edgeGap = 2.0;
+
+  /// 块体真实下缘（不含缝）的 px 位置。
+  double get _rawBottom => widget.top + widget.height + _edgeGap;
+
   /// 15 分钟网格吸附（px 口径）。
   double _snapPx(double px) {
     final minutes = px / CalendarTimeline._rowHeight * 60;
@@ -701,17 +710,18 @@ class _TimelineEventState extends State<_TimelineEvent> {
     return snapped / 60 * CalendarTimeline._rowHeight;
   }
 
-  /// 拖拽中的吸附显示几何：[displayTop, displayBottom]。
+  /// 拖拽中的吸附显示几何：[displayTop, displayBottom]（均为含缝的块体
+  /// 边缘，直接用于 Positioned）。
   /// 拖上缘时吸附顶边、拖下缘时吸附底边，另一侧保持；吸附后不足
   /// 最小高度或越出网格时把被拖侧钳回来。
   (double, double) _displayGeometry() {
     var top = widget.top + _adjustTop;
-    var bottom = widget.top + widget.height + _adjustBottom;
+    var bottom = _rawBottom + _adjustBottom;
     if (_dragging && _dragTopEdge != null) {
       if (_dragTopEdge!) {
-        top = _snapPx(top).clamp(0.0, bottom - _minHeight);
+        top = _snapPx(top).clamp(0.0, bottom - _minHeight - _edgeGap);
       } else {
-        bottom = _snapPx(bottom).clamp(top + _minHeight, _gridHeight);
+        bottom = _snapPx(bottom).clamp(top + _minHeight + _edgeGap, _gridHeight);
       }
     }
     return (top.clamp(0.0, _gridHeight), bottom.clamp(0.0, _gridHeight));
@@ -729,7 +739,8 @@ class _TimelineEventState extends State<_TimelineEvent> {
         _adjustTop = (_adjustTop + d.delta.dy).clamp(-widget.top, maxTop);
       } else {
         final minBottom = _minHeight - widget.height + _adjustTop;
-        final maxBottom = _gridHeight - widget.top - widget.height - _adjustTop;
+        final maxBottom =
+            _gridHeight - widget.top - widget.height - _edgeGap - _adjustTop;
         _adjustBottom = (_adjustBottom + d.delta.dy).clamp(
           minBottom,
           maxBottom,
@@ -747,7 +758,7 @@ class _TimelineEventState extends State<_TimelineEvent> {
     // 本地偏移固化成吸附后几何：回写往返期间块体停在松手所见位置，
     // 不闪回未吸附的旧值。
     _adjustTop = top - widget.top;
-    _adjustBottom = bottom - (widget.top + widget.height);
+    _adjustBottom = bottom - _rawBottom;
     setState(() {});
     final base = DateTime(
       widget.task.start.year,
