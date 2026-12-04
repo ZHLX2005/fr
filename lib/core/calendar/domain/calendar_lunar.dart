@@ -53,33 +53,33 @@ class LunarDate {
   }
 }
 
-/// 农历传统节日（闰月不重复庆祝）。
-const Map<String, String> _kLunarFestivals = {
-  '1-1': '春节',
-  '1-15': '元宵节',
-  '5-5': '端午节',
-  '7-7': '七夕节',
-  '8-15': '中秋节',
-  '9-9': '重阳节',
-  '12-8': '腊八节',
-  '12-23': '小年',
+/// 农历传统节日（闰月不重复庆祝）。键为 `月*100+日`，省掉字符串拼接。
+const Map<int, String> _kLunarFestivals = {
+  101: '春节',
+  115: '元宵节',
+  505: '端午节',
+  707: '七夕节',
+  815: '中秋节',
+  909: '重阳节',
+  1208: '腊八节',
+  1223: '小年',
 };
 
-/// 公历节日（农历节日走 [_kLunarFestivals]）。
-const Map<String, String> _kSolarFestivals = {
-  '1-1': '元旦',
-  '5-1': '劳动节',
-  '6-1': '儿童节',
-  '9-10': '教师节',
-  '10-1': '国庆节',
+/// 公历节日（农历节日走 [_kLunarFestivals]）。键为 `月*100+日`。
+const Map<int, String> _kSolarFestivals = {
+  101: '元旦',
+  501: '劳动节',
+  601: '儿童节',
+  910: '教师节',
+  1001: '国庆节',
 };
 
 String? lunarFestival(int lunarMonth, int lunarDay, bool isLeap) {
   if (isLeap) return null;
-  return _kLunarFestivals['$lunarMonth-$lunarDay'];
+  return _kLunarFestivals[lunarMonth * 100 + lunarDay];
 }
 
-String? solarFestival(int month, int day) => _kSolarFestivals['$month-$day'];
+String? solarFestival(int month, int day) => _kSolarFestivals[month * 100 + day];
 
 const List<String> _kGan = ['甲', '乙', '丙', '丁', '戊', '己', '庚', '辛', '壬', '癸'];
 const List<String> _kZhi = ['子', '丑', '寅', '卯', '辰', '巳', '午', '未', '申', '酉', '戌', '亥'];
@@ -94,7 +94,17 @@ const List<String> _kDayPrefix = ['初', '十', '廿', '卅'];
 const List<String> _kDigits = ['日', '一', '二', '三', '四', '五', '六', '七', '八', '九', '十'];
 
 /// 农历 y 年一整年总天数。
-int _lunarYearDays(int y) {
+int _lunarYearDays(int y) => _kLunarYearDays[y - 1900];
+
+/// 1900..2100 各农历年的总天数（一次性算好：换算要按年累加，逐次重算
+/// 每年 16 个 bit 是纯浪费）。
+final List<int> _kLunarYearDays = List<int>.generate(
+  201,
+  (i) => _computeLunarYearDays(1900 + i),
+  growable: false,
+);
+
+int _computeLunarYearDays(int y) {
   var sum = 348;
   final info = kLunarInfo[y - 1900];
   for (var bit = 0x8000; bit > 0x8; bit >>= 1) {
@@ -144,6 +154,9 @@ String _toChinaDay(int d) {
 /// 公历 y 年第 n 个节气（n=1 小寒 … n=24 冬至）的「日」。
 int lunarTermDay(int y, int n) {
   assert(y >= 1900 && y <= 2100 && n >= 1 && n <= 24);
+  final key = y * 32 + n;
+  final hit = _kTermDayCache[key];
+  if (hit != null) return hit;
   final table = kLunarTermInfo[y - 1900];
   String chunk(int index) =>
       int.parse(table.substring(index * 5, index * 5 + 5), radix: 16)
@@ -157,8 +170,14 @@ int lunarTermDay(int y, int n) {
       _jsSubstr(g, 4, 2),
     ],
   ];
-  return int.parse(days[n - 1]);
+  final day = int.parse(days[n - 1]);
+  _kTermDayCache[key] = day;
+  return day;
 }
+
+/// 节气日缓存：表是十六进制字符串，解析一次要 24 次 substring + parse，
+/// 而每次 solar2lunar 要问两遍。
+final Map<int, int> _kTermDayCache = <int, int>{};
 
 /// 复刻 JS `substr(start, length)` 语义（越界返回空串）。
 String _jsSubstr(String s, int start, int length) {
@@ -169,6 +188,22 @@ String _jsSubstr(String s, int start, int length) {
 
 /// 公历 → 农历。支持 1900-01-31 至 2100-12-31；越界返回 null。
 LunarDate? solar2lunar(int y, int m, int d) {
+  if (y < 1900 || y > 2100) return null;
+  final key = y * 10000 + m * 100 + d;
+  final hit = _kLunarCache[key];
+  if (hit != null) return hit;
+  if (_kLunarCache.containsKey(key)) return null;
+  final result = _solar2lunarUncached(y, m, d);
+  if (_kLunarCache.length >= _kCacheLimit) _kLunarCache.clear();
+  _kLunarCache[key] = result;
+  return result;
+}
+
+/// 结果缓存：同一天的农历恒定，而月/年视图每帧要问 42~504 个格子。
+final Map<int, LunarDate?> _kLunarCache = <int, LunarDate?>{};
+const int _kCacheLimit = 8192;
+
+LunarDate? _solar2lunarUncached(int y, int m, int d) {
   if (y < 1900 || y > 2100) return null;
   if (y == 1900 && m == 1 && d < 31) return null;
   if (m < 1 || m > 12) return null;
@@ -293,6 +328,20 @@ String ganZhiYear(int y) => _toGanZhi(y - 4);
 /// 月视图格子的次级文案（节气/节日为金高亮，初一显月名，其余农历日）。
 /// 返回 `(文案, 是否高亮)`；换算失败返回 null。
 (String, bool)? calendarLunarSubLabel(DateTime day) {
+  final key = day.year * 10000 + day.month * 100 + day.day;
+  final hit = _kSubLabelCache[key];
+  if (hit != null) return hit;
+  if (_kSubLabelCache.containsKey(key)) return null;
+  final result = _computeLunarSubLabel(day);
+  if (_kSubLabelCache.length >= _kCacheLimit) _kSubLabelCache.clear();
+  _kSubLabelCache[key] = result;
+  return result;
+}
+
+/// 次级文案缓存：格子重建时连记录分配都省掉。
+final Map<int, (String, bool)?> _kSubLabelCache = <int, (String, bool)?>{};
+
+(String, bool)? _computeLunarSubLabel(DateTime day) {
   final lunar = solar2lunar(day.year, day.month, day.day);
   if (lunar == null) return null;
   if (lunar.isTerm) return (lunar.term, true);

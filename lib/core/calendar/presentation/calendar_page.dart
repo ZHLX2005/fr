@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart'
-    show kIsWeb, defaultTargetPlatform, TargetPlatform;
+    show kIsWeb, defaultTargetPlatform, TargetPlatform, ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -61,12 +61,17 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
   final DateTime _today = calendarDateOnly(DateTime.now());
 
   int _tab = 1; // 0 年 1 月 2 周 3 日 4 日程
+  /// 弹簧正在去往的页签（与 [_tab] 同值时表示已落定）。
+  int _tabTo = 1;
   final ValueNotifier<double> _tabT = ValueNotifier<double>(1);
   final ValueNotifier<double> _tabV = ValueNotifier<double>(0);
   late final CalendarSpring _tabSpring;
 
   final ValueNotifier<double> _collapse = ValueNotifier<double>(1);
   late final CalendarSpring _collapseSpring;
+
+  /// 收展是否已越过 0.5（页头标题只在跨阈值时重建）。
+  final ValueNotifier<bool> _collapsedFlag = ValueNotifier<bool>(false);
 
   DateTime _selectedDate = calendarDateOnly(DateTime.now());
   DateTime _visibleMonth = DateTime(
@@ -80,6 +85,8 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
   bool _mondayFirst = true;
 
   bool _loading = true;
+  /// 首轮数据是否已到（之后 reload 不再显示转圈）。
+  bool _loadedOnce = false;
   List<CalendarTask> _selectedDayTasks = const [];
   Set<String> _markedDates = const {};
   List<List<CalendarTask>> _weekTasks = const [];
@@ -108,6 +115,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
   void initState() {
     super.initState();
     _tab = widget.initialTab.clamp(0, 4);
+    _tabTo = _tab;
     _tabSpring = CalendarSpring(
       vsync: this,
       description: kCalendarTabSpring,
@@ -129,18 +137,27 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
     final double collapse0 = widget.initialCollapsed ? 0 : 1;
     _collapseSpring.jump(collapse0);
     _collapse.value = collapse0;
+    _collapsedFlag.value = collapse0 < 0.5;
+    _collapse.addListener(_syncCollapsedFlag);
     WidgetsBinding.instance.addPostFrameCallback((_) => _bindStorage());
+  }
+
+  void _syncCollapsedFlag() {
+    final collapsed = calendarClamp01(_collapse.value) < 0.5;
+    if (_collapsedFlag.value != collapsed) _collapsedFlag.value = collapsed;
   }
 
   @override
   void dispose() {
     _morphController?.dispose();
     _morphEntry?.remove();
+    _collapse.removeListener(_syncCollapsedFlag);
     _tabSpring.dispose();
     _collapseSpring.dispose();
     _tabT.dispose();
     _tabV.dispose();
     _collapse.dispose();
+    _collapsedFlag.dispose();
     _paneFade.dispose();
     _yearGridXform.dispose();
     _yearStagger.dispose();
@@ -250,7 +267,9 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
       return;
     }
     final token = ++_loadToken;
-    setState(() => _loading = true);
+    // 只有首轮才显示 loading：后续切日期/勾选任务时保留旧数据继续显示，
+    // 否则每次点选都闪一下转圈（比数据晚到更伤手感）。
+    if (!_loadedOnce) setState(() => _loading = true);
     try {
       final monthStart = calendarMonthGridStart(
         _visibleMonth,
@@ -261,32 +280,42 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
         mondayFirst: _mondayFirst,
       );
 
-      final selected = await repo.tasksOnDay(
+      // 四组查询并行发出（原来 1+1+7+16 次串行 await，SQLite 往返被
+      // 拉成一条长链，点一下日期要等二十多次微任务）。
+      final selectedFuture = repo.tasksOnDay(
         _selectedDate,
         includeCompleted: _showCompleted,
       );
-      final marked = await repo.taskDateKeysBetween(
+      final markedFuture = repo.taskDateKeysBetween(
         monthStart,
         monthStart.add(const Duration(days: 42)),
         includeCompleted: _showCompleted,
       );
-      final week = <List<CalendarTask>>[];
-      for (var i = 0; i < 7; i++) {
-        week.add(
-          await repo.tasksOnDay(
+      final weekFuture = Future.wait(<Future<List<CalendarTask>>>[
+        for (var i = 0; i < 7; i++)
+          repo.tasksOnDay(
             weekStart.add(Duration(days: i)),
             includeCompleted: _showCompleted,
           ),
-        );
-      }
+      ]);
+      final agendaFuture = Future.wait(<Future<List<CalendarTask>>>[
+        for (var i = -1; i <= 14; i++)
+          repo.tasksOnDay(
+            _today.add(Duration(days: i)),
+            includeCompleted: _showCompleted,
+          ),
+      ]);
+
+      final selected = await selectedFuture;
+      final marked = await markedFuture;
+      final week = await weekFuture;
+      final agendaDays = await agendaFuture;
       final agenda = <MapEntry<DateTime, List<CalendarTask>>>[];
-      for (var i = -1; i <= 14; i++) {
-        final day = _today.add(Duration(days: i));
-        final tasks = await repo.tasksOnDay(
-          day,
-          includeCompleted: _showCompleted,
-        );
-        if (tasks.isNotEmpty) agenda.add(MapEntry(day, tasks));
+      for (var i = 0; i < agendaDays.length; i++) {
+        final tasks = agendaDays[i];
+        if (tasks.isNotEmpty) {
+          agenda.add(MapEntry(_today.add(Duration(days: i - 1)), tasks));
+        }
       }
       if (!mounted || token != _loadToken) return;
       setState(() {
@@ -295,6 +324,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
         _weekTasks = week;
         _agendaGroups = agenda;
         _loading = false;
+        _loadedOnce = true;
       });
     } catch (error, stack) {
       debugPrint('[calendar] 加载任务失败: $error');
@@ -319,9 +349,12 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
       // 页签真值必须随弹簧一起更新：标题文案、胶囊高亮与后续 morph
       // 的方向判定（月⇄年）都读 _tab，只动弹簧会让状态机停在旧页签。
       _tab = index;
+      _tabTo = index;
       _tabSpring.to(index.toDouble());
     });
-    unawaited(_reload());
+    // 切页签不改变选中日/可视月，五页签要的数据（选中日任务、月标记、
+    // 周任务、日程）都已在内存里——原来的 _reload() 只会白跑 25 次
+    // 查询并让转场期间多一次整页重建。
   }
 
   void _handleTabTap(int index) {
@@ -361,6 +394,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
       );
       _visibleMonth = monthFirst;
       _tab = 1;
+      _tabTo = 1;
       // 原型 tabInstant：morph 期间页签瞬跳落位（面板不滑动，避免与
       // ghost 双重运动；同时让月面板回到原位，终态矩形测量才准确）。
       _tabSpring.jump(1);
@@ -427,6 +461,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
     final monthRect = monthBox.localToGlobal(Offset.zero) & monthBox.size;
     setState(() {
       _tab = 0;
+      _tabTo = 0;
       // 原型 tabInstant：瞬跳落位（理由同 _morphToMonth）。
       _tabSpring.jump(0);
       _morphing = true;
@@ -913,6 +948,9 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
   @override
   Widget build(BuildContext context) {
     final palette = CalendarPalette.of(context);
+    // 面板在 build 期建一次（只有数据变化才重建），转场逐帧只动
+    // Transform/Opacity；否则每帧要重建两个完整面板（年页 504 个格子）。
+    final panes = _buildPanes();
     return Scaffold(
       backgroundColor: palette.background,
       body: SafeArea(
@@ -951,7 +989,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
                                       child: SizedBox(
                                         width: w,
                                         height: constraints.maxHeight,
-                                        child: _paneLayer(i, t, w),
+                                        child: _paneLayer(i, t, w, panes[i]),
                                       ),
                                     ),
                                 ],
@@ -972,10 +1010,30 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
     );
   }
 
+  /// 本轮转场可能扫过的面板（含 ±1 邻域）；区间外的面板不构建。
+  bool _paneInReach(int i) {
+    final t0 = _tabT.value;
+    final target = _tabTo.toDouble();
+    return i >= math.min(t0, target) - 1.2 && i <= math.max(t0, target) + 1.2;
+  }
+
+  List<Widget> _buildPanes() {
+    return <Widget>[
+      for (var i = 0; i < 5; i++)
+        if (_paneInReach(i))
+          RepaintBoundary(child: _buildPane(i))
+        else
+          const SizedBox.expand(),
+    ];
+  }
+
   /// 页签层：远端（|i-t|>1.1）不绘制；近端按距离缩放/淡出/视差滞后。
   /// morph 期间目标面板（已瞬跳至活动位）由 [_paneFade] 驱动淡入，
   /// 与 ghost 转场同步（原型 paneM/paneY 的 opacity 动画）。
-  Widget _paneLayer(int i, double t, double w) {
+  ///
+  /// [pane] 是 build 期缓存的 Widget 实例：逐帧只重建本方法里的
+  /// Transform/Opacity（3~4 个 widget），面板内容一次都不 rebuild。
+  Widget _paneLayer(int i, double t, double w, Widget pane) {
     final dRaw = (i - t).abs();
     if (dRaw > 1.1) {
       return const SizedBox.expand();
@@ -983,14 +1041,15 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
     if (i == _morphFadePane) {
       return ValueListenableBuilder<double>(
         valueListenable: _paneFade,
-        builder: (context, fade, _) => Opacity(
+        builder: (context, fade, child) => Opacity(
           opacity: fade,
           child: Transform.scale(
             scale: 1,
             alignment: const Alignment(0, -0.16),
-            child: _buildPane(i, w),
+            child: child,
           ),
         ),
+        child: pane,
       );
     }
     final d = math.min(dRaw, 1.0);
@@ -1007,13 +1066,13 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
         child: Transform.scale(
           scale: scale,
           alignment: const Alignment(0, -0.16), // origin 50% 42%
-          child: _buildPane(i, w),
+          child: pane,
         ),
       ),
     );
   }
 
-  Widget _buildPane(int index, double width) {
+  Widget _buildPane(int index) {
     final palette = CalendarPalette.of(context);
     final weekStart = calendarWeekStart(
       _selectedDate,
@@ -1025,34 +1084,30 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
           palette: palette,
           title: '$_year年',
           subtitle: '全年 ${_markedDates.length} 天有安排',
-          child: ValueListenableBuilder<Matrix4?>(
-            valueListenable: _yearGridXform,
-            builder: (context, gridXform, _) => ValueListenableBuilder<double>(
-              valueListenable: _yearStagger,
-              builder: (context, stagger, _) => CalendarYearPane(
-                year: _year,
-                today: _today,
-                markedDates: _markedDates,
-                mondayFirst: _mondayFirst,
-                palette: palette,
-                cardKeys: _yearCardKeys,
-                gridTransform: gridXform,
-                staggerT: stagger >= 1 ? null : stagger,
-                staggerTarget: _staggerTarget,
-                onYearChanged: (year) {
-                  if (_morphing) return;
-                  final days = calendarDaysInMonth(year, _visibleMonth.month);
-                  final day = math.min(_selectedDate.day, days);
-                  setState(() {
-                    _year = year;
-                    _selectedDate = DateTime(year, _visibleMonth.month, day);
-                    _visibleMonth = DateTime(year, _visibleMonth.month, 1);
-                  });
-                  unawaited(_reload());
-                },
-                onMonthTap: _morphToMonth,
-              ),
-            ),
+          // 年网格汇聚与卡片错峰由 CalendarYearPane 内部监听通知器，
+          // 这里不再逐帧重建整个年页（12 卡 × 42 格）。
+          child: CalendarYearPane(
+            year: _year,
+            today: _today,
+            markedDates: _markedDates,
+            mondayFirst: _mondayFirst,
+            palette: palette,
+            cardKeys: _yearCardKeys,
+            gridTransformListenable: _yearGridXform,
+            staggerListenable: _yearStagger,
+            staggerTarget: _staggerTarget,
+            onYearChanged: (year) {
+              if (_morphing) return;
+              final days = calendarDaysInMonth(year, _visibleMonth.month);
+              final day = math.min(_selectedDate.day, days);
+              setState(() {
+                _year = year;
+                _selectedDate = DateTime(year, _visibleMonth.month, day);
+                _visibleMonth = DateTime(year, _visibleMonth.month, 1);
+              });
+              unawaited(_reload());
+            },
+            onMonthTap: _morphToMonth,
           ),
         );
       case 1:
@@ -1216,11 +1271,39 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
   /// 顶栏（原型 `.topbar`）：品牌 + 日期/农历副行、胶囊导航、动作按钮。
   ///
   /// ≥860px 三者同一行（胶囊收在 400 内），窄屏换行成「品牌行 / 胶囊行」。
-  Widget _buildTopbar(CalendarPalette palette) {
+  /// 顶栏副行的农历文案：今天不变，initState 算一次即可（原来每次
+  /// build 都跑一遍 solar2lunar）。
+  late final String _todayLunarText = _computeTodayLunarText();
+
+  String _computeTodayLunarText() {
     final lunar = solar2lunar(_today.year, _today.month, _today.day);
-    final lunarText = lunar == null
-        ? ''
-        : '${_chineseYear(lunar.lunarYear)}年 ${lunar.monthCn}${lunar.dayCn}';
+    if (lunar == null) return '';
+    return '${_chineseYear(lunar.lunarYear)}年 ${lunar.monthCn}${lunar.dayCn}';
+  }
+
+  /// 本月有安排的天数（按 月份 + 标记集合 缓存）：收展拖拽逐帧都要问一次，
+  /// 不缓存就是每帧几十次 startsWith。
+  int _markedInMonthCount() {
+    final prefix = '${_visibleMonth.year}-'
+        '${_visibleMonth.month.toString().padLeft(2, '0')}-';
+    if (identical(_markedCountSet, _markedDates) &&
+        _markedCountPrefix == prefix) {
+      return _markedCountValue;
+    }
+    _markedCountSet = _markedDates;
+    _markedCountPrefix = prefix;
+    _markedCountValue = _markedDates
+        .where((key) => key.startsWith(prefix))
+        .length;
+    return _markedCountValue;
+  }
+
+  Set<String>? _markedCountSet;
+  String? _markedCountPrefix;
+  int _markedCountValue = 0;
+
+  Widget _buildTopbar(CalendarPalette palette) {
+    final lunarText = _todayLunarText;
     final dateText =
         '${_today.year}年${_today.month}月${_today.day}日 '
         '${_kWeekdayCn[_today.weekday - 1]}';
@@ -1347,21 +1430,15 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
 
   /// 月页页头：标题随收展在「2026年 11月 / 11月 · 第 1 周」间切换，
   /// 控件为「上一月 / 下一月 / 收展」（原型 `.pctl`）。
+  ///
+  /// 性能约定：标题/副标题只在收展跨过 0.5 阈值时重建（[_collapsedFlag]），
+  /// 逐帧变化的只有收展箭头的角度（[_CollapseAction] 自己监听）——
+  /// 否则整条页头连同三个按钮每帧都要重建一遍。
   Widget _buildMonthHeader(CalendarPalette palette) {
-    return ValueListenableBuilder<double>(
-      valueListenable: _collapse,
-      builder: (context, raw, _) {
-        final p = calendarClamp01(raw);
-        final collapsed = p < 0.5;
-        final markedInMonth = _markedDates
-            .where(
-              (key) =>
-                  key.startsWith(
-                    '${_visibleMonth.year}-'
-                    '${_visibleMonth.month.toString().padLeft(2, '0')}-',
-                  ),
-            )
-            .length;
+    return ValueListenableBuilder<bool>(
+      valueListenable: _collapsedFlag,
+      builder: (context, collapsed, _) {
+        final markedInMonth = _markedInMonthCount();
         final title = collapsed
             ? '${_visibleMonth.month}月 · 第${_selectedWeekOfMonth()}周'
             : '${_visibleMonth.year}年 ${_visibleMonth.month}月';
@@ -1385,12 +1462,10 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
               tooltip: '下一月',
               onTap: () => _stepMonth(1),
             ),
-            CalendarPaneAction(
-              key: kCalendarPaneCollapseKey,
-              icon: Icons.keyboard_arrow_down,
+            _CollapseAction(
+              collapse: _collapse,
+              collapsed: collapsed,
               palette: palette,
-              tooltip: collapsed ? '展开整月' : '收起为单周',
-              angle: math.pi * (1 - p),
               onTap: () => _collapseSpring.to(collapsed ? 1 : 0),
             ),
           ],
@@ -1492,6 +1567,36 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
             child: Icon(Icons.add, size: 26, color: palette.onAccent),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// 页头收展按钮：箭头角度逐帧随收展变化，但只重建它自己。
+class _CollapseAction extends StatelessWidget {
+  const _CollapseAction({
+    required this.collapse,
+    required this.collapsed,
+    required this.palette,
+    required this.onTap,
+  });
+
+  final ValueListenable<double> collapse;
+  final bool collapsed;
+  final CalendarPalette palette;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<double>(
+      valueListenable: collapse,
+      builder: (context, raw, _) => CalendarPaneAction(
+        key: _CalendarPageState.kCalendarPaneCollapseKey,
+        icon: Icons.keyboard_arrow_down,
+        palette: palette,
+        tooltip: collapsed ? '展开整月' : '收起为单周',
+        angle: math.pi * (1 - calendarClamp01(raw)),
+        onTap: onTap,
       ),
     );
   }

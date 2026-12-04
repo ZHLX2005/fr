@@ -90,6 +90,9 @@ class _CalendarMonthPaneState extends State<CalendarMonthPane>
   bool _flipDragging = false;
   bool _collapseDragging = false;
 
+  /// 月历网格区宽度：布局期由 LayoutBuilder 写入，供翻月位移与拖拽换算。
+  double _gridWidth = 0;
+
   int get _rows => _rowsFor(widget.month);
   double get _monthHeight => _rows * widget.rowHeight;
   double get _range => math.max(1.0, _monthHeight - widget.rowHeight);
@@ -246,6 +249,7 @@ class _CalendarMonthPaneState extends State<CalendarMonthPane>
   }
 
   double _areaWidth() {
+    if (_gridWidth > 0) return _gridWidth;
     final box = context.findRenderObject();
     if (box is RenderBox && box.hasSize) {
       return math.max(1.0, box.size.width);
@@ -265,8 +269,12 @@ class _CalendarMonthPaneState extends State<CalendarMonthPane>
     return LayoutBuilder(
       builder: (context, constraints) {
         final wide = constraints.maxWidth >= 861;
-        final card = _buildGridCard(header);
-        final panel = _buildDayPanel(context);
+        // 月历卡片自带 RepaintBoundary（含 44px 模糊投影）：收展/翻月逐帧
+        // 只重绘这一块，不会连带整页重录。
+        final card = RepaintBoundary(child: _buildGridCard(header));
+        // 日面板自带 RepaintBoundary：月历收展/翻月逐帧重绘不会带着
+        // 任务列表与快速添加输入框一起重录。
+        final panel = RepaintBoundary(child: _buildDayPanel(context));
         if (!wide) {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -309,7 +317,65 @@ class _CalendarMonthPaneState extends State<CalendarMonthPane>
   );
 
   /// 月历卡片（原型 `.mleft`）：周条 + 网格 + 抓手。
+  ///
+  /// 性能约定：两层网格内容与翻月层都在 build 期建好并以 Widget 实例缓存，
+  /// 收展/翻月逐帧只重建外层 SizedBox 与 Transform——格子一次都不动。
   Widget _buildGridCard(List<String> header) {
+    final mainGrid = CalendarMonthGridContent(
+      month: widget.month,
+      selectedDate: widget.selectedDate,
+      today: widget.today,
+      markedDates: widget.markedDates,
+      mondayFirst: widget.mondayFirst,
+      palette: widget.palette,
+      rowHeight: widget.rowHeight,
+      collapse: widget.collapse.value,
+      collapseListenable: widget.collapse,
+      onDayTap: widget.onSelect,
+    );
+    final shadowMonth = _shadowMonth;
+    final shadowGrid = shadowMonth == null
+        ? null
+        : CalendarMonthGridContent(
+            month: shadowMonth,
+            selectedDate: widget.selectedDate,
+            today: widget.today,
+            markedDates: widget.markedDates,
+            mondayFirst: widget.mondayFirst,
+            palette: widget.palette,
+            rowHeight: widget.rowHeight,
+            collapse: widget.collapse.value,
+            collapseListenable: widget.collapse,
+            ignoreDayTap: true,
+          );
+    final flipStack = ValueListenableBuilder<double>(
+      valueListenable: _flipT,
+      builder: (context, flip, _) {
+        final width = math.max(1.0, _gridWidth);
+        return Stack(
+          children: [
+            // shadow：待进入的月份，从翻页方向对侧滑入
+            // （flip 0→1 时 offset dir*w*(1-flip)：+w → 0）。
+            if (shadowGrid != null)
+              Positioned.fill(
+                child: Transform.translate(
+                  offset: Offset(_flipDir * width * (1 - flip), 0),
+                  child: shadowGrid,
+                ),
+              ),
+            // 主层：当前月份，翻页时向方向侧滑出
+            // （flip 0→1 时 offset -dir*w*flip：0 → -w）；
+            // 静止态 flip=0 → offset 0，网格原位可见。
+            Positioned.fill(
+              child: Transform.translate(
+                offset: Offset(-_flipDir * width * flip, 0),
+                child: mainGrid,
+              ),
+            ),
+          ],
+        );
+      },
+    );
     return Container(
       decoration: _cardDecoration(),
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 4),
@@ -339,81 +405,38 @@ class _CalendarMonthPaneState extends State<CalendarMonthPane>
               ],
             ),
           ),
-        // 月历区：高度随收展弹簧联动，内部支持纵向收展 / 横向翻月。
-        ValueListenableBuilder<double>(
-          valueListenable: widget.collapse,
-          builder: (context, raw, _) {
-            final p = calendarClamp01(raw);
-            final height =
-                widget.rowHeight + (_monthHeight - widget.rowHeight) * p;
-            return GestureDetector(
-              behavior: HitTestBehavior.translucent,
-              onVerticalDragStart: _onVerticalStart,
-              onVerticalDragUpdate: _onVerticalUpdate,
-              onVerticalDragEnd: _onVerticalEnd,
-              onHorizontalDragStart: _onHorizontalStart,
-              onHorizontalDragUpdate: _onHorizontalUpdate,
-              onHorizontalDragEnd: _onHorizontalEnd,
-              child: ClipRect(
-                child: SizedBox(
-                  key: widget.gridAreaKey,
-                  height: height,
-                  child: ValueListenableBuilder<double>(
-                    valueListenable: _flipT,
-                    builder: (context, flip, _) {
-                      final width = math.max(1.0, _areaWidth());
-                      return Stack(
-                        children: [
-                          // shadow：待进入的月份，从翻页方向对侧滑入
-                          // （flip 0→1 时 offset dir*w*(1-flip)：+w → 0）。
-                          if (_shadowMonth != null)
-                            Positioned.fill(
-                              child: Transform.translate(
-                                offset: Offset(
-                                  _flipDir * width * (1 - flip),
-                                  0,
-                                ),
-                                child: CalendarMonthGridContent(
-                                  month: _shadowMonth!,
-                                  selectedDate: widget.selectedDate,
-                                  today: widget.today,
-                                  markedDates: widget.markedDates,
-                                  mondayFirst: widget.mondayFirst,
-                                  palette: widget.palette,
-                                  rowHeight: widget.rowHeight,
-                                  collapse: raw,
-                                  ignoreDayTap: true,
-                                ),
-                              ),
-                            ),
-                          // 主层：当前月份，翻页时向方向侧滑出
-                          // （flip 0→1 时 offset -dir*w*flip：0 → -w）；
-                          // 静止态 flip=0 → offset 0，网格原位可见。
-                          Positioned.fill(
-                            child: Transform.translate(
-                              offset: Offset(-_flipDir * width * flip, 0),
-                              child: CalendarMonthGridContent(
-                                month: widget.month,
-                                selectedDate: widget.selectedDate,
-                                today: widget.today,
-                                markedDates: widget.markedDates,
-                                mondayFirst: widget.mondayFirst,
-                                palette: widget.palette,
-                                rowHeight: widget.rowHeight,
-                                collapse: raw,
-                                onDayTap: widget.onSelect,
-                              ),
-                            ),
-                          ),
-                        ],
-                      );
-                    },
+          // 月历区：高度随收展弹簧联动，内部支持纵向收展 / 横向翻月。
+          ValueListenableBuilder<double>(
+            valueListenable: widget.collapse,
+            builder: (context, raw, _) {
+              final p = calendarClamp01(raw);
+              final height =
+                  widget.rowHeight + (_monthHeight - widget.rowHeight) * p;
+              return GestureDetector(
+                behavior: HitTestBehavior.translucent,
+                onVerticalDragStart: _onVerticalStart,
+                onVerticalDragUpdate: _onVerticalUpdate,
+                onVerticalDragEnd: _onVerticalEnd,
+                onHorizontalDragStart: _onHorizontalStart,
+                onHorizontalDragUpdate: _onHorizontalUpdate,
+                onHorizontalDragEnd: _onHorizontalEnd,
+                child: ClipRect(
+                  child: SizedBox(
+                    key: widget.gridAreaKey,
+                    height: height,
+                    child: LayoutBuilder(
+                      builder: (context, constraints) {
+                        // 布局期记下网格区宽度供翻月位移用，免去逐帧
+                        // context.findRenderObject()。
+                        _gridWidth = constraints.maxWidth;
+                        return RepaintBoundary(child: flipStack);
+                      },
+                    ),
                   ),
                 ),
-              ),
-            );
-          },
-        ),
+              );
+            },
+          ),
           // 抓手：点按切换收展，拖拽跟手。
           GestureDetector(
             key: kCalendarMonthHandleKey,
@@ -562,6 +585,11 @@ class _PanelScrollState extends State<_PanelScroll>
   late final CalendarSpring _spring;
   late final AnimationController _glide;
 
+  /// 内容滚动偏移。逐帧只更新通知器：内容子树以缓存 Widget 实例挂在
+  /// `child` 上，滑行/拖拽期间既不 rebuild 也不 relayout（任务行里有
+  /// IntrinsicHeight，每帧重排一次就是几十毫秒）。
+  final ValueNotifier<double> _offN = ValueNotifier<double>(0);
+
   double _off = 0;
   double _max = 0;
   double _viewport = 300;
@@ -590,13 +618,12 @@ class _PanelScrollState extends State<_PanelScroll>
   void dispose() {
     _glide.dispose();
     _spring.dispose();
+    _offN.dispose();
     super.dispose();
   }
 
   void _onSpringTick() {
-    final next = _spring.value.clamp(0.0, _max);
-    if (next == _off) return;
-    setState(() => _off = next);
+    _setOff(_spring.value.clamp(0.0, _max));
   }
 
   /// 滑行 tick：越界即停（内容滚到端点就算滚完了，不再驱动收展——
@@ -615,7 +642,8 @@ class _PanelScrollState extends State<_PanelScroll>
 
   void _setOff(double value) {
     if (value == _off) return;
-    setState(() => _off = value);
+    _off = value;
+    _offN.value = value;
   }
 
   /// 内容高度只能在布局后量：post-frame 读 RenderBox，量到变化才 setState。
@@ -632,8 +660,8 @@ class _PanelScrollState extends State<_PanelScroll>
       if (max == _max) return;
       setState(() {
         _max = max;
-        if (_off > _max) _off = _max;
       });
+      if (_off > _max) _setOff(_max);
     });
   }
 
@@ -741,10 +769,14 @@ class _PanelScrollState extends State<_PanelScroll>
             child: SizedBox.expand(
               child: Stack(
                 children: [
-                  Positioned(
-                    left: 0,
-                    right: 0,
-                    top: -_off,
+                  ValueListenableBuilder<double>(
+                    valueListenable: _offN,
+                    builder: (context, off, child) => Positioned(
+                      left: 0,
+                      right: 0,
+                      top: -off,
+                      child: child!,
+                    ),
                     child: KeyedSubtree(
                       key: _contentKey,
                       child: ConstrainedBox(
@@ -767,7 +799,12 @@ class _PanelScrollState extends State<_PanelScroll>
 ///
 /// 收起态：整层上移让选中周贴顶，非选中行按 smootherstep 渐隐；
 /// 无手势（ghost 转场复用同一外观）。
-class CalendarMonthGridContent extends StatelessWidget {
+///
+/// 性能约定（收展拖拽 / 翻月是逐帧动画）：行子树只在数据变化时重建，
+/// 逐帧只更新「整层位移」与「每行不透明度」两个通知器；行内容以缓存的
+/// Widget 实例挂进 `ValueListenableBuilder` 的 `child`，因此动画期间
+/// 42 个格子既不 rebuild 也不重新算农历。
+class CalendarMonthGridContent extends StatefulWidget {
   const CalendarMonthGridContent({
     super.key,
     required this.month,
@@ -780,6 +817,7 @@ class CalendarMonthGridContent extends StatelessWidget {
     this.rowHeight = kCalendarRowHeight,
     this.onDayTap,
     this.ignoreDayTap = false,
+    this.collapseListenable,
   });
 
   final DateTime month;
@@ -792,77 +830,161 @@ class CalendarMonthGridContent extends StatelessWidget {
   /// 0..1 之外的值保留（拖拽越界映射为阻力位移）。
   final double collapse;
 
+  /// 逐帧收展源：给了就不再依赖父级重建本组件（拖拽期间零 rebuild）。
+  final ValueListenable<double>? collapseListenable;
+
   final double rowHeight;
   final ValueChanged<DateTime>? onDayTap;
   final bool ignoreDayTap;
 
+  @override
+  State<CalendarMonthGridContent> createState() =>
+      _CalendarMonthGridContentState();
+}
+
+class _CalendarMonthGridContentState extends State<CalendarMonthGridContent> {
+  /// 固定 6 行上限：通知器一次建好，行数变化只影响用哪几个。
+  static const int _maxRows = 6;
+
+  late final ValueNotifier<double> _dy = ValueNotifier<double>(0);
+  late final List<ValueNotifier<double>> _rowAlpha = <ValueNotifier<double>>[
+    for (var i = 0; i < _maxRows; i++) ValueNotifier<double>(1),
+  ];
+
+  /// 行子树缓存：数据签名不变就复用同一批 Widget 实例。
+  List<Widget>? _rowWidgets;
+
+  double get _collapse => widget.collapseListenable?.value ?? widget.collapse;
+
   int get _rows {
-    final first = DateTime(month.year, month.month, 1);
-    final start = calendarWeekStart(first, mondayFirst: mondayFirst);
+    final first = DateTime(widget.month.year, widget.month.month, 1);
+    final start = calendarWeekStart(first, mondayFirst: widget.mondayFirst);
     final offset = first.difference(start).inDays;
-    return ((offset + calendarDaysInMonth(month.year, month.month)) / 7).ceil();
+    return ((offset + calendarDaysInMonth(widget.month.year, widget.month.month)) /
+            7)
+        .ceil();
   }
 
   int get _selWeek {
-    final start = calendarWeekStart(month, mondayFirst: mondayFirst);
-    final offset = selectedDate.difference(start).inDays;
+    final start = calendarWeekStart(widget.month, mondayFirst: widget.mondayFirst);
+    final offset = widget.selectedDate.difference(start).inDays;
     return (offset ~/ 7).clamp(0, _rows - 1);
   }
 
   @override
-  Widget build(BuildContext context) {
+  void initState() {
+    super.initState();
+    widget.collapseListenable?.addListener(_sync);
+    _sync();
+  }
+
+  @override
+  void didUpdateWidget(covariant CalendarMonthGridContent old) {
+    super.didUpdateWidget(old);
+    if (old.collapseListenable != widget.collapseListenable) {
+      old.collapseListenable?.removeListener(_sync);
+      widget.collapseListenable?.addListener(_sync);
+    }
+    if (!_sameData(old)) _rowWidgets = null;
+    _sync();
+  }
+
+  @override
+  void dispose() {
+    widget.collapseListenable?.removeListener(_sync);
+    _dy.dispose();
+    for (final notifier in _rowAlpha) {
+      notifier.dispose();
+    }
+    super.dispose();
+  }
+
+  bool _sameData(CalendarMonthGridContent old) {
+    return old.month == widget.month &&
+        old.selectedDate == widget.selectedDate &&
+        old.today == widget.today &&
+        identical(old.markedDates, widget.markedDates) &&
+        old.mondayFirst == widget.mondayFirst &&
+        identical(old.palette, widget.palette) &&
+        old.rowHeight == widget.rowHeight &&
+        old.ignoreDayTap == widget.ignoreDayTap &&
+        old.onDayTap == widget.onDayTap;
+  }
+
+  /// 收展值 → 位移 + 每行不透明度（唯一逐帧执行的计算，O(行数)）。
+  void _sync() {
+    final collapse = _collapse;
     final p = calendarClamp01(collapse);
-    final range = math.max(
-      1.0,
-      _rows * rowHeight - rowHeight,
-    );
+    final range = math.max(1.0, _rows * widget.rowHeight - widget.rowHeight);
     final extraY = collapse < 0
         ? calendarRubber(-collapse * range)
         : (collapse > 1 ? -calendarRubber((collapse - 1) * range) : 0.0);
-    final dy = -_selWeek * rowHeight * (1 - p) + extraY;
-    final othersOpacity = calendarSmootherstep((p - 0.12) / 0.5);
-    final start = calendarMonthGridStart(month, mondayFirst: mondayFirst);
+    _dy.value = -_selWeek * widget.rowHeight * (1 - p) + extraY;
+    final others = calendarSmootherstep((p - 0.12) / 0.5);
+    final sel = _selWeek;
+    for (var i = 0; i < _maxRows; i++) {
+      _rowAlpha[i].value = i == sel ? 1 : others;
+    }
+  }
 
-    return Transform.translate(
-      offset: Offset(0, dy),
-      // OverflowBox 让内容保持整月高度自然布局（收起态父高仅一行时
-      // 不触发 RenderFlex overflow），超出部分由上层 ClipRect 裁剪。
+  List<Widget> _buildRows() {
+    final start = calendarMonthGridStart(
+      widget.month,
+      mondayFirst: widget.mondayFirst,
+    );
+    return <Widget>[
+      for (var row = 0; row < _rows; row++)
+        SizedBox(
+          height: widget.rowHeight,
+          child: Row(
+            children: [
+              for (var col = 0; col < 7; col++)
+                Expanded(
+                  child: _MonthCell(
+                    date: start.add(Duration(days: row * 7 + col)),
+                    month: widget.month,
+                    selectedDate: widget.selectedDate,
+                    today: widget.today,
+                    hasTask: widget.markedDates.contains(
+                      calendarDateKey(start.add(Duration(days: row * 7 + col))),
+                    ),
+                    palette: widget.palette,
+                    onTap: widget.ignoreDayTap
+                        ? null
+                        : () => widget.onDayTap?.call(
+                            start.add(Duration(days: row * 7 + col)),
+                          ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+    ];
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final rows = _rowWidgets ??= _buildRows();
+    final fullHeight = _rows * widget.rowHeight;
+    return ValueListenableBuilder<double>(
+      valueListenable: _dy,
+      builder: (context, dy, child) =>
+          Transform.translate(offset: Offset(0, dy), child: child),
       child: OverflowBox(
-        minHeight: _rows * rowHeight,
-        maxHeight: _rows * rowHeight,
+        // 让内容保持整月高度自然布局（收起态父高仅一行时不触发
+        // RenderFlex overflow），超出部分由上层 ClipRect 裁剪。
+        // 固定高度 = 子树约束逐帧不变 → 收展期间整层跳过 relayout。
+        minHeight: fullHeight,
+        maxHeight: fullHeight,
         alignment: Alignment.topCenter,
         child: Column(
           children: [
-            for (var row = 0; row < _rows; row++)
-              Opacity(
-                opacity: row == _selWeek ? 1 : othersOpacity,
-                child: SizedBox(
-                  height: rowHeight,
-                  child: Row(
-                    children: [
-                      for (var col = 0; col < 7; col++)
-                        Expanded(
-                          child: _MonthCell(
-                            date: start.add(Duration(days: row * 7 + col)),
-                            month: month,
-                            selectedDate: selectedDate,
-                            today: today,
-                            hasTask: markedDates.contains(
-                              calendarDateKey(
-                                start.add(Duration(days: row * 7 + col)),
-                              ),
-                            ),
-                            palette: palette,
-                            onTap: ignoreDayTap
-                                ? null
-                                : () => onDayTap?.call(
-                                    start.add(Duration(days: row * 7 + col)),
-                                  ),
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
+            for (var row = 0; row < rows.length; row++)
+              ValueListenableBuilder<double>(
+                valueListenable: _rowAlpha[row],
+                builder: (context, alpha, child) =>
+                    Opacity(opacity: alpha, child: child),
+                child: RepaintBoundary(child: rows[row]),
               ),
           ],
         ),

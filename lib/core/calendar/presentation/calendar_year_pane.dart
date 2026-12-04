@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../domain/calendar_date_utils.dart';
@@ -13,9 +14,11 @@ import 'calendar_palette.dart';
 /// RenderBox 全局矩形，供年→月容器变换转场取起点）；卡片外观组件
 /// [CalendarMiniMonthCard] 同时被 ghost 转场复用。
 ///
-/// [gridTransform] / [staggerT] / [staggerTarget] 用于月→年容器变换：
+/// [gridTransformListenable] / [staggerListenable] 用于月→年容器变换：
 /// 网格整体做 FLIP 汇聚（原型 .year-grid 的 transform 关键帧），其余
-/// 卡片按与目标卡的距离错峰浮现（原型逐卡 opacity + delay）。
+/// 卡片按与目标卡的距离错峰浮现（原型逐卡 opacity + delay）。两者都是
+/// 通知器：卡片子树只在数据变化时重建，morph 的 780ms 里每帧只更新
+/// 12 个透明度与一个矩阵——否则每帧要重建 12×42 个格子。
 class CalendarYearPane extends StatefulWidget {
   const CalendarYearPane({
     super.key,
@@ -27,8 +30,8 @@ class CalendarYearPane extends StatefulWidget {
     required this.onYearChanged,
     required this.onMonthTap,
     this.cardKeys,
-    this.gridTransform,
-    this.staggerT,
+    this.gridTransformListenable,
+    this.staggerListenable,
     this.staggerTarget = 0,
   });
 
@@ -44,10 +47,10 @@ class CalendarYearPane extends StatefulWidget {
   final Map<int, GlobalKey>? cardKeys;
 
   /// 月→年汇聚：作用于卡片网格的变换矩阵（null = 恒等）。
-  final Matrix4? gridTransform;
+  final ValueListenable<Matrix4?>? gridTransformListenable;
 
-  /// 错峰浮现进度（0..1），null = 不启用（全部卡片完全可见）。
-  final double? staggerT;
+  /// 错峰浮现进度（0..1）；>= 1 视为全部卡片完全可见。
+  final ValueListenable<double>? staggerListenable;
 
   /// 错峰基准卡片（目标月序 0-11）。
   final int staggerTarget;
@@ -66,6 +69,19 @@ class _CalendarYearPaneState extends State<CalendarYearPane>
   final ValueNotifier<double> _t = ValueNotifier<double>(0);
   final CalendarVelocitySampler _velocity = CalendarVelocitySampler();
 
+  /// 网格汇聚矩阵（镜像 [CalendarYearPane.gridTransformListenable]）。
+  late final ValueNotifier<Matrix4?> _gridXform = ValueNotifier<Matrix4?>(
+    widget.gridTransformListenable?.value,
+  );
+
+  /// 12 张卡片的错峰不透明度（镜像 [CalendarYearPane.staggerListenable]）。
+  late final List<ValueNotifier<double>> _cardAlpha = <ValueNotifier<double>>[
+    for (var i = 0; i < 12; i++) ValueNotifier<double>(1),
+  ];
+
+  /// 年网格缓存：key = year*2 + (interactive ? 1 : 0)。数据签名变化即清空。
+  final Map<int, Widget> _gridCache = <int, Widget>{};
+
   double? _startX;
   int _dir = 1;
   int? _shadowYear; // 目标年（滑入层）
@@ -80,18 +96,35 @@ class _CalendarYearPaneState extends State<CalendarYearPane>
       description: kCalendarFlipSpring,
       onUpdate: _onTick,
     );
+    widget.gridTransformListenable?.addListener(_syncGridXform);
+    widget.staggerListenable?.addListener(_syncStagger);
+    _syncStagger();
   }
 
   @override
   void dispose() {
+    widget.gridTransformListenable?.removeListener(_syncGridXform);
+    widget.staggerListenable?.removeListener(_syncStagger);
     _spring.dispose();
     _t.dispose();
+    _gridXform.dispose();
+    for (final notifier in _cardAlpha) {
+      notifier.dispose();
+    }
     super.dispose();
   }
 
   @override
   void didUpdateWidget(CalendarYearPane oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.gridTransformListenable != widget.gridTransformListenable) {
+      oldWidget.gridTransformListenable?.removeListener(_syncGridXform);
+      widget.gridTransformListenable?.addListener(_syncGridXform);
+    }
+    if (oldWidget.staggerListenable != widget.staggerListenable) {
+      oldWidget.staggerListenable?.removeListener(_syncStagger);
+      widget.staggerListenable?.addListener(_syncStagger);
+    }
     if (widget.year != oldWidget.year) {
       // 切年提交后的外部状态变更：轮盘复位。
       if (_pendingYear != null && !_dragging) {
@@ -101,6 +134,29 @@ class _CalendarYearPaneState extends State<CalendarYearPane>
         _pendingYear = null;
         _t.value = 0;
       }
+    }
+    if (_gridDataChanged(oldWidget)) _gridCache.clear();
+    _syncGridXform();
+    _syncStagger();
+  }
+
+  bool _gridDataChanged(CalendarYearPane old) {
+    return old.today != widget.today ||
+        !identical(old.markedDates, widget.markedDates) ||
+        old.mondayFirst != widget.mondayFirst ||
+        !identical(old.palette, widget.palette) ||
+        !identical(old.cardKeys, widget.cardKeys) ||
+        old.onMonthTap != widget.onMonthTap;
+  }
+
+  void _syncGridXform() {
+    _gridXform.value = widget.gridTransformListenable?.value;
+  }
+
+  void _syncStagger() {
+    final t = widget.staggerListenable?.value;
+    for (var i = 0; i < 12; i++) {
+      _cardAlpha[i].value = _cardOpacity(i, t);
     }
   }
 
@@ -196,9 +252,8 @@ class _CalendarYearPaneState extends State<CalendarYearPane>
   }
 
   /// 原型：delay = 100+min(220, |i-target|*32) ms，时长 240ms，ease-out。
-  double _cardOpacity(int i) {
-    final t = widget.staggerT;
-    if (t == null) return 1;
+  double _cardOpacity(int i, double? t) {
+    if (t == null || t >= 1) return 1;
     final elapsed = t.clamp(0.0, 1.0) * 780;
     final delay = 100.0 +
         math.min(220.0, (i - widget.staggerTarget).abs() * 32.0);
@@ -208,6 +263,14 @@ class _CalendarYearPaneState extends State<CalendarYearPane>
 
   @override
   Widget build(BuildContext context) {
+    // 主层 / shadow 层的网格都在 build 期取缓存实例：轮盘拖动逐帧只重建
+    // 下面那几层 Transform/Stack。
+    _pruneGridCache();
+    final mainGrid = _cachedGrid(widget.year, interactive: true);
+    final shadowYear = _shadowYear;
+    final shadowGrid = shadowYear == null
+        ? null
+        : _cachedGrid(shadowYear, interactive: false);
     return Column(
       children: [
         Padding(
@@ -246,28 +309,32 @@ class _CalendarYearPaneState extends State<CalendarYearPane>
               onHorizontalDragStart: _onHorizontalStart,
               onHorizontalDragUpdate: _onHorizontalUpdate,
               onHorizontalDragEnd: _onHorizontalEnd,
-              child: ValueListenableBuilder<double>(
-                valueListenable: _t,
-                builder: (context, t, _) {
-                  final width = _width();
-                  return Stack(
-                    children: [
-                      // shadow：待进入的年份，从翻页方向对侧滑入。
-                      if (_shadowYear != null)
-                        Positioned.fill(
-                          child: Transform.translate(
-                            offset: Offset(_dir * width * (1 - t), 0),
-                            child: _yearGrid(_shadowYear!, interactive: false),
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final width = math.max(1.0, constraints.maxWidth);
+                  return ValueListenableBuilder<double>(
+                    valueListenable: _t,
+                    builder: (context, t, _) {
+                      return Stack(
+                        children: [
+                          // shadow：待进入的年份，从翻页方向对侧滑入。
+                          if (shadowGrid != null)
+                            Positioned.fill(
+                              child: Transform.translate(
+                                offset: Offset(_dir * width * (1 - t), 0),
+                                child: shadowGrid,
+                              ),
+                            ),
+                          // 主层：当前年份，翻页时向方向侧滑出；静止态原位可见。
+                          Positioned.fill(
+                            child: Transform.translate(
+                              offset: Offset(-_dir * width * t, 0),
+                              child: mainGrid,
+                            ),
                           ),
-                        ),
-                      // 主层：当前年份，翻页时向方向侧滑出；静止态原位可见。
-                      Positioned.fill(
-                        child: Transform.translate(
-                          offset: Offset(-_dir * width * t, 0),
-                          child: _yearGrid(widget.year, interactive: true),
-                        ),
-                      ),
-                    ],
+                        ],
+                      );
+                    },
                   );
                 },
               ),
@@ -278,46 +345,75 @@ class _CalendarYearPaneState extends State<CalendarYearPane>
     );
   }
 
+  void _pruneGridCache() {
+    final keep = <int>{
+      widget.year * 2 + 1,
+      if (_shadowYear != null) _shadowYear! * 2,
+    };
+    if (_gridCache.length <= keep.length) return;
+    _gridCache.removeWhere((key, _) => !keep.contains(key));
+  }
+
+  Widget _cachedGrid(int year, {required bool interactive}) {
+    final key = year * 2 + (interactive ? 1 : 0);
+    return _gridCache[key] ??= _yearGrid(year, interactive: interactive);
+  }
+
   Widget _yearGrid(int year, {required bool interactive}) {
-    return Transform(
-      alignment: Alignment.topLeft,
-      transform: widget.gridTransform ?? Matrix4.identity(),
-      child: GridView.count(
-        crossAxisCount: 3,
-        mainAxisSpacing: 6,
-        crossAxisSpacing: 6,
-        padding: const EdgeInsets.fromLTRB(0, 2, 0, 116),
-        childAspectRatio: 0.82,
-        children: [
-          for (var m = 1; m <= 12; m++)
-            Opacity(
-              // 错峰浮现只作用于主层（morph 期间轮盘静止，shadow 为 null）。
-              opacity: interactive ? _cardOpacity(m - 1) : 1,
-              child: Builder(
-                // GlobalKey 不可重复挂载：shadow 层不带 key。
-                builder: (context) {
-                  final cardKeys = widget.cardKeys;
-                  final GlobalKey? cardKey =
-                      interactive && cardKeys != null ? cardKeys[m - 1] : null;
-                  return CalendarMiniMonthCard(
-                    key: cardKey,
-                    month: DateTime(year, m, 1),
-                    today: widget.today,
-                    selectedDate: null,
-                    markedDates: widget.markedDates,
-                    mondayFirst: widget.mondayFirst,
-                    palette: widget.palette,
-                    isCurrentMonth: year == widget.today.year &&
-                        m == widget.today.month,
-                    onTap: interactive
-                        ? () =>
-                            widget.onMonthTap(context, DateTime(year, m, 1))
-                        : null,
-                  );
-                },
-              ),
-            ),
-        ],
+    final grid = GridView.count(
+      crossAxisCount: 3,
+      mainAxisSpacing: 6,
+      crossAxisSpacing: 6,
+      padding: const EdgeInsets.fromLTRB(0, 2, 0, 116),
+      childAspectRatio: 0.82,
+      children: [
+        for (var m = 1; m <= 12; m++)
+          if (interactive)
+            ValueListenableBuilder<double>(
+              valueListenable: _cardAlpha[m - 1],
+              builder: (context, alpha, child) =>
+                  Opacity(opacity: alpha, child: child),
+              child: _card(m, year, interactive: true),
+            )
+          else
+            // 错峰浮现只作用于主层（morph 期间轮盘静止，shadow 为 null）。
+            _card(m, year, interactive: false),
+      ],
+    );
+    return ValueListenableBuilder<Matrix4?>(
+      valueListenable: _gridXform,
+      builder: (context, matrix, child) => Transform(
+        alignment: Alignment.topLeft,
+        transform: matrix ?? Matrix4.identity(),
+        child: child,
+      ),
+      child: grid,
+    );
+  }
+
+  Widget _card(int m, int year, {required bool interactive}) {
+    return RepaintBoundary(
+      child: Builder(
+        // GlobalKey 不可重复挂载：shadow 层不带 key。
+        builder: (context) {
+          final cardKeys = widget.cardKeys;
+          final GlobalKey? cardKey =
+              interactive && cardKeys != null ? cardKeys[m - 1] : null;
+          return CalendarMiniMonthCard(
+            key: cardKey,
+            month: DateTime(year, m, 1),
+            today: widget.today,
+            selectedDate: null,
+            markedDates: widget.markedDates,
+            mondayFirst: widget.mondayFirst,
+            palette: widget.palette,
+            isCurrentMonth:
+                year == widget.today.year && m == widget.today.month,
+            onTap: interactive
+                ? () => widget.onMonthTap(context, DateTime(year, m, 1))
+                : null,
+          );
+        },
       ),
     );
   }

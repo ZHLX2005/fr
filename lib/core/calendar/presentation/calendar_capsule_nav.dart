@@ -50,84 +50,96 @@ class _CalendarCapsuleNavState extends State<CalendarCapsuleNav> {
   Widget build(BuildContext context) {
     return Padding(
       padding: widget.padding,
-      child: ValueListenableBuilder<double>(
-        valueListenable: widget.progress,
-        builder: (context, t, _) {
-          return ValueListenableBuilder<double>(
-            valueListenable: widget.velocity ?? _kVelocityFallback,
-            builder: (context, v, _) {
-              // 原型：速度（槽/秒）→ stretch = min(0.14, |v|*0.012)。
-              // 无速度源时退化为进度差近似（起手快、落定回弹）。
-              final speed = widget.velocity == null
-                  ? (t - widget.activeIndex).abs() * 60
-                  : v.abs();
-              final stretch = 1 + 0.14 * math.min(1.0, speed * 0.012 / 0.14);
-              return LayoutBuilder(
-                builder: (context, constraints) {
-                  final width = constraints.maxWidth;
-                  const pad = 3.0;
-                  final buttonWidth = (width - pad * 2) / widget.tabs.length;
-                  return Container(
-                    height: 44,
-                    decoration: BoxDecoration(
-                      color: widget.palette.surfaceAlt,
-                      borderRadius: BorderRadius.circular(22),
-                      border: Border.all(color: widget.palette.divider),
-                    ),
-                    child: Stack(
-                      children: [
-                        // 指示 pill：随弹簧进度连续平移（t 即 0..4 的槽位坐标）。
-                        Positioned(
-                          top: pad,
-                          left: pad + t.clamp(0.0, 4.0) * buttonWidth,
-                          width: buttonWidth,
-                          height: 44 - pad * 2,
-                          child: Center(
-                            child: Transform(
-                              alignment: Alignment.center,
-                              transform: Matrix4.diagonal3Values(
-                                stretch,
-                                1 / stretch,
-                                1,
-                              ),
-                              child: Container(
-                                height: 38,
-                                decoration: BoxDecoration(
-                                  color: widget.palette.surface,
-                                  borderRadius: BorderRadius.circular(19),
-                                  boxShadow: [
-                                    BoxShadow(
-                                      color: widget.palette.shadow,
-                                      blurRadius: 4,
-                                      offset: const Offset(0, 1),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                        // 页签文字：原位铺满，不随 pill 平移。
-                        Positioned.fill(
-                          child: Row(
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final width = constraints.maxWidth;
+          const pad = 3.0;
+          final buttonWidth = (width - pad * 2) / widget.tabs.length;
+          return Container(
+            height: 44,
+            decoration: BoxDecoration(
+              color: widget.palette.surfaceAlt,
+              borderRadius: BorderRadius.circular(22),
+              border: Border.all(color: widget.palette.divider),
+            ),
+            child: Stack(
+              children: [
+                // 指示 pill：随弹簧进度连续平移（t 即 0..4 的槽位坐标）。
+                // 只有它逐帧重建；页签文字在 activeIndex 变化时才重建。
+                Positioned(
+                  top: pad,
+                  left: 0,
+                  right: 0,
+                  height: 44 - pad * 2,
+                  child: ValueListenableBuilder<double>(
+                    valueListenable: widget.progress,
+                    builder: (context, t, _) {
+                      return ValueListenableBuilder<double>(
+                        valueListenable: widget.velocity ?? _kVelocityFallback,
+                        builder: (context, v, _) {
+                          // 原型：速度（槽/秒）→ stretch = min(0.14, |v|*0.012)。
+                          // 无速度源时退化为进度差近似（起手快、落定回弹）。
+                          final speed = widget.velocity == null
+                              ? (t - widget.activeIndex).abs() * 60
+                              : v.abs();
+                          final stretch =
+                              1 + 0.14 * math.min(1.0, speed * 0.012 / 0.14);
+                          return Stack(
                             children: [
-                              for (var i = 0; i < widget.tabs.length; i++)
-                                _NavButton(
-                                  label: widget.tabs[i],
-                                  active: i == widget.activeIndex,
-                                  width: buttonWidth,
-                                  palette: widget.palette,
-                                  onTap: () => widget.onTap(i),
+                              Positioned(
+                                left: pad + t.clamp(0.0, 4.0) * buttonWidth,
+                                width: buttonWidth,
+                                top: 0,
+                                bottom: 0,
+                                child: Center(
+                                  child: Transform(
+                                    alignment: Alignment.center,
+                                    transform: Matrix4.diagonal3Values(
+                                      stretch,
+                                      1 / stretch,
+                                      1,
+                                    ),
+                                    child: Container(
+                                      height: 38,
+                                      decoration: BoxDecoration(
+                                        color: widget.palette.surface,
+                                        borderRadius: BorderRadius.circular(19),
+                                        boxShadow: [
+                                          BoxShadow(
+                                            color: widget.palette.shadow,
+                                            blurRadius: 4,
+                                            offset: const Offset(0, 1),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
                                 ),
+                              ),
                             ],
-                          ),
+                          );
+                        },
+                      );
+                    },
+                  ),
+                ),
+                // 页签文字：原位铺满，不随 pill 平移。
+                Positioned.fill(
+                  child: Row(
+                    children: [
+                      for (var i = 0; i < widget.tabs.length; i++)
+                        _NavButton(
+                          label: widget.tabs[i],
+                          active: i == widget.activeIndex,
+                          width: buttonWidth,
+                          palette: widget.palette,
+                          onTap: () => widget.onTap(i),
                         ),
-                      ],
-                    ),
-                  );
-                },
-              );
-            },
+                    ],
+                  ),
+                ),
+              ],
+            ),
           );
         },
       ),

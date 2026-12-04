@@ -11,11 +11,20 @@ DateTime calendarDayEnd(DateTime value) =>
 
 /// `yyyy-mm-dd`，用于月视图任务点、Set 去重。
 String calendarDateKey(DateTime value) {
+  final key = value.year * 10000 + value.month * 100 + value.day;
+  final hit = _kDateKeyCache[key];
+  if (hit != null) return hit;
   final y = value.year.toString().padLeft(4, '0');
   final m = value.month.toString().padLeft(2, '0');
   final d = value.day.toString().padLeft(2, '0');
-  return '$y-$m-$d';
+  final text = '$y-$m-$d';
+  if (_kDateKeyCache.length >= 8192) _kDateKeyCache.clear();
+  _kDateKeyCache[key] = text;
+  return text;
 }
+
+/// 日期键缓存：月/年视图每帧做几十到几百次 Set 查表，键本身不必重拼。
+final Map<int, String> _kDateKeyCache = <int, String>{};
 
 /// 一周的起点。默认周一。
 DateTime calendarWeekStart(DateTime date, {bool mondayFirst = true}) {

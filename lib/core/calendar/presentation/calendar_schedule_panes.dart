@@ -92,6 +92,11 @@ class _CalendarWeekStripState extends State<CalendarWeekStrip>
 
   @override
   Widget build(BuildContext context) {
+    // 两层周条在 build 期建好并缓存成 Widget 实例：翻周拖拽逐帧只重建
+    // 外层 Transform，7 个格子（含农历换算）一次都不动。
+    final mainWeek = _week(widget.weekBase);
+    final shadowBase = _shadowBase;
+    final shadowWeek = shadowBase == null ? null : _week(shadowBase);
     return ClipRect(
       child: GestureDetector(
         behavior: HitTestBehavior.translucent,
@@ -132,30 +137,34 @@ class _CalendarWeekStripState extends State<CalendarWeekStrip>
         },
         child: SizedBox(
           height: 66,
-          child: ValueListenableBuilder<double>(
-            valueListenable: _t,
-            builder: (context, t, _) {
-              final width = _width();
-              return Stack(
-                children: [
-                  // shadow：待进入的周，从翻页方向对侧滑入
-                  // （t 0→1 时 offset dir*w*(1-t)：+w → 0）。
-                  if (_shadowBase != null)
-                    Positioned.fill(
-                      child: Transform.translate(
-                        offset: Offset(_dir * width * (1 - t), 0),
-                        child: _week(_shadowBase!),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final width = math.max(1.0, constraints.maxWidth);
+              return ValueListenableBuilder<double>(
+                valueListenable: _t,
+                builder: (context, t, _) {
+                  return Stack(
+                    children: [
+                      // shadow：待进入的周，从翻页方向对侧滑入
+                      // （t 0→1 时 offset dir*w*(1-t)：+w → 0）。
+                      if (shadowWeek != null)
+                        Positioned.fill(
+                          child: Transform.translate(
+                            offset: Offset(_dir * width * (1 - t), 0),
+                            child: shadowWeek,
+                          ),
+                        ),
+                      // 主层：当前周，翻页时向方向侧滑出
+                      // （offset -dir*w*t：0 → -w）；静止态 t=0 → 0，原位可见。
+                      Positioned.fill(
+                        child: Transform.translate(
+                          offset: Offset(-_dir * width * t, 0),
+                          child: mainWeek,
+                        ),
                       ),
-                    ),
-                  // 主层：当前周，翻页时向方向侧滑出
-                  // （offset -dir*w*t：0 → -w）；静止态 t=0 → 0，原位可见。
-                  Positioned.fill(
-                    child: Transform.translate(
-                      offset: Offset(-_dir * width * t, 0),
-                      child: _week(widget.weekBase),
-                    ),
-                  ),
-                ],
+                    ],
+                  );
+                },
               );
             },
           ),
@@ -165,21 +174,23 @@ class _CalendarWeekStripState extends State<CalendarWeekStrip>
   }
 
   Widget _week(DateTime base) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 0),
-      child: Row(
-        children: [
-          for (var i = 0; i < 7; i++)
-            Expanded(
-              child: _WeekCell(
-                date: base.add(Duration(days: i)),
-                selectedDate: widget.selectedDate,
-                today: widget.today,
-                palette: widget.palette,
-                onTap: () => widget.onSelect(base.add(Duration(days: i))),
+    return RepaintBoundary(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 0),
+        child: Row(
+          children: [
+            for (var i = 0; i < 7; i++)
+              Expanded(
+                child: _WeekCell(
+                  date: base.add(Duration(days: i)),
+                  selectedDate: widget.selectedDate,
+                  today: widget.today,
+                  palette: widget.palette,
+                  onTap: () => widget.onSelect(base.add(Duration(days: i))),
+                ),
               ),
-            ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -478,39 +489,43 @@ class CalendarTimeline extends StatelessWidget {
                             ).add(Duration(minutes: minutes)),
                           );
                         },
-                  child: Column(
-                    children: [
-                      for (var h = 0; h < _hours; h++)
-                        Container(
-                          height: _rowHeight,
-                          decoration: BoxDecoration(
-                            border: h == 0
-                                ? null
-                                : Border(
-                                    top: BorderSide(
-                                      color: palette.divider,
-                                      width: 0.6,
+                  child: RepaintBoundary(
+                    // 18 行时刻网格是静态的：单独成层后滚动/拖拽事件块
+                    // 不必每帧重录它。
+                    child: Column(
+                      children: [
+                        for (var h = 0; h < _hours; h++)
+                          Container(
+                            height: _rowHeight,
+                            decoration: BoxDecoration(
+                              border: h == 0
+                                  ? null
+                                  : Border(
+                                      top: BorderSide(
+                                        color: palette.divider,
+                                        width: 0.6,
+                                      ),
                                     ),
-                                  ),
-                          ),
-                          child: Align(
-                            alignment: Alignment.topLeft,
-                            child: SizedBox(
-                              width: _labelWidth,
-                              child: Transform.translate(
-                                offset: const Offset(0, -6),
-                                child: Text(
-                                  '${(_startHour.toInt() + h).toString().padLeft(2, '0')}:00',
-                                  style: TextStyle(
-                                    fontSize: 10,
-                                    color: palette.textSecondary,
+                            ),
+                            child: Align(
+                              alignment: Alignment.topLeft,
+                              child: SizedBox(
+                                width: _labelWidth,
+                                child: Transform.translate(
+                                  offset: const Offset(0, -6),
+                                  child: Text(
+                                    '${(_startHour.toInt() + h).toString().padLeft(2, '0')}:00',
+                                    style: TextStyle(
+                                      fontSize: 10,
+                                      color: palette.textSecondary,
+                                    ),
                                   ),
                                 ),
                               ),
                             ),
                           ),
-                        ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
                 ...events,
