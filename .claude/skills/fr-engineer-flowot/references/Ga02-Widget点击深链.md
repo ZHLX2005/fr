@@ -1,356 +1,153 @@
 ---
 name: Ga02-Widget点击深链
-description: 桌面 widget 主体点击直达 Flutter 内具体 demo 页面的端到端链路——Intent.data 深链 → MainActivity.handleIntent → WidgetChannel → FrMethodChannelTranslator → FrNavigator，含防重复堆叠 CLEAR_TOP 语义与「带 query 的 URI 必须 startsWith」必踩坑。给 widget 加点击跳转、或排查点击只进首页/页面重复入栈时读。
+description: 桌面 widget 点击 → 直达 Flutter 内具体页面的端到端链路：PendingIntent(Intent.data = fr:// URI) → MainActivity.handleIntent → WidgetChannel MethodChannel → FrMethodChannelTranslator → FrNavigator。覆盖「带 query 的 URI 必须 startsWith」、「更具体的 prefix 分支必须前置」、「uri.path 不含 authority」、原生 URI 与内部路由的两段式映射、PendingIntent requestCode 规则与 CLEAR_TOP 防重复堆叠。给 widget 加点击跳转、或排查点击只进首页 / 页面重复入栈时读。
 ---
 
-# 桌面小组件点击 → 直达具体 Demo 页面
+# 桌面小组件点击 → 直达具体页面
 
-本 ref 沉淀自 2026-07 `clock_widget` "点击直达 clock 页面"实战(用户反馈:点击 widget 只进 lab 首页,多一步跳转)。
-2026-08 补充:录音机 widget / notion widget 深链失效实战 → 新增「带 query 的 URI 必须 `startsWith`」必踩坑。
+> **何时读**：给 widget 加点击跳转；排查「点击 widget 只进 app 首页 / 进不到目标页」、「同一页面被反复 push、返回要按多次」、「带 `?autostart=true` 的 widget 深链失效」。数据同步见《Ga01-桌面Widget实时同步》，注册与 label 见《Ga03-Widget标签与Manifest》。
 
-适用任何 **widget 主体点击 → 打开 Flutter 内某个具体页面** 的场景,与现有 `fr://` 路由体系无缝对接。
-
-## 何时读这个 ref
-
-- 用户反馈"点击 widget 进入的是首页/列表,想直接进入具体页面"
-- 第一次为 widget 加 `setOnClickPendingIntent(R.id.widget_root, ...)`
-- 给新 widget(`RecorderWidget`/`TimetableWidget` 等)做主体点击跳转
-- 想利用现有 `fr://lab/demo/{slug}` 路由而不重新写一套 Intent extra 解析
-- 排查 "widget 点击后页面被多次 push / 返回手势要折叠多次" 类 bug
-- 排查 "点击 widget 只进 app 首页,进不到 demo,且 notion/recorder 都失效" 类 bug → **带 query 的 URI 用 `==` 匹配了**(见下方必踩坑)
-
-## 核心架构:Intent.data → fr:// URL → Flutter 路由
-
-整条链 4 段、跨 3 个 runtime,每段都有现成机制,不需要发明新东西:
+## 链路四段（跨 3 个 runtime，每段都有现成机制）
 
 ```
-┌──────────── Android 原生层 ────────────┐
-│ ClockWidgetProvider.kt (Kotlin)        │
-│   └─ setOnClickPendingIntent(          │  ① Intent.data = "fr://lab/demo/clock"
-│        R.id.widget_root,              │
-│        PendingIntent.getActivity(...)) │
-└──────────────────┬─────────────────────┘
-                   │ 启动 / onNewIntent
-                   ▼
-┌──────────── Android 原生层 ────────────┐
-│ MainActivity.kt (Kotlin)               │
-│   └─ handleIntent(intent)              │  ② uriStr.startsWith("fr://lab/demo/clock")
-│        → widgetChannel.notifyNavigate… │     → MethodChannel
-└──────────────────┬─────────────────────┘
-                   │ "navigateToClock"
-                   ▼
-┌──────────── Flutter 端 ────────────────┐
-│ main.dart _handleRootMethodCall        │
-│   └─ FrMethodChannelTranslator         │  ③ "navigateToClock" → "fr://lab/demo/clock"
-│      .translate(call)                  │
-│        → FrNavigator.handle(           │
-│           navigatorKey.currentContext, │
-│           frUrl)                       │
-└──────────────────┬─────────────────────┘
-                   │ resolve + findHandler + push
-                   ▼
-┌──────────── Flutter 端 ────────────────┐
-│ FrNavigator.handle()                   │
-│   ├─ frRouter.resolve(url)             │  ④ 命中 lab/demo authority
-│   ├─ handler.build() → _DemoDetailPage │     → LabDemoHandler
-│   └─ nav.push(MaterialPageRoute)       │
-│       (带 RouteSettings.name 防重复)   │
-└────────────────────────────────────────┘
+① Provider (Kotlin)          ② MainActivity (Kotlin)        ③ Flutter 桥接              ④ Flutter 路由
+setOnClickPendingIntent(     handleIntent(intent)           FrMethodChannelTranslator   FrNavigator.handle(ctx, frUrl)
+  R.id.xxx,                    when { uriStr.startsWith(…)    .translate(call)            ├─ frRouter.resolve(url)
+  PendingIntent.getActivity(     -> widgetChannel               → 内部 fr:// URL           ├─ 栈中已有 → popUntil 上提
+    Intent(ACTION_VIEW,           .notifyNavigateToXxx() }                                  └─ 否则 push(带 RouteSettings)
+      data = fr://…))
 ```
 
-**为什么走 `Intent.data` 而不是 Intent extra?**
+**为什么走 `Intent.data` 而不是 Intent extra**：`fr://` 本身就是标准深链形态，`MainActivity` 已按 `intent.data` 分发，与四个 widget 完全对称；调试时 `adb shell am start -a android.intent.action.VIEW -d "fr://lab/demo/clock"` 可直接拉起。
 
-- `fr://lab/demo/clock` 是字符串,放 Intent.data 是 Android 标准的"深链"模式
-- `MainActivity` 已有的 `handleIntent` 就是按 `intent.data` 分发的,白嫖现有代码
-- 与 timetable/notion/recorder 的做法完全对称,后续维护一致
-- 调试时 `adb shell am start -a android.intent.action.VIEW -d "fr://lab/demo/clock"` 可直接拉起测试
+## 两段式 URL：原生 URI ≠ 内部路由
 
-## 关键代码模式(以 clock 为例)
+这是最容易搞混的一点——widget 发出的 URI 只到 `MainActivity`，Flutter 侧真正路由的是**翻译后的另一个 URL**：
 
-### 1. ClockWidgetProvider.kt —— 主体点击 Intent
+| widget | ① 原生 `Intent.data` | ② WidgetChannel method | ③ 翻译出的内部 `fr://` |
+|---|---|---|---|
+| 时钟主体 | `fr://lab/demo/clock` | `navigateToClock` | `fr://lab/demo/clock` |
+| 时钟 toggle | `fr://clock/widget-toggle` | `navigateToClockWidgetToggle` | `fr://clock/widget-toggle` |
+| 课表 | `fr://timetable` | `navigateToTimetable` | `fr://timetable` |
+| 拍照 | `fr://notionimg?autocapture=1` | `navigateToNotionImage(bool)` | `fr://notion/image-host?autocapture=<bool>` |
+| 录音 | `fr://lab/demo/recorder?autostart=true` | `navigateToRecorder(bool)` | `fr://lab/demo/recorder?autostart=<bool>` |
+
+注意拍照：原生发 `fr://notionimg`，内部路由是 `fr://notion/image-host`——**改任何一侧都要同时看另一侧**。
+
+## 必踩坑 1：带 query 的 URI 必须 `startsWith`，不能 `==`
+
+`Uri.parse("fr://lab/demo/recorder?autostart=true")` 拆解后：
+
+```
+uriStr        = "fr://lab/demo/recorder?autostart=true"   // 带 query，不再等于纯 path
+uri.authority = "lab"
+uri.path      = "/demo/recorder"                          // 不含 authority
+```
+
+所以带 query 时任何一个 `==` 都匹配不上，`handleIntent` 静默 drop（logcat 里连 `navigateToXxx` 都没有）：
 
 ```kotlin
-// ClockWidgetProvider.kt — updateAppWidget 内主体点击段
-val intent = Intent(context, MainActivity::class.java).apply {
-    action = Intent.ACTION_VIEW
-    data = android.net.Uri.parse("fr://lab/demo/clock")  // ← 直达 demo 页面
-    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-}
-val pendingIntent = PendingIntent.getActivity(
-    context,
-    0,
-    intent,
-    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-)
-setOnClickPendingIntent(R.id.widget_container, pendingIntent)
+// ❌ 三个 == 全 miss
+uriStr == "fr://recorder" || uriStr == "fr://lab/demo/recorder" ||
+    uri.path == "/lab/demo/recorder" -> { … }
+
+// ✅（MainActivity 现行写法）
+uriStr == "fr://recorder" || uriStr.startsWith("fr://lab/demo/recorder") ||
+    uri.path == "/demo/recorder" -> { … }
 ```
 
-⚠️ **requestCode 用 `0` 还是 `appWidgetId`?**
+**`uri.path` 的第二个坑**：`Uri.path` 是 authority **之后**的段，`fr://lab/demo/recorder` 的 path 是 `/demo/recorder`，写 `"/lab/demo/recorder"` 永远匹配不到。
 
-- 打开 Activity(Intent.getActivity)**不**需要 `appWidgetId` 作 requestCode
-- 只有 `PendingIntent.getBroadcast` / `getService` 这类"在同一进程内分发"的场景,才需要 `appWidgetId` 区分多实例
-- 这里 PendingIntent 走的是 Activity 启动器,系统按 Intent data + component 区分,requestCode 写 0 无害
+> 现存死条件（2026-12 核实）：clock 分支里还留着 `uri.path == "/lab/demo/clock"`，永不命中；`startsWith` 已覆盖，无害，但**不要照抄这条**。
 
-### 2. MainActivity.kt —— handleIntent 加 fr:// URL 解析
+## 必踩坑 2：更具体的 prefix 分支必须前置
+
+`when` 是顺序匹配的，prefix 匹配会吞掉子路径：
 
 ```kotlin
-// MainActivity.kt — handleIntent when 分支
-when {
-    // fr://recorder 短别名 + fr://lab/demo/recorder 主链 + path 兜底（与时钟走同一模式）
-    uriStr == "fr://recorder" || uriStr.startsWith("fr://lab/demo/recorder") ||
-        uri.path == "/demo/recorder" -> {
-        // 桌面 widget 默认 autostart=true；普通 fr:// 链接可显式 ?autostart=false
-        widgetChannel.notifyNavigateToRecorder(uri.getBooleanQueryParameter("autostart", true))
-    }
-    uriStr == "fr://clock" || uriStr.startsWith("fr://lab/demo/clock") ||
-        uri.path == "/demo/clock" // fr:// 的 lab 在 authority，不在 path -> {
-        widgetChannel.notifyNavigateToClock()
-    }
-    uriStr == "fr://timetable" || uri.path == "/timetable" -> {
-        widgetChannel.notifyNavigateToTimetable()
-    }
-    uriStr == "fr://lab" || uri.path == "/lab" -> {
-        widgetChannel.notifyNavigateToLab()
-    }
-}
+// ❌ fr://clock/widget-toggle 会被下面的 startsWith("fr://clock") 抢走
+uriStr.startsWith("fr://clock") -> notifyNavigateToClock()
+uriStr.startsWith("fr://clock/widget-toggle") -> notifyNavigateToClockWidgetToggle()
+
+// ✅ 具体分支在前（MainActivity 现行顺序）
+uriStr.startsWith("fr://clock/widget-toggle") -> widgetChannel.notifyNavigateToClockWidgetToggle()
+uriStr.startsWith("fr://clock") || uriStr.startsWith("fr://lab/demo/clock") ||
+    uri.path == "/lab/demo/clock" -> widgetChannel.notifyNavigateToClock()
 ```
 
-> ⚠️ **⚠️ 带 query 的 URI 必须用 `startsWith`,不能用 `==`。** 见下方「必踩坑:query URI 精确匹配失效」。
+加任何带子路径的新深链时，先检查它会不会被已有的 prefix 分支吞掉。
 
-**为何三种 URI 都接受?**
+## 必踩坑 3：防重复堆叠（CLEAR_TOP 语义）
 
-| 写法 | 用途 |
-|------|------|
-| `fr://lab/demo/clock` | 生产深链,与 fr:// 路由表严格对齐 |
-| `fr://clock` | 短别名,给外部测试 / 老链接兼容 |
-| `/lab/demo/clock` | App Links / 第三方拉起时的 path 形式 |
-
-不写也行,但加上能少一类用户反馈"我点了 widget 没反应"。
-
-### 3. WidgetChannel.kt —— 新增 navigateToClock 回调
-
-```kotlin
-// WidgetChannel.kt
-class WidgetChannel(messenger: BinaryMessenger) {
-    companion object {
-        const val NAME = "io.github.xiaodouzi.fr/widget"
-    }
-
-    private val channel = MethodChannel(messenger, NAME).apply {
-        setMethodCallHandler { call, result ->
-            when (call.method) {
-                "navigateToLab" -> { onNavigateToLab?.invoke(); result.success(null) }
-                "navigateToClock" -> { onNavigateToClock?.invoke(); result.success(null) }
-                "navigateToTimetable" -> { onNavigateToTimetable?.invoke(); result.success(null) }
-                "navigateToNotionImage" -> {
-                    val autocapture = call.argument<Boolean>("autocapture") ?: false
-                    onNavigateToNotionImage?.invoke(autocapture)
-                    result.success(null)
-                }
-                "navigateToRecorder" -> {
-                    val autostart = call.argument<Boolean>("autostart") ?: true
-                    onNavigateToRecorder?.invoke(autostart)
-                    result.success(null)
-                }
-                else -> result.notImplemented()
-            }
-        }
-    }
-
-    var onNavigateToLab: (() -> Unit)? = null
-    var onNavigateToClock: (() -> Unit)? = null
-    var onNavigateToTimetable: (() -> Unit)? = null
-
-    /// Notion 图床页面跳转回调，[autocapture] = true 表示从桌面 widget 进入，
-    /// 期望自动触发拍照。
-    var onNavigateToNotionImage: ((Boolean) -> Unit)? = null
-
-    /// 录音机页面跳转回调，[autostart] = true 表示从桌面 widget 进入，
-    /// 期望自动开始录音。
-    var onNavigateToRecorder: ((Boolean) -> Unit)? = null
-
-    fun notifyNavigateToLab() { channel.invokeMethod("navigateToLab", null) }
-    fun notifyNavigateToClock() { channel.invokeMethod("navigateToClock", null) }
-    fun notifyNavigateToTimetable() { channel.invokeMethod("navigateToTimetable", null) }
-    fun notifyNavigateToNotionImage(autocapture: Boolean) {
-        channel.invokeMethod("navigateToNotionImage", autocapture)
-    }
-    fun notifyNavigateToRecorder(autostart: Boolean) {
-        channel.invokeMethod("navigateToRecorder", autostart)
-    }
-}
-```
-
-**对称性原则**:每次给 `handleIntent` 加新深链,都对应 `navigateToXxx` method + `onNavigateToXxx` 回调 + `notifyNavigateToXxx()` 调用 —— 这三处必须同时改,缺一会出现"日志说 invoke 了但 Flutter 端 switch 没命中"。
-
-### 4. FrMethodChannelTranslator —— MethodChannel call 翻译成 fr:// URL（main.dart 一行委托）
-
-`call.method → fr:// URL` 翻译表已抽到独立类 `FrMethodChannelTranslator`（`lib/app_lifecycle/fr_method_channel_translator.dart`，与 `WidgetChannel.kt` 的 `when` 分支严格对称）。`main.dart` 只剩一行委托：
+`FrNavigator.handle()` 走 CLEAR_TOP：目标路由已在栈中（**任意深度**）→ `popUntil` 把已存在实例提到栈顶，不再 push；不在栈中 → 正常 push。栈内容由 `FrRouteStack`（NavigatorObserver，注册在 `MaterialApp.navigatorObservers`）跟踪。
 
 ```dart
-// lib/main.dart
-Future<dynamic> _handleRootMethodCall(MethodCall call) async {
-  final frUrl = FrMethodChannelTranslator.translate(call);
-  if (frUrl == null) return;
-  WidgetsBinding.instance.addPostFrameCallback((_) {
-    FrNavigator.handle(rootNavigatorKey.currentContext, frUrl);
-  });
-}
-```
-
-**加新 widget → 只需往 `FrMethodChannelTranslator.translate` 的 switch 加一行 case**（同步在 `WidgetChannel.kt` 加对应 `when` 分支 + 回调 + notify 方法，「三件套」）。`main.dart` 与 `bootstrap_routes.dart` 都不动。
-
-**为什么用 `addPostFrameCallback`?**
-
-MethodChannel 回调可能在 build 阶段触发，直接 `nav.push` 会抛 "Navigator is currently locked"。
-`addPostFrameCallback` 把 push 推迟到当前帧结束后，Flutter 端能干净地 push 新页面。
-
-**为什么 `FrNavigator.handle` 已经够了?**
-
-`FrNavigator.handle()` 内部已经做了 4 件事，不需要在 main.dart 重复实现：
-- `frRouter.resolve(url)` —— 解析 URL 找 handler
-- 防重复堆叠（CLEAR_TOP 语义）—— 见下方「必踩坑:防重复堆叠」
-- `MaterialPageRoute(settings: RouteSettings(name: ...))` —— 给每条 fr:// 路由唯一命名
-- `nav.push(target)` —— 真正入栈
-
-## 必踩坑:防重复堆叠（CLEAR_TOP 语义）
-
-`FrNavigator.handle()`（`lib/core/schema/fr_navigator.dart` 的 `handle` 方法）走的是 **CLEAR_TOP 语义**：目标路由已在栈中（任意深度）→ `popUntil` 把已存在实例提到栈顶，不再 push；不在栈中 → 正常 push。栈是否已有目标路由的判定委托给 `FrRouteStack`（NavigatorObserver，`main.dart` 注册到 `MaterialApp.navigatorObservers`）跟踪全栈。
-
-```dart
-// lib/core/schema/fr_navigator.dart（handle 方法末尾）
 final routeName = '/fr/${match.authority}/${match.path}';
 if (frRouteStack.containsName(routeName)) {
-  nav.popUntil(
-    (route) => route.settings.name == routeName || route.isFirst,
-  );
+  nav.popUntil((route) => route.settings.name == routeName || route.isFirst);
   return;
 }
-nav.push(
-  MaterialPageRoute(
-    settings: RouteSettings(name: routeName),
-    builder: (_) => target,
-  ),
-);
+nav.push(MaterialPageRoute(
+  settings: RouteSettings(name: routeName),
+  builder: (_) => target,
+));
 ```
 
 `route.isFirst` 是保险：Observer 与栈漂移时最多 pop 到根页，不会清空调。
 
-**为什么不能只探查栈顶 route name 就 return？** 旧实现就是只查栈顶——桌面 widget 交替点不同入口、或目标页之上压了其他页面时，同一页面会被反复 push，"返回手势因此要折叠多次才能退出"。改成「任意深度 containsName + popUntil 上提」后，行为对齐 Android `Intent.FLAG_ACTIVITY_CLEAR_TOP`。
+**为什么不能只探查栈顶**：旧实现只查栈顶——widget 交替点不同入口、或目标页之上压了其他页面时，同一页面被反复 push，「返回手势要折叠多次才能退出」。
 
-**场景**:
+## PendingIntent requestCode 规则
 
-桌面 widget 点击、冷启动 Intent、`onNewIntent` 三个入口都会触发同一条 fr:// URL。
-不做 CLEAR_TOP 会出现:
-- 用户点 widget 一次 → push clock
-- 滑出 app → 再次点 widget → 又 push 一个 clock
-- 退出要按两次 back
+| 场景 | requestCode | 原因 |
+|---|---|---|
+| `getBroadcast` / `getService`（同进程内分发） | **必须** `appWidgetId`（或 `appWidgetId + 偏移`） | 否则多实例共享同一个 Intent |
+| `getActivity`（走系统启动器） | 0 可用；本项目统一用 `appWidgetId` | 系统按 data + component 区分 |
+| 同一 widget 内多个 `getActivity` | **必须互不相同** | 否则互相覆盖——时钟 toggle 用 `appWidgetId + 1000` 就是为此 |
 
-## 必踩坑:带 query 的 URI 必须 `startsWith`,不能 `==`
+一律 `PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE`（Android 12+ 漏 IMMUTABLE 直接 `IllegalArgumentException`）。
 
-> 沉淀自 2026-08 录音机 widget + notion widget 深链失效实战。
-> 症状:点击 widget 只进 app 首页,进不到对应 demo,logcat 里
-> `MainActivity` 无任何 `navigateToXxx` 日志(handleIntent 静默 drop)。
+## 给新 widget 加跳转的 SOP
 
-**根因**:`Uri.parse("fr://lab/demo/recorder?autostart=true")` 拆解后:
-
-```kotlin
-uriStr        = "fr://lab/demo/recorder?autostart=true"  // 带 query,不再等于纯 path
-uri.authority = "lab"                                     // host 段
-uri.path      = "/demo/recorder"                          // 不含 "lab"(authority 里)
-```
-
-所以 **widget 发出的带 query 的 URI,任何一个 `==` 条件都匹配不上**:
-
-```kotlin
-// ❌ 错误:widget 发 fr://lab/demo/recorder?autostart=true,三个 == 全 miss → 静默 drop
-uriStr == "fr://recorder" || uriStr == "fr://lab/demo/recorder" ||
-    uri.path == "/lab/demo/recorder" -> { ... }
-
-// ✅ 正确:startsWith 天然兼容带 query 与不带 query
-uriStr == "fr://recorder" || uriStr.startsWith("fr://lab/demo/recorder") ||
-    uri.path == "/demo/recorder" -> { ... }   // ← path 也要对齐 Uri 语义(不含 authority)
-```
-
-**判定规则**:
-
-| 场景 | 用 `==` | 用 `startsWith` |
-|------|---------|-----------------|
-| URI 永远无 query(如 clock widget `fr://lab/demo/clock`) | ✅ 可 | ✅ 也可 |
-| URI 可能带 query(如 notion `fr://notionimg?autocapture=1`、recorder `?autostart=true`) | ❌ 必 miss | ✅ 必须 |
-
-**通用原则**:handleIntent 的 when 分支一律用 `startsWith(prefix)` 兜底 query,
-尤其当 widget PendingIntent 里带了 `?xxx=true` 这类动作参数时。
-
-**`uri.path` 分支的第二个坑**:`Uri.path` 返回的是 **authority 之后的 path 段**,
-不含 host(`fr://lab/demo/recorder` 的 path 是 `/demo/recorder`,不是 `/lab/demo/recorder`)。
-写 `uri.path == "/lab/demo/recorder"` 永远匹配不到 —— 要么写 `/demo/recorder`,
-要么干脆省略 path 分支,只靠 `startsWith` 就够了。
+1. **Provider** 里写完整深链：`data = android.net.Uri.parse("fr://lab/demo/<slug>")`（slug 必须等于 `DemoPage.slug`），绑到 layout 上真实存在的 id（见《Ga04-Widget样式规范》铁律 6 的 id 契约）。
+2. **WidgetChannel.kt** 加三件套，缺一就会出现「日志说 invoke 了但 Flutter 端没命中」：
+   ```kotlin
+   "navigateToXxx" -> { onNavigateToXxx?.invoke(); result.success(null) }   // ① when 分支
+   var onNavigateToXxx: (() -> Unit)? = null                                // ② 回调字段
+   fun notifyNavigateToXxx() { channel.invokeMethod("navigateToXxx", null) } // ③ 主动通知
+   ```
+3. **MainActivity.handleIntent** 加 `when` 分支（用 `startsWith`，注意与已有 prefix 的先后顺序），**FrMethodChannelTranslator.translate** 加一行 case 翻译成内部 `fr://` URL。`main.dart` 与 `bootstrap_routes.dart` 都不动。
 
 ## 错误案例
 
 | 错误操作 | 实际后果 | 正确做法 |
-|---------|---------|---------|
-| widget 点击 Intent data 写 `"fr://lab"` | 进入 lab 首页,用户要多点一次才能到目标 demo | 写完整深链 `"fr://lab/demo/{slug}"`,命中 `LabDemoHandler` |
-| 改 `WidgetChannel.kt` 加 `navigateToClock` 但忘改 `MainActivity.handleIntent` when 分支 | handleIntent 永远命中不到 `fr://lab/demo/clock`,变成"logcat 看到 invoke 但 Flutter 端不进栈" | 三处同改:handleIntent when + WidgetChannel + FrMethodChannelTranslator.translate |
-| `FrMethodChannelTranslator` translate 里把 `navigateToClock` 写成 `fr://lab`(而不是 `fr://lab/demo/clock`) | 翻译成 fr://lab 后走 `LabIndexHandler`,进首页 | 必须翻译成最终路由 URL,与 `bootstrap_routes.dart` 注册的 authority 严格对齐 |
-| 直接 `Navigator.pushNamed` 绕过 FrNavigator | 失去防重复堆叠 / 失去 SnackBar 错误提示 / 失去和 fr:// 路由体系的一致性 | 统一走 `FrNavigator.handle(context, frUrl)`,享受所有已有防护 |
-| 改完不删桌面旧 widget 实例 | 部分 launcher 把 Intent Intent extras 缓存,看不到新效果 | 长按删除旧 widget,重新从 picker 添加(只针对改 manifest 的场景;改 Intent.data 通常无需重添) |
-| PendingIntent requestCode 写 `appWidgetId` 配合 `getActivity` | 无害但不必要;`getActivity` 走系统启动器,系统按 data 区分 | `getActivity` 用 0 即可,只有 `getBroadcast`/`getService` 需要 appWidgetId |
-| 漏写 `FLAG_IMMUTABLE` (Android 12+) | `IllegalArgumentException` 崩溃,widget 完全无法点击 | `FLAG_UPDATE_CURRENT or FLAG_IMMUTABLE` |
-| widget 发 `fr://lab/demo/recorder?autostart=true`,handleIntent 用 `==` 精确匹配 | 三个 `==` 条件全 miss,handleIntent 静默 drop → 点击 widget 只进 app 首页,进不到 demo | 用 `startsWith("fr://lab/demo/recorder")` 兜底 query |
-| `uri.path == "/lab/demo/recorder"` | `Uri.path` 是 authority 之后的段 = `/demo/recorder`,此条件永远匹配不到 | 写 `/demo/recorder`,或省略 path 分支只靠 `startsWith` |
+|---|---|---|
+| widget 点击 Intent data 写 `"fr://lab"` | 进 Lab 首页，用户要多点一次 | 写完整深链 `fr://lab/demo/{slug}` |
+| 带 query 的 URI 用 `==` 精确匹配 | 全 miss，`handleIntent` 静默 drop，只进首页 | `startsWith(prefix)` 兜底 query |
+| `uri.path == "/lab/demo/recorder"` | path 不含 authority，永不命中 | 写 `/demo/recorder` 或省略 path 分支 |
+| 具体子路径分支放在宽 prefix 之后 | 被 prefix 吞掉，toggle 跳到了普通 clock 页 | 具体分支前置 |
+| 改了 `WidgetChannel.kt` 忘改 `handleIntent` / translator | 三处不成套：invoke 了但 Flutter 不进栈 | 三件套 + 两处 case 一起改 |
+| translator 翻成 `fr://lab` 而不是最终路由 | 命中 `LabIndexHandler`，进首页 | 翻译结果必须与 `bootstrap_routes.dart` 注册的 authority 对齐 |
+| 只改原生 URI 或只改内部路由 | 一侧改了另一侧没改，深链失效 | 按「两段式 URL」表成对改 |
+| 直接 `Navigator.pushNamed` 绕过 FrNavigator | 失去防重复堆叠 / 错误提示 / 与 `fr://` 体系的一致性 | 统一 `FrNavigator.handle(context, frUrl)` |
+| 同一 widget 两个 `getActivity` 用同一 requestCode | 互相覆盖，点 A 触发 B | 用不同偏移（如 `appWidgetId + 1000`） |
+| 漏 `FLAG_IMMUTABLE`（Android 12+） | `IllegalArgumentException`，widget 完全无法点击 | `FLAG_UPDATE_CURRENT or FLAG_IMMUTABLE` |
+| 改完不删桌面旧 widget 实例 | 改 `Intent.data` 通常无需重添；但改 manifest / layout 必须删 | 见《Ga04-Widget样式规范》「改完后的强制操作」 |
 
-## 验证清单
+## 验证出口
 
-修改 widget 点击跳转后,按序检查:
-
-- [ ] `flutter analyze` 0 error
-- [ ] `flutter build apk --debug` 成功(Kotlin 编译过)
-- [ ] `WidgetChannel.kt` 三处齐全: when 分支 / `onNavigateToXxx` 字段 / `notifyNavigateToXxx()` 方法
-- [ ] `MainActivity.handleIntent` when 分支包含新 URI,且与 WidgetChannel method name 一致
-- [ ] **带 query 的 URI 用 `startsWith` 匹配**(`fr://xxx?flag=true` 用 `==` 会静默 drop;`uri.path` 不含 authority 段)
-- [ ] `FrMethodChannelTranslator.translate` switch 包含新 case,翻译出的 fr:// URL 与 `bootstrap_routes.dart` 注册的 authority 对齐
-- [ ] **冷启动验证**:kill app → 点 widget → 应直接进入目标 demo(不经过 lab 首页)
-- [ ] **温启动验证**:app 在后台 → 点 widget → 应直接进入目标 demo,不堆叠新实例
-- [ ] **返回手势验证**:进入目标 demo 后按一次 back,应回到 MainScreen(不是再 pop 一层同名 demo)
-- [ ] **adb 拉起测试**(可选): `adb shell am start -a android.intent.action.VIEW -d "fr://lab/demo/clock"` 应能拉起
-
-## 给新 widget 加跳转的 SOP(3 步)
-
-> 适用任何 "新建 Widget X → 点击直达 demo X" 的场景。
-
-### Step 1: 在 WidgetXxxProvider.kt 主体点击 Intent data 写完整 fr:// URL
-
-```kotlin
-data = android.net.Uri.parse("fr://lab/demo/<demo-slug>")
+```bash
+cd android && ./gradlew :app:compileDebugKotlin     # Kotlin 三处改动编译过
+flutter analyze 2>&1 | grep -i error               # translator / handler 侧
+adb shell am start -a android.intent.action.VIEW -d "fr://lab/demo/clock"   # 冷启动拉起
 ```
 
-demo-slug 必须等于 `DemoPage.slug`(见 `lib/lab/lab_container.dart:DemoPage.slug`)。
+装机检查：
 
-### Step 2: 在 WidgetChannel.kt 加 `navigateToXxx` 三件套
-
-```kotlin
-// ① when 分支
-"navigateToXxx" -> { onNavigateToXxx?.invoke(); result.success(null) }
-// ② 回调字段
-var onNavigateToXxx: (() -> Unit)? = null
-// ③ 主动通知方法
-fun notifyNavigateToXxx() { channel.invokeMethod("navigateToXxx", null) }
-```
-
-### Step 3: MainActivity.kt + FrMethodChannelTranslator 各加一行
-
-```kotlin
-// MainActivity.kt handleIntent when
-// ⚠️ 用 startsWith 而不是 == —— 若 widget 带 ?autostart=true 之类 query,== 必 miss(见上方必踩坑)
-uriStr == "fr://lab/demo/<slug>" || uriStr.startsWith("fr://lab/demo/<slug>") ->
-    widgetChannel.notifyNavigateToXxx()
-
-// lib/app_lifecycle/fr_method_channel_translator.dart translate switch
-'navigateToXxx' => 'fr://lab/demo/<slug>',
-```
-
-**main.dart 不动**:翻译已收口到 `FrMethodChannelTranslator`,新 widget 只需往该类 `translate` 加一行 case。
-
-**主 SKILL.md 不用动** —— 整个 widget 端点击跳转是这次实战提炼出的独立主题,在这里沉淀。新 widget 按这 3 步复制即可。
+- [ ] `WidgetChannel.kt` 三件套齐全（when 分支 / `onNavigateToXxx` 字段 / `notifyNavigateToXxx()`）
+- [ ] `handleIntent` 分支与 method name 一致；带 query 的用 `startsWith`；具体子路径分支在宽 prefix 之前
+- [ ] `FrMethodChannelTranslator.translate` 有对应 case，翻译结果与 `bootstrap_routes.dart` 对齐
+- [ ] **冷启动**：kill app → 点 widget → 直达目标页（不经过 Lab 首页）
+- [ ] **温启动**：app 在后台 → 点 widget → 直达目标页，不堆叠新实例
+- [ ] **返回手势**：进入目标页按一次 back 回到主屏，不是再 pop 一层同名页
+- [ ] 时钟 toggle 按钮进的是 `fr://clock/widget-toggle` 而不是普通 clock 页
