@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    刷新：320° 圆弧 + 箭头。语义明确「这是刷新」，
+    不再拿状态图标（太阳/沙漏）兼任刷新键 —— 图标语义混用是不清晰的主因。
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:pathData="M17.36,7.5 A6.5,6.5 0 1 1 13.22,5.11"
+        android:fillColor="#00000000"
+        android:strokeColor="@color/w_text_tertiary"
+        android:strokeWidth="1.75"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M11.16,2.66 L13.22,5.11 L10.45,6.71"
+        android:fillColor="#00000000"
+        android:strokeColor="@color/w_text_tertiary"
+        android:strokeWidth="1.75"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+</vector>

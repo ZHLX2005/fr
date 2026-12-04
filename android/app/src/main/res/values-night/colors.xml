@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    桌面小组件设计 token（深色）
+    ─────────────────────────────
+    与 values/colors.xml 一一对应。深色下不走「加黑」，而是整体降一层表面 +
+    提亮文字；强调色与状态色同步提亮以保持对比度。
+    课表课程色在深色下由 Kotlin 端换算（见 TimetableWidgetProvider），此处不覆盖。
+-->
+<resources>
+    <!-- 表面 -->
+    <color name="w_surface">#1D1E20</color>
+    <color name="w_surface_sunken">#27292C</color>
+    <color name="w_stroke">#1FFFFFFF</color>
+    <color name="w_divider">#14FFFFFF</color>
+
+    <!-- 文字 -->
+    <color name="w_text_primary">#E9EAEB</color>
+    <color name="w_text_secondary">#A9ADB2</color>
+    <color name="w_text_tertiary">#7B8087</color>
+
+    <!-- 强调 -->
+    <color name="w_accent">#86ABD0</color>
+    <color name="w_accent_tint">#3386ABD0</color>
+    <color name="w_today_col">#1A86ABD0</color>
+
+    <!-- 状态 -->
+    <color name="w_state_running">#6FBF98</color>
+    <color name="w_state_idle">#86ABD0</color>
+    <color name="w_state_paused">#7B8087</color>
+    <color name="w_state_overtime">#DE8E78</color>
+
+    <!-- 课程格 tinted 底：深色表面上课表色需提高 alpha 才不糊成一片 -->
+    <color name="w_course_0_tint">#578B9DC3</color>
+    <color name="w_course_1_tint">#579E8FA8</color>
+    <color name="w_course_2_tint">#57B58AA5</color>
+    <color name="w_course_3_tint">#57C49A8B</color>
+    <color name="w_course_4_tint">#57A8C4A2</color>
+    <color name="w_course_5_tint">#577FAAAA</color>
+    <color name="w_course_6_tint">#57A5B5C4</color>
+    <color name="w_course_7_tint">#57C4B5A0</color>
+</resources>

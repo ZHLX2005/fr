@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 今日列空格：5% 强调色底。刻意压到远弱于课程格（22% 课程色），
+     否则会被误读成「这格有课」；今日的提示主要靠表头强调色文字 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="@color/w_today_col" />
+    <corners android:radius="6dp" />
+</shape>

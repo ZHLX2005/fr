@@ -9,6 +9,7 @@ import android.content.Intent
 import android.os.SystemClock
 import android.view.View
 import android.widget.RemoteViews
+import androidx.core.content.ContextCompat
 import es.antonborri.home_widget.HomeWidgetPlugin
 import io.github.xiaodouzi.fr.MainActivity
 import io.github.xiaodouzi.fr.R
@@ -100,16 +101,25 @@ class ClockWidgetProvider : AppWidgetProvider() {
             // 静态分支显示 Flutter 端最后落盘的快照值（暂停态的实际剩余就是它）
             val formattedTime = formatHms(savedRemaining)
 
-            // border-emphasis：状态 pill 用"浅 tint 底 drawable + 同色描边 + 同色字/图标"，
-            // tint/描边在 drawable 里，这里只下发本色。图标用 vector（去 emoji）。
-            data class StatusStyle(val text: String, val iconRes: Int, val pillRes: Int, val color: Int)
+            // 状态：6dp 圆点取状态色，文字固定次级灰 —— 状态色只落在圆点上，
+            // 不再做「tint 底 + 同色描边 + 同色字」的彩色 pill（那种三层同色最塑料）。
+            // 颜色全部读 @color/w_state_*，深浅色自动切换。
+            data class StatusStyle(val text: String, val colorRes: Int)
 
             val isPausedAtStart = widgetData.getString(KEY_IS_PAUSED_AT_START, "0") == "1"
             val style = when {
-                isOvertime -> StatusStyle("已超时", R.drawable.widget_ic_overtime, R.drawable.status_pill_overtime, 0xFFE64A19.toInt())
-                isRunning -> StatusStyle("进行中", R.drawable.widget_ic_running, R.drawable.status_pill_running, 0xFF4CAF50.toInt())
-                isPausedAtStart -> StatusStyle("等待开始", R.drawable.widget_ic_idle, R.drawable.status_pill_idle, 0xFF2196F3.toInt())
-                else -> StatusStyle("已暂停", R.drawable.widget_ic_paused, R.drawable.status_pill_paused, 0xFF757575.toInt())
+                isOvertime -> StatusStyle("已超时", R.color.w_state_overtime)
+                isRunning -> StatusStyle("进行中", R.color.w_state_running)
+                isPausedAtStart -> StatusStyle("等待开始", R.color.w_state_idle)
+                else -> StatusStyle("已暂停", R.color.w_state_paused)
+            }
+
+            // toggle 文案只看「现在是否在跑」，与状态展示解耦：
+            // 在跑 → 点了是暂停；等待开始 → 开始；已暂停（含超时后暂停）→ 继续
+            val toggleText = when {
+                isRunning -> "暂停"
+                isPausedAtStart -> "开始"
+                else -> "继续"
             }
 
             val views = RemoteViews(context.packageName, R.layout.clock_widget).apply {
@@ -141,12 +151,12 @@ class ClockWidgetProvider : AppWidgetProvider() {
                 }
 
                 setTextViewText(R.id.widget_status, style.text)
-                setTextColor(R.id.widget_status, style.color)
-                // RemoteViews 没有 setBackgroundResource(id,res)，用 setInt 反射调用
-                // View.setBackgroundResource(int) 来切换状态 pill 的 drawable
-                setInt(R.id.widget_status, "setBackgroundResource", style.pillRes)
-                setImageViewResource(R.id.widget_icon, style.iconRes)
-                setColorInt(R.id.widget_icon, "setColorFilter", style.color, style.color)
+                // 状态圆点着色（RemoteViews 无 setBackgroundColor 便捷方法，走 setInt 反射）
+                setInt(
+                    R.id.widget_status_dot,
+                    "setBackgroundColor",
+                    ContextCompat.getColor(context, style.colorRes)
+                )
 
                 // 主体点击：直达 ClockDemo 页面（fr://lab/demo/clock 走 frRouter 命中 LabDemoHandler）
                 // 不再进入 Lab 首页，避免一次额外跳转。
@@ -163,7 +173,7 @@ class ClockWidgetProvider : AppWidgetProvider() {
                 )
                 setOnClickPendingIntent(R.id.widget_container, pendingIntent)
 
-                // 右上角图标兼做刷新按钮：仅本地重算，不打开 app
+                // 右上角刷新图标：仅本地重算，不打开 app
                 // （用 appWidgetId 做 requestCode 区分多 widget 实例）
                 val refreshIntent = Intent(context, ClockWidgetProvider::class.java).apply {
                     action = ACTION_REFRESH
@@ -174,7 +184,7 @@ class ClockWidgetProvider : AppWidgetProvider() {
                     refreshIntent,
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                 )
-                setOnClickPendingIntent(R.id.widget_icon, refreshPi)
+                setOnClickPendingIntent(R.id.widget_refresh, refreshPi)
 
                 // 新增：toggle 按钮 PendingIntent → fr://clock/widget-toggle
                 // requestCode 用 appWidgetId + 1000 避开主体 (0) 与刷新图标 (appWidgetId)
@@ -191,10 +201,12 @@ class ClockWidgetProvider : AppWidgetProvider() {
                 )
                 setOnClickPendingIntent(R.id.widget_toggle_btn, togglePi)
 
-                // toggle 按钮图标按状态切换：运行中→暂停图标，否则→播放图标（点击即开始/继续）
-                val toggleIconRes = if (isRunning) R.drawable.widget_ic_paused else R.drawable.widget_ic_play
-                setImageViewResource(R.id.widget_toggle_btn, toggleIconRes)
-                setColorInt(R.id.widget_toggle_btn, "setColorFilter", style.color, style.color)
+                // toggle 胶囊：图标 + 文字，文字直接说明点击后果
+                // 运行中/已超时 → 暂停；等待开始 → 开始；已暂停 → 继续
+                val toggleIconRes =
+                    if (isRunning) R.drawable.w_ic_pause else R.drawable.w_ic_play
+                setImageViewResource(R.id.widget_toggle_icon, toggleIconRes)
+                setTextViewText(R.id.widget_toggle_label, toggleText)
             }
 
             appWidgetManager.updateAppWidget(appWidgetId, views)

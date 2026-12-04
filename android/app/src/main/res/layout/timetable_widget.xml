@@ -1,47 +1,66 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  课表桌面小组件布局
-  ───────────────────
-  - 首标列 weight=0.4，占 0.4/7.4 ≈ 5.4%（仅够显示单个数字）
-  - 课程列 weight=1 × 7 = 7，占 7/7.4 ≈ 94.6%
-  - 行高等高：所有数据行 layout_weight="3"
-  - 课程单元格两行排版：课程名 + 地点（styles.xml 中 maxLines=2, autoSize 7~12sp）
-  - 节数 / 星期 标签 textSize = 11sp
-  - 主标题 textSize = 14sp
-  - 单元格 layout_margin = 1dp（格子间隙）
+  课表桌面小组件
+  ───────────────
+  相比旧版的变化（克制 + 清晰）：
+    · 标题从「16sp 粗体居中」改为「13sp 左对齐 + 右侧弱级周次」—— 标题不再抢内容
+    · 空单元格全透明 + 1dp 行分隔线 —— 去掉满屏 #EEEEEE 灰格（塑料感主因）
+    · 课程格从「实心莫兰迪底 + 白字」改为「课程色 22% tinted 底 + 深色字」，
+      可读性提升且不再是一堆高饱和色块
+    · 今日列从「整列蓝底 + 表头蓝底白字」改为「表头文字用强调色 + 空格极淡强调底」，
+      今天只是提示，不压过课程信息
+  网格比例不变：首列 weight=0.4（节数），7 个课程列各 weight=1，weightSum=7.4。
 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/timetable_container"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
-    android:background="@drawable/widget_background">
+    android:background="@drawable/widget_background"
+    android:paddingHorizontal="12dp"
+    android:paddingTop="12dp"
+    android:paddingBottom="10dp">
 
-    <!-- 标题（居中 + 上下 padding） -->
-    <TextView
-        android:id="@+id/timetable_title"
+    <!-- 标题行：左标题 + 右周次，整行可点触发刷新 -->
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:gravity="center"
-        android:text="课程表"
-        android:textSize="16sp"
-        android:textStyle="bold"
-        android:textColor="#1A1A1A"
-        android:paddingVertical="12dp"
-        android:layout_marginBottom="4dp"
-        android:contentDescription="刷新课程表" />
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:paddingBottom="8dp">
 
-    <!-- 网格容器：1 行表头 + 5 行数据 -->
+        <TextView
+            android:id="@+id/timetable_title"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="课程表"
+            android:textSize="13sp"
+            android:fontFamily="sans-serif-medium"
+            android:textColor="@color/w_text_primary"
+            android:maxLines="1"
+            android:ellipsize="end"
+            android:contentDescription="刷新课程表" />
+
+        <TextView
+            android:id="@+id/timetable_week"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text=""
+            android:textSize="11sp"
+            android:textColor="@color/w_text_tertiary"
+            android:maxLines="1" />
+    </LinearLayout>
+
+    <!-- 网格容器：1 行表头 + 5 行数据，行间 1dp 分隔线 -->
     <LinearLayout
         android:id="@+id/timetable_grid"
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
-        android:orientation="vertical"
-        android:paddingHorizontal="2dp"
-        android:paddingBottom="2dp">
+        android:orientation="vertical">
 
-        <!-- ── 表头：1 列节数占位 + 7 列星期 ── -->
+        <!-- ── 表头：节数占位 + 7 列星期 ── -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="0dp"
@@ -63,9 +82,9 @@
                 android:layout_weight="1"
                 android:gravity="center"
                 android:text="一"
-                android:textColor="#666666"
-                android:textSize="11sp"
-                android:textStyle="bold" />
+                android:textColor="@color/w_text_tertiary"
+                android:textSize="11sp" />
+
             <TextView
                 android:id="@+id/day_1"
                 android:layout_width="0dp"
@@ -73,9 +92,9 @@
                 android:layout_weight="1"
                 android:gravity="center"
                 android:text="二"
-                android:textColor="#666666"
-                android:textSize="11sp"
-                android:textStyle="bold" />
+                android:textColor="@color/w_text_tertiary"
+                android:textSize="11sp" />
+
             <TextView
                 android:id="@+id/day_2"
                 android:layout_width="0dp"
@@ -83,9 +102,9 @@
                 android:layout_weight="1"
                 android:gravity="center"
                 android:text="三"
-                android:textColor="#666666"
-                android:textSize="11sp"
-                android:textStyle="bold" />
+                android:textColor="@color/w_text_tertiary"
+                android:textSize="11sp" />
+
             <TextView
                 android:id="@+id/day_3"
                 android:layout_width="0dp"
@@ -93,9 +112,9 @@
                 android:layout_weight="1"
                 android:gravity="center"
                 android:text="四"
-                android:textColor="#666666"
-                android:textSize="11sp"
-                android:textStyle="bold" />
+                android:textColor="@color/w_text_tertiary"
+                android:textSize="11sp" />
+
             <TextView
                 android:id="@+id/day_4"
                 android:layout_width="0dp"
@@ -103,9 +122,9 @@
                 android:layout_weight="1"
                 android:gravity="center"
                 android:text="五"
-                android:textColor="#666666"
-                android:textSize="11sp"
-                android:textStyle="bold" />
+                android:textColor="@color/w_text_tertiary"
+                android:textSize="11sp" />
+
             <TextView
                 android:id="@+id/day_5"
                 android:layout_width="0dp"
@@ -113,9 +132,9 @@
                 android:layout_weight="1"
                 android:gravity="center"
                 android:text="六"
-                android:textColor="#666666"
-                android:textSize="11sp"
-                android:textStyle="bold" />
+                android:textColor="@color/w_text_tertiary"
+                android:textSize="11sp" />
+
             <TextView
                 android:id="@+id/day_6"
                 android:layout_width="0dp"
@@ -123,12 +142,15 @@
                 android:layout_weight="1"
                 android:gravity="center"
                 android:text="日"
-                android:textColor="#666666"
-                android:textSize="11sp"
-                android:textStyle="bold" />
+                android:textColor="@color/w_text_tertiary"
+                android:textSize="11sp" />
         </LinearLayout>
 
-        <!-- ── 数据行模板（5 行重复）── -->
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:background="@drawable/w_row_divider" />
+
         <!-- Row 0: Slot 1 -->
         <LinearLayout
             android:layout_width="match_parent"
@@ -144,10 +166,8 @@
                 android:layout_weight="0.4"
                 android:gravity="center"
                 android:text="1"
-                android:textColor="#374151"
-                android:textSize="11sp"
-                android:textStyle="bold" />
-
+                android:textColor="@color/w_text_tertiary"
+                android:textSize="10sp" />
             <TextView
                 android:id="@+id/cell_0_0"
                 style="@style/TimetableCell" />
@@ -171,6 +191,11 @@
                 style="@style/TimetableCell" />
         </LinearLayout>
 
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:background="@drawable/w_row_divider" />
+
         <!-- Row 1: Slot 2 -->
         <LinearLayout
             android:layout_width="match_parent"
@@ -186,10 +211,8 @@
                 android:layout_weight="0.4"
                 android:gravity="center"
                 android:text="2"
-                android:textColor="#374151"
-                android:textSize="11sp"
-                android:textStyle="bold" />
-
+                android:textColor="@color/w_text_tertiary"
+                android:textSize="10sp" />
             <TextView
                 android:id="@+id/cell_1_0"
                 style="@style/TimetableCell" />
@@ -213,6 +236,11 @@
                 style="@style/TimetableCell" />
         </LinearLayout>
 
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:background="@drawable/w_row_divider" />
+
         <!-- Row 2: Slot 3 -->
         <LinearLayout
             android:layout_width="match_parent"
@@ -228,10 +256,8 @@
                 android:layout_weight="0.4"
                 android:gravity="center"
                 android:text="3"
-                android:textColor="#374151"
-                android:textSize="11sp"
-                android:textStyle="bold" />
-
+                android:textColor="@color/w_text_tertiary"
+                android:textSize="10sp" />
             <TextView
                 android:id="@+id/cell_2_0"
                 style="@style/TimetableCell" />
@@ -255,6 +281,11 @@
                 style="@style/TimetableCell" />
         </LinearLayout>
 
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:background="@drawable/w_row_divider" />
+
         <!-- Row 3: Slot 4 -->
         <LinearLayout
             android:layout_width="match_parent"
@@ -270,10 +301,8 @@
                 android:layout_weight="0.4"
                 android:gravity="center"
                 android:text="4"
-                android:textColor="#374151"
-                android:textSize="11sp"
-                android:textStyle="bold" />
-
+                android:textColor="@color/w_text_tertiary"
+                android:textSize="10sp" />
             <TextView
                 android:id="@+id/cell_3_0"
                 style="@style/TimetableCell" />
@@ -297,6 +326,11 @@
                 style="@style/TimetableCell" />
         </LinearLayout>
 
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:background="@drawable/w_row_divider" />
+
         <!-- Row 4: Slot 5 -->
         <LinearLayout
             android:layout_width="match_parent"
@@ -312,10 +346,8 @@
                 android:layout_weight="0.4"
                 android:gravity="center"
                 android:text="5"
-                android:textColor="#374151"
-                android:textSize="11sp"
-                android:textStyle="bold" />
-
+                android:textColor="@color/w_text_tertiary"
+                android:textSize="10sp" />
             <TextView
                 android:id="@+id/cell_4_0"
                 style="@style/TimetableCell" />
@@ -338,6 +370,5 @@
                 android:id="@+id/cell_4_6"
                 style="@style/TimetableCell" />
         </LinearLayout>
-
     </LinearLayout>
 </LinearLayout>

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 状态圆点：6dp 实心圆，颜色由 Kotlin 按状态下发（w_state_*） -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="oval">
+    <solid android:color="@color/w_state_paused" />
+</shape>

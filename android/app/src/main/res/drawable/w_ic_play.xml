@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 播放（开始/继续）：线性三角，1.75dp 圆角连接。替代实心 Material 三角 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:pathData="M8.5,5.6 L18.6,12 L8.5,18.4 Z"
+        android:fillColor="#00000000"
+        android:strokeColor="@color/w_text_primary"
+        android:strokeWidth="1.75"
+        android:strokeLineJoin="round"
+        android:strokeLineCap="round" />
+</vector>
