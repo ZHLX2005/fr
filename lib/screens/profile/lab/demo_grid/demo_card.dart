@@ -5,13 +5,13 @@ import 'package:flutter/material.dart';
 import '../../../../core/ui/global/renderers/main.dart';
 import '../../../../core/ui/lab/icons/main.dart';
 import '../../../../design_tokens/radius.dart';
+import '../../../../design_tokens/typography.dart';
 import '../demo_cover_image.dart';
 import '../lab_panel/const_lab_panel.dart';
 import '../providers/lab_card_provider.dart';
 
 class DemoCard extends StatefulWidget {
   final String title;
-  final String description;
   final VoidCallback onTap;
 
   /// Lab demo 的 slug，由调用方传给 [LabDemoIcon] 查表换 SVG；
@@ -21,7 +21,6 @@ class DemoCard extends StatefulWidget {
   const DemoCard({
     super.key,
     required this.title,
-    required this.description,
     required this.onTap,
     required this.demoSlug,
   });
@@ -113,6 +112,8 @@ class _DemoCardState extends State<DemoCard> {
                 ),
               Padding(
                 padding: const EdgeInsets.all(kLabCardPadding),
+                // 紧凑卡：图标 + 一条浅线 + 标题。描述不上卡（详情页与下拉
+                // 面板里仍有），换来 3 列 × 一屏 18 个入口的密度。
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -121,9 +122,9 @@ class _DemoCardState extends State<DemoCard> {
                       theme: theme,
                     ),
                     if (hasBackground)
-                      const SizedBox(height: 12)
+                      const SizedBox(height: kLabGridSpacing)
                     else ...[
-                      const SizedBox(height: 8),
+                      const SizedBox(height: kLabCardGap),
                       Divider(
                         height: 1,
                         thickness: 1,
@@ -131,34 +132,17 @@ class _DemoCardState extends State<DemoCard> {
                           alpha: kLabCardDividerAlpha,
                         ),
                       ),
-                      const SizedBox(height: 6),
+                      const SizedBox(height: kLabCardGap),
                     ],
-                    Text(
-                      widget.title,
-                      style: theme.textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.bold,
-                        color: hasBackground
-                            ? Theme.of(context).colorScheme.surface
-                            : null,
-                      ),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    const SizedBox(height: 4),
                     Expanded(
                       child: Text(
-                        widget.description,
-                        style: theme.textTheme.bodySmall?.copyWith(
+                        widget.title,
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          fontWeight: AppFontWeight.semibold,
                           color: hasBackground
-                              ? Theme.of(
-                                  context,
-                                ).colorScheme.onSurface.withValues(alpha: 0.70)
-                              : theme.colorScheme.onSurface.withValues(
-                                  alpha: 0.7,
-                                ),
+                              ? Theme.of(context).colorScheme.surface
+                              : null,
                         ),
-                        // 卡片压扁后（kLabGridAspectRatio 1.02）只留两行描述，
-                        // 三行会被底部裁切。
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                       ),
@@ -180,17 +164,25 @@ class _DemoCardState extends State<DemoCard> {
     required ThemeData theme,
   }) {
     if (hasBackground) {
-      return Icon(Icons.widgets, color: theme.colorScheme.surface, size: 32);
+      return Icon(
+        Icons.widgets,
+        color: theme.colorScheme.surface,
+        size: kLabCardIconSize,
+      );
     }
     final kind = labIconForDemoSlug(widget.demoSlug);
     if (kind.isFallback) {
       // 暂无专属 SVG 时保留原通用占位 icon（便于发现遗漏）
-      return Icon(Icons.widgets, color: theme.colorScheme.primary, size: 32);
+      return Icon(
+        Icons.widgets,
+        color: theme.colorScheme.primary,
+        size: kLabCardIconSize,
+      );
     }
     return LabDemoIcon(
       assetBaseName: kind.assetBaseName,
       semanticsLabel: widget.title,
-      size: 32,
+      size: kLabCardIconSize,
     );
   }
 

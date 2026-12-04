@@ -19,20 +19,41 @@ import 'package:flutter/material.dart';
 //   _Sheet   → components.dart 的背景设置 sheet
 
 // ── demo 网格 / 卡片 ────────────────────────────────────────────
-const double kLabGridPadding = 16.0;
-const int kLabGridCrossAxisCount = 2;
-const double kLabGridSpacing = 16.0;
+/// 网格外边距（= AppSpacing.sm）
+const double kLabGridPadding = 12.0;
 
-/// 卡片略扁于正方形（fr #38/#41 两轮压缩密度）：配合描述 maxLines=2。
-/// 412 宽手机实测内容高 ~139px；1.08 → 卡高 ~168px，两行标题最坏情形
-/// （~163px）不裁切，1 行标题的常见卡留白从 ~39px 收到 ~29px。
-/// 旧值 0.92 显得过高过空。
-const double kLabGridAspectRatio = 1.08;
+/// 卡片间距（= AppSpacing.xs）
+const double kLabGridSpacing = 8.0;
+
+/// 列数按可用宽度分档：手机 3 列，折叠屏内屏 4 列，平板 6 列。
+///
+/// 不用 `SliverGridDelegateWithMaxCrossAxisExtent` —— 那套按「单列宽度上限」
+/// 反推列数，360dp 小屏（可用 336dp）会被算成 2 列，密度直接回退到改版前。
+/// 写死 `crossAxisCount: 2` 则是旧版的病根：412dp 宽也只有两列大卡。
+int labGridCrossAxisCountFor(double availableWidth) {
+  if (availableWidth >= 840) return 6;
+  if (availableWidth >= 600) return 4;
+  if (availableWidth >= 320) return 3;
+  return 2;
+}
+
+/// 卡片固定高度：icon 24 + 分隔线 + 两行 titleSmall 标题（+ 上下各 8 内边距）。
+/// 用 mainAxisExtent 而非 childAspectRatio —— 高度不随列宽变形，
+/// 标题一行 / 两行都不会把卡片撑出网格。
+const double kLabGridCardHeight = 92.0;
 
 /// 卡片按下缩放
 const double kLabCardPressScale = 0.97;
 const Duration kLabCardPressDuration = Duration(milliseconds: 100);
-const double kLabCardPadding = 16.0;
+
+/// 卡片内边距（= AppSpacing.xs）
+const double kLabCardPadding = 8.0;
+
+/// 卡片图标尺寸
+const double kLabCardIconSize = 24.0;
+
+/// 图标与分隔线 / 分隔线与标题的间隙（= AppSpacing.xxs）
+const double kLabCardGap = 4.0;
 
 /// 无背景图卡片：图标下方的极浅分隔线
 const double kLabCardDividerAlpha = 0.28;

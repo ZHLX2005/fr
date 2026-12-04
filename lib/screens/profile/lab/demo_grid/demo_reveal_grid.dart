@@ -49,28 +49,34 @@ class _DemoScrollRevealGridState extends State<DemoScrollRevealGrid>
 
   @override
   Widget build(BuildContext context) {
-    return GridView.builder(
-      controller: widget.controller,
-      physics: widget.physics,
-      padding: const EdgeInsets.all(kLabGridPadding),
-      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: kLabGridCrossAxisCount,
-        mainAxisSpacing: kLabGridSpacing,
-        crossAxisSpacing: kLabGridSpacing,
-        childAspectRatio: kLabGridAspectRatio,
-      ),
-      itemCount: widget.demos.length,
-      itemBuilder: (context, index) {
-        final demo = widget.demos[index].value;
-        return RevealItem(
-          index: index,
-          controller: _controller,
-          child: DemoCard(
-            title: demo.title,
-            description: demo.description,
-            demoSlug: widget.demos[index].key,
-            onTap: () => widget.onDemoTap(demo),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final crossAxisCount = labGridCrossAxisCountFor(constraints.maxWidth);
+        return GridView.builder(
+          controller: widget.controller,
+          physics: widget.physics,
+          padding: const EdgeInsets.all(kLabGridPadding),
+          // 列数按可用宽度分档（手机 3 / 折叠屏 4 / 平板 6）；
+          // 卡高用 mainAxisExtent 固定，不随列宽变形。
+          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: crossAxisCount,
+            mainAxisExtent: kLabGridCardHeight,
+            mainAxisSpacing: kLabGridSpacing,
+            crossAxisSpacing: kLabGridSpacing,
           ),
+          itemCount: widget.demos.length,
+          itemBuilder: (context, index) {
+            final demo = widget.demos[index].value;
+            return RevealItem(
+              index: index,
+              controller: _controller,
+              child: DemoCard(
+                title: demo.title,
+                demoSlug: widget.demos[index].key,
+                onTap: () => widget.onDemoTap(demo),
+              ),
+            );
+          },
         );
       },
     );
