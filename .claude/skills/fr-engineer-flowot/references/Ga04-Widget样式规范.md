@@ -14,6 +14,40 @@ description: Android AppWidget 的 layout 与样式规范——禁 emoji（改 v
 - 修改 widget 样式(去 emoji、调字号、换 icon)
 - 用户反馈"widget 太大"、"不支持 1×1"、"某些 launcher 看不到"
 - 评估某个 widget 在不同 launcher 的兼容性
+- 用户反馈 **"无法加载小部件" / "Problem loading widget"**（见铁律 0）
+
+## 铁律 0(最高优先级):layout 里只能用 RemoteViews 白名单内的类
+
+**裸 `<View>` 不在白名单里**。用它的 widget 在部分 OEM launcher 上 inflate 直接失败,
+桌面表现为「无法加载小部件」/「Problem loading widget」——而且是**部分** widget 坏、
+另一些正常(取决于哪个布局用了它),很容易误判成资源或 Kotlin 问题。
+
+白名单(官方文档 "Supported Views"):
+- 布局:`FrameLayout` `LinearLayout` `RelativeLayout` `GridLayout`
+- 控件:`AnalogClock` `Button` `Chronometer` `ImageButton` `ImageView`
+  `ProgressBar` `TextView` `ViewFlipper` `ListView` `GridView` `StackView`
+  `AdapterViewFlipper` `ViewStub`
+
+**要一个"纯色块 / 圆点 / 分隔线"怎么办**:用 `ImageView` + `android:background="@drawable/xxx"`
+(或 1dp 高的 `ImageView` 当分隔线),不要用 `<View>`、`<Space>`、`CheckBox` 等。
+
+```xml
+<!-- ❌ 部分 launcher 直接「无法加载小部件」 -->
+<View android:layout_width="6dp" android:layout_height="6dp"
+      android:background="@drawable/w_dot" />
+
+<!-- ✅ -->
+<ImageView android:layout_width="6dp" android:layout_height="6dp"
+           android:scaleType="fitCenter"
+           android:background="@drawable/w_dot" />
+```
+
+同理,`RemoteViews.setInt/setString` 反射调的方法名必须是该 View 上真实存在的方法,
+否则 apply 时抛 `ActionException`,同样是「无法加载小部件」。
+
+2026-12 实战:时钟 widget 的状态圆点与课表 widget 的行分隔线最初写成 `<View>`,
+两个 widget 同时「无法加载小部件」,而只用了 `ImageView`/`TextView` 的拍照、录音
+widget 正常 —— 换成 `ImageView` 后恢复。
 
 ## 三条铁律(按重要性排序)
 
