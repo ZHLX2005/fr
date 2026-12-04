@@ -1,59 +1,89 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 三段 vertical 布局：刷新图标(顶) / 内容(中, weight=1) / toggle 按钮(底带)。
-     原来用 FrameLayout 把按钮压在内容上 → 图标/文字重叠；改三段后按钮有专属底带，
-     且按钮带圆形背景(widget_btn_circle)，可视化点击范围。minHeight 提到 150dp 容纳。 -->
+<!--
+  时钟 / 倒计时桌面小组件
+  ───────────────────────
+  三段式，但每段只放一件事：
+    顶  · 状态（6dp 圆点 + 文字）      —— 状态色只出现在圆点上，不做实心 pill
+    中  · 标题 + 时间（32sp tabular）  —— 视觉重心，weight=1 垂直居中
+    底  · toggle 胶囊（图标 + 文字）    —— 主操作唯一且明确，文字说明「点了会怎样」
+  刷新是次要操作：右上角 20dp 线性图标，退到弱级灰。
+
+  相比旧版的变化：
+    · 去掉「36dp 状态图标兼刷新键」—— 图标语义混用（显示状态却触发刷新）
+    · 去掉「tint 底 + 同色描边 + 同色字」的彩色 pill —— 三层同色叠在一起最塑料
+    · 圆形图标按钮 → 胶囊图标+文字按钮：点击后果可读
+    · 时间用 sans-serif-medium + tnum 等宽数字，走字时不抖
+  所有颜色引用 @color/w_*，深浅色自动切换。
+-->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/widget_container"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
-    android:background="@drawable/widget_background">
+    android:background="@drawable/widget_background"
+    android:paddingHorizontal="16dp"
+    android:paddingTop="14dp"
+    android:paddingBottom="14dp">
 
-    <!-- 顶部：刷新图标，右对齐，独占一行（不与时间文字重叠） -->
-    <FrameLayout
+    <!-- ── 顶：状态 dot + 文字（左） / 刷新（右） ── -->
+    <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="wrap_content">
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical">
+
+        <View
+            android:id="@+id/widget_status_dot"
+            android:layout_width="6dp"
+            android:layout_height="6dp"
+            android:background="@drawable/w_dot" />
+
+        <TextView
+            android:id="@+id/widget_status"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:layout_marginStart="6dp"
+            android:text="已暂停"
+            android:textSize="11sp"
+            android:textColor="@color/w_text_secondary"
+            android:maxLines="1"
+            android:ellipsize="end" />
+
         <ImageView
-            android:id="@+id/widget_icon"
-            android:layout_width="36dp"
-            android:layout_height="36dp"
-            android:layout_gravity="end"
-            android:layout_margin="8dp"
+            android:id="@+id/widget_refresh"
+            android:layout_width="32dp"
+            android:layout_height="32dp"
             android:padding="6dp"
             android:scaleType="fitCenter"
-            android:src="@drawable/widget_ic_paused"
+            android:src="@drawable/w_ic_refresh"
             android:contentDescription="刷新时钟" />
-    </FrameLayout>
+    </LinearLayout>
 
-    <!-- 中部：标题 / 时间 / 状态 pill，weight=1 居中 -->
+    <!-- ── 中：标题 + 时间，weight=1 垂直居中 ── -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
         android:orientation="vertical"
-        android:gravity="center"
-        android:paddingHorizontal="16dp"
-        android:paddingBottom="4dp">
+        android:gravity="center_vertical">
 
-        <!-- 标题 -->
         <TextView
             android:id="@+id/widget_title"
-            android:layout_width="wrap_content"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:text="暂无倒计时"
-            android:textSize="13sp"
-            android:textColor="#5F6368"
+            android:textSize="12sp"
+            android:textColor="@color/w_text_tertiary"
             android:maxLines="1"
             android:ellipsize="end" />
 
-        <!-- 时间显示：静态 TextView 与自走字 Chronometer 二选一（visibility 切换）。
-             - Chronometer（运行中）：由桌面 host 进程自己每秒刷新，app 侧零唤醒。
-               数到 0 不自停，越过 0 后框架会套 R.string.negative_duration 自动加负号。
-             - TextView（暂停/等待开始/无时钟）：走 Kotlin 侧 formatHms()，保留
-               完整的 [-]HH:MM:SS 补零格式。
-             两者样式逐项对齐 + layout_gravity=center，避免切换时宽度变化导致跳位。 -->
+        <!-- 时间：静态 TextView 与自走字 Chronometer 二选一（visibility 切换）。
+             - Chronometer（运行中）：桌面 host 进程自己每秒刷新，app 侧零唤醒。
+             - TextView（暂停/等待开始/无时钟）：Kotlin 侧 formatHms() 补零。
+             两者样式逐项对齐 + layout_gravity 一致，切换时不跳位。 -->
         <FrameLayout
-            android:layout_width="wrap_content"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="2dp">
 
@@ -61,56 +91,56 @@
                 android:id="@+id/widget_time"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_gravity="center"
+                android:layout_gravity="start"
                 android:text="00:00:00"
-                android:textSize="22sp"
-                android:textStyle="bold"
-                android:textColor="#202124"
-                android:fontFamily="monospace" />
+                android:textSize="32sp"
+                android:fontFamily="sans-serif-medium"
+                android:fontFeatureSettings="tnum"
+                android:textColor="@color/w_text_primary"
+                android:includeFontPadding="false" />
 
             <Chronometer
                 android:id="@+id/widget_time_chrono"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_gravity="center"
-                android:textSize="22sp"
-                android:textStyle="bold"
-                android:textColor="#202124"
-                android:fontFamily="monospace"
+                android:layout_gravity="start"
+                android:textSize="32sp"
+                android:fontFamily="sans-serif-medium"
+                android:fontFeatureSettings="tnum"
+                android:textColor="@color/w_text_primary"
+                android:includeFontPadding="false"
                 android:visibility="gone" />
         </FrameLayout>
-
-        <!-- 状态 pill：浅 tint 底 + 同色描边 + 同色字（背景/字色随状态由 Kotlin 切换） -->
-        <TextView
-            android:id="@+id/widget_status"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="进行中"
-            android:textSize="11sp"
-            android:textColor="#4CAF50"
-            android:background="@drawable/status_pill_running"
-            android:paddingHorizontal="10dp"
-            android:paddingVertical="3dp"
-            android:layout_marginTop="8dp" />
-
     </LinearLayout>
 
-    <!-- 底部：toggle 按钮底带（圆形背景 = 可视点击范围），居中 -->
-    <FrameLayout
+    <!-- ── 底：toggle 胶囊（图标 + 文字），主操作 ── -->
+    <LinearLayout
+        android:id="@+id/widget_toggle_btn"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:paddingBottom="12dp"
-        android:paddingTop="4dp">
-        <ImageButton
-            android:id="@+id/widget_toggle_btn"
-            android:layout_width="44dp"
-            android:layout_height="44dp"
-            android:layout_gravity="center_horizontal"
-            android:scaleType="centerInside"
-            android:padding="11dp"
-            android:background="@drawable/widget_btn_circle"
-            android:src="@drawable/widget_ic_play"
-            android:contentDescription="开始/暂停时钟" />
-    </FrameLayout>
+        android:layout_height="40dp"
+        android:orientation="horizontal"
+        android:gravity="center"
+        android:background="@drawable/w_btn_pill"
+        android:clickable="true"
+        android:focusable="true"
+        android:contentDescription="开始或暂停时钟">
+
+        <ImageView
+            android:id="@+id/widget_toggle_icon"
+            android:layout_width="18dp"
+            android:layout_height="18dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/w_ic_play" />
+
+        <TextView
+            android:id="@+id/widget_toggle_label"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="6dp"
+            android:text="开始"
+            android:textSize="13sp"
+            android:fontFamily="sans-serif-medium"
+            android:textColor="@color/w_text_primary" />
+    </LinearLayout>
 
 </LinearLayout>

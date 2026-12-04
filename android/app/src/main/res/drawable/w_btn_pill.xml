@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 胶囊按钮底：凹陷灰 + 20dp 全圆角，无描边（描边会让按钮像「贴纸」） -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="@color/w_surface_sunken" />
+    <corners android:radius="20dp" />
+</shape>

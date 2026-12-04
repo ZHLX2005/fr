@@ -7,6 +7,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.widget.RemoteViews
+import androidx.core.content.ContextCompat
 import es.antonborri.home_widget.HomeWidgetPlugin
 import io.github.xiaodouzi.fr.MainActivity
 import io.github.xiaodouzi.fr.R
@@ -65,27 +66,28 @@ class TimetableWidgetProvider : AppWidgetProvider() {
             0xFFC4B5A0.toInt()  // 灰棕
         )
 
-        // 8 课程色圆角 drawable（顺序与 COURSE_PALETTE 对应）
-        // 用 setBackgroundResource 走 RemoteViews 白名单，比 setColorFilter 安全
+        // 8 课程色 tinted 底 drawable（顺序与 COURSE_PALETTE 对应）
+        // 用 setBackgroundResource 走 RemoteViews 白名单，比 setColorFilter 安全。
+        // tinted 底（课程色 22% alpha）+ 深色字，替代旧版「实心色块 + 白字」。
         private val COURSE_PALETTE_DRAWABLES = intArrayOf(
-            R.drawable.rounded_cell_color_0,
-            R.drawable.rounded_cell_color_1,
-            R.drawable.rounded_cell_color_2,
-            R.drawable.rounded_cell_color_3,
-            R.drawable.rounded_cell_color_4,
-            R.drawable.rounded_cell_color_5,
-            R.drawable.rounded_cell_color_6,
-            R.drawable.rounded_cell_color_7
+            R.drawable.w_cell_0,
+            R.drawable.w_cell_1,
+            R.drawable.w_cell_2,
+            R.drawable.w_cell_3,
+            R.drawable.w_cell_4,
+            R.drawable.w_cell_5,
+            R.drawable.w_cell_6,
+            R.drawable.w_cell_7
         )
 
         /**
-         * 把 cell 颜色映射到对应圆角 drawable 资源 id。
-         * 找不到匹配（如 Dart 端传了未知色）时回退到 empty 灰底。
+         * 把 cell 颜色映射到对应 tinted 圆角 drawable 资源 id。
+         * 找不到匹配（如 Dart 端传了未知色）时回退到透明空格，文字仍可读。
          */
         private fun cellColorToDrawableRes(color: Int): Int {
             val idx = COURSE_PALETTE.indexOf(color)
             return if (idx >= 0) COURSE_PALETTE_DRAWABLES[idx]
-            else R.drawable.rounded_cell_empty
+            else R.drawable.w_cell_empty
         }
 
         // 单元格资源 ID 表（35 个 cell_0_0 .. cell_4_6）
@@ -121,12 +123,8 @@ class TimetableWidgetProvider : AppWidgetProvider() {
             R.id.slot_0, R.id.slot_1, R.id.slot_2, R.id.slot_3, R.id.slot_4
         )
 
-        // 浅灰（无课单元格底色，实际走 @drawable/rounded_cell_empty）
-        private const val COLOR_EMPTY = 0xFFEEEEEE.toInt()
-        // 蓝色（今天高亮）
-        private const val COLOR_TODAY = 0xFF1976D2.toInt()
-        // 极浅蓝灰（今天列的非当日单元格底色）
-        private const val COLOR_TODAY_COL_BG = 0xFFF5F8FC.toInt()
+        // 颜色全部读资源（深浅色自动切换），不再硬编码 ARGB
+        private const val KEY_JSON = "timetable_widget_json"
 
         internal fun updateAppWidget(
             context: Context,
@@ -134,7 +132,7 @@ class TimetableWidgetProvider : AppWidgetProvider() {
             appWidgetId: Int
         ) {
             val prefs = HomeWidgetPlugin.getData(context)
-            val jsonStr = prefs.getString("timetable_widget_json", null)
+            val jsonStr = prefs.getString(KEY_JSON, null)
 
             val parsed = parseData(jsonStr)
             val todayDayOfCycle = computeTodayDayOfCycle(
@@ -145,11 +143,18 @@ class TimetableWidgetProvider : AppWidgetProvider() {
                 startDateIso = parsed.startDateIso,
                 daysPerCycle = parsed.daysPerCycle
             )
-            val titleText =
-                if (weekNumber > 0) "课程表 · 第$weekNumber 周" else "课程表"
+
+            val colorSecondary = ContextCompat.getColor(context, R.color.w_text_secondary)
+            val colorTertiary = ContextCompat.getColor(context, R.color.w_text_tertiary)
+            val colorAccent = ContextCompat.getColor(context, R.color.w_accent)
 
             val views = RemoteViews(context.packageName, R.layout.timetable_widget).apply {
-                setTextViewText(R.id.timetable_title, titleText)
+                // 标题左对齐固定「课程表」，周次退到右侧弱级 —— 标题不再抢内容
+                setTextViewText(R.id.timetable_title, "课程表")
+                setTextViewText(
+                    R.id.timetable_week,
+                    if (weekNumber > 0) "第 $weekNumber 周" else ""
+                )
 
                 // 1) 课程格子
                 for (s in 0 until MAX_SLOTS) {
@@ -161,38 +166,31 @@ class TimetableWidgetProvider : AppWidgetProvider() {
 
                         if (cell == null) {
                             setTextViewText(cellId, "")
-                            // 无课：用对应圆角 drawable（灰 / 今天列极浅蓝灰）
+                            // 无课：全透明（今日列极淡强调底）—— 空就是空，不铺灰块
                             val emptyDrawable = if (d == todayDayOfCycle)
-                                R.drawable.rounded_cell_today_col
+                                R.drawable.w_cell_today
                             else
-                                R.drawable.rounded_cell_empty
+                                R.drawable.w_cell_empty
                             setInt(cellId, "setBackgroundResource", emptyDrawable)
                         } else {
                             // 三行排版：课程名(2 行 × 4 字) + 地点(1 行)
                             val displayText = cell.displayText
                             setTextViewText(cellId, displayText)
-                            // 用预制圆角 drawable 染色（RemoteViews 白名单内）
+                            // 用预制 tinted 圆角 drawable（RemoteViews 白名单内）
                             setInt(cellId, "setBackgroundResource", cellColorToDrawableRes(cell.color))
                         }
                     }
                 }
 
-                // 2) 左侧节数（slotsPerDay 之外的灰掉）
+                // 2) 左侧节数（slotsPerDay 之外的再弱一级）
                 for (s in 0 until MAX_SLOTS) {
                     val outOfRange = s >= parsed.slotsPerDay
-                    val color = if (outOfRange) 0xFFBDBDBD.toInt() else 0xFF374151.toInt()
-                    setTextColor(SLOT_IDS[s], color)
+                    setTextColor(SLOT_IDS[s], if (outOfRange) colorTertiary else colorSecondary)
                 }
 
-                // 3) 顶部星期（今天那列变蓝底白字）
+                // 3) 顶部星期：今天用强调色文字标记，不再整列蓝底白字
                 for (d in 0 until MAX_DAYS) {
-                    if (d == todayDayOfCycle) {
-                        setInt(DAY_IDS[d], "setBackgroundColor", COLOR_TODAY)
-                        setTextColor(DAY_IDS[d], 0xFFFFFFFF.toInt())
-                    } else {
-                        setInt(DAY_IDS[d], "setBackgroundColor", 0)
-                        setTextColor(DAY_IDS[d], 0xFF666666.toInt())
-                    }
+                    setTextColor(DAY_IDS[d], if (d == todayDayOfCycle) colorAccent else colorTertiary)
                 }
 
                 // 4) 标题栏：可点击触发 ACTION_REFRESH（兜底：app 进程被杀后仍能刷新）

@@ -26,4 +26,58 @@
     <color name="splash_bg_ink">#F7F5F2</color>
     <color name="splash_bg_purple">#1B1B1F</color>
     <color name="splash_bg_dark">#131311</color>
+
+    <!--
+        桌面小组件设计 token（浅色）
+        ─────────────────────────────
+        原则：
+        · 表面不用纯白 —— #F7F7F5 暖灰白，避免「塑料感」；层次靠灰阶差而非色块
+        · 强调色只留一个（墨蓝），状态色只出现在 6dp 圆点与状态文字上
+        · 文字三级：主 / 次 / 弱，弱级仅用于标签与占位
+        改色只改这里，layout / drawable / Kotlin 全部引用本文件。
+        深色对应 values-night/colors.xml。
+    -->
+
+    <!-- 表面 -->
+    <color name="w_surface">#F7F7F5</color>          <!-- widget 底 -->
+    <color name="w_surface_sunken">#EFEFEC</color>   <!-- 凹陷区 / 按钮底 / 空单元格 -->
+    <color name="w_stroke">#14000000</color>          <!-- 8% 黑，极细描边：只做边界，不做装饰 -->
+    <color name="w_divider">#0F000000</color>         <!-- 6% 黑，网格分隔线 -->
+
+    <!-- 文字 -->
+    <color name="w_text_primary">#1B1C1E</color>
+    <color name="w_text_secondary">#5A5E63</color>
+    <color name="w_text_tertiary">#8E9196</color>
+
+    <!-- 强调（唯一品牌色，墨蓝，低饱和） -->
+    <color name="w_accent">#2F5D8A</color>
+    <color name="w_accent_tint">#1A2F5D8A</color>    <!-- 10% 强调色，tinted 底 -->
+    <color name="w_today_col">#0D2F5D8A</color>     <!-- 5% 强调色：今日列空格，必须明显弱于课程格（22%） -->
+
+    <!-- 状态（只用于 dot 与状态文字，不做实心块） -->
+    <color name="w_state_running">#2E7D5B</color>
+    <color name="w_state_idle">#2F5D8A</color>
+    <color name="w_state_paused">#8E9196</color>
+    <color name="w_state_overtime">#B4553F</color>
+
+    <!-- 课表课程色（与 Dart 端 TimetableWidgetColors.palette 一一对应）。
+         渲染时只取 22% alpha 做 tinted 底，文字用 w_text_primary 深色。 -->
+    <color name="w_course_0">#8B9DC3</color>
+    <color name="w_course_1">#9E8FA8</color>
+    <color name="w_course_2">#B58AA5</color>
+    <color name="w_course_3">#C49A8B</color>
+    <color name="w_course_4">#A8C4A2</color>
+    <color name="w_course_5">#7FAAAA</color>
+    <color name="w_course_6">#A5B5C4</color>
+    <color name="w_course_7">#C4B5A0</color>
+
+    <!-- 课程格 tinted 底：课程色 22% alpha 叠在暖灰白上（深色端见 values-night） -->
+    <color name="w_course_0_tint">#388B9DC3</color>
+    <color name="w_course_1_tint">#389E8FA8</color>
+    <color name="w_course_2_tint">#38B58AA5</color>
+    <color name="w_course_3_tint">#38C49A8B</color>
+    <color name="w_course_4_tint">#38A8C4A2</color>
+    <color name="w_course_5_tint">#387FAAAA</color>
+    <color name="w_course_6_tint">#38A5B5C4</color>
+    <color name="w_course_7_tint">#38C4B5A0</color>
 </resources>

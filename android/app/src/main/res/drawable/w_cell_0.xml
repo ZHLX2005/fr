@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 课程格：tinted 底（课程色 22% alpha）+ 6dp 圆角。文字用深色，替代「实心色块 + 白字」 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="@color/w_course_0_tint" />
+    <corners android:radius="6dp" />
+</shape>

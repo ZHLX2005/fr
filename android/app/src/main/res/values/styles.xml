@@ -40,7 +40,8 @@
         - autoSize 范围 7~11sp，三行 Chinese 约 8sp 时 ~45dp 宽可容 4 字/行
         - 兜底 textSize=9sp（无 autoSize 老设备）
         - maxLines=3 显示三行，ellipsize 兜底行尾溢出
-        - 默认背景透明，Kotlin 端 setBackgroundColor 动态着色
+        - 默认背景透明，Kotlin 端 setBackgroundResource 切换 tinted 底 / 空格
+        - 文字用 @color/w_text_primary 深色（配 tinted 底），不再用白字压实心色块
     -->
     <style name="TimetableCell">
         <item name="android:layout_width">0dp</item>
@@ -49,9 +50,9 @@
         <item name="android:layout_margin">1dp</item>
         <item name="android:gravity">center</item>
         <item name="android:text"></item>
-        <item name="android:textColor">#FFFFFF</item>
+        <item name="android:textColor">@color/w_text_primary</item>
         <item name="android:textSize">9sp</item>
-        <item name="android:textStyle">bold</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
         <item name="android:maxLines">3</item>
         <item name="android:ellipsize">end</item>
         <item name="android:includeFontPadding">false</item>

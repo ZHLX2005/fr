@@ -1,17 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  录音机桌面小组件 — 1x1 极简版。
-
-  核心策略：
-    - 整个 widget 只有「录音」按钮一个元素，撑满 match_parent
-    - 不再保留任何 header / 副标题 / 装饰 — 1x1 区域本就只够一个交互按钮
-    - 2x2 拉大时按钮仍居中显示（FrameLayout gravity center 自适应）
-    - 文字「录音」+ 红色强调 + 圆角描边背景，靠风格而非体积传达品牌
-
-  交互：
-    - 点击按钮（整个 widget 唯一可点元素）→ 触发 fr://lab/demo/recorder?autostart=true
-      → Flutter RecorderHandler 标记 autostart → RecorderDemoPage mount 后
-      自动调 controller.start()
+  录音桌面小组件 — 1x1 ~ 2x2
+  ────────────────────────────
+  结构：线性麦克风图标 + 次级灰文字，垂直居中，整块可点。
+  相比旧版的变化：
+    · 去掉「14sp 粗体红字」—— 红色粗体字是塑料感最重的写法
+    · 改用 24dp 线性麦克风图标承担识别，文字退到次级灰 12sp
+    · 不加红点装饰：录音的「红」留给 app 内录制态，桌面只保持安静
 -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/widget_root"
@@ -19,19 +14,30 @@
     android:layout_height="match_parent"
     android:background="@drawable/widget_background">
 
-    <TextView
-        android:id="@+id/widget_record_btn"
+    <LinearLayout
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_margin="8dp"
         android:layout_gravity="center"
-        android:gravity="center"
-        android:text="录音"
-        android:textSize="14sp"
-        android:textStyle="bold"
-        android:textColor="#D32F2F"
-        android:clickable="true"
-        android:focusable="true"
-        android:contentDescription="开始录音并跳转到录音页面" />
+        android:orientation="vertical"
+        android:gravity="center">
+
+        <ImageView
+            android:layout_width="24dp"
+            android:layout_height="24dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/w_ic_mic"
+            android:contentDescription="录音" />
+
+        <TextView
+            android:id="@+id/widget_record_btn"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="5dp"
+            android:gravity="center"
+            android:text="录音"
+            android:textSize="12sp"
+            android:textColor="@color/w_text_secondary"
+            android:maxLines="1" />
+    </LinearLayout>
 
 </FrameLayout>
