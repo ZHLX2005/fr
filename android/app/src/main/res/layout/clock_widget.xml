@@ -32,10 +32,13 @@
         android:orientation="horizontal"
         android:gravity="center_vertical">
 
-        <View
+        <!-- 状态圆点：用 ImageView 而非裸 View —— RemoteViews 支持类白名单里没有
+             View，部分 OEM launcher inflate 时会直接失败（表现为「无法加载小部件」） -->
+        <ImageView
             android:id="@+id/widget_status_dot"
             android:layout_width="6dp"
             android:layout_height="6dp"
+            android:scaleType="fitCenter"
             android:background="@drawable/w_dot" />
 
         <TextView

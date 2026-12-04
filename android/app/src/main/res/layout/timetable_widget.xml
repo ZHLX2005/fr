@@ -146,9 +146,11 @@
                 android:textSize="11sp" />
         </LinearLayout>
 
-        <View
+        <!-- 行分隔线：用 ImageView 而非裸 View —— RemoteViews 白名单不含 View，OEM launcher 会 inflate 失败 -->
+        <ImageView
             android:layout_width="match_parent"
             android:layout_height="1dp"
+            android:scaleType="fitXY"
             android:background="@drawable/w_row_divider" />
 
         <!-- Row 0: Slot 1 -->
@@ -191,9 +193,11 @@
                 style="@style/TimetableCell" />
         </LinearLayout>
 
-        <View
+        <!-- 行分隔线：用 ImageView 而非裸 View —— RemoteViews 白名单不含 View，OEM launcher 会 inflate 失败 -->
+        <ImageView
             android:layout_width="match_parent"
             android:layout_height="1dp"
+            android:scaleType="fitXY"
             android:background="@drawable/w_row_divider" />
 
         <!-- Row 1: Slot 2 -->
@@ -236,9 +240,11 @@
                 style="@style/TimetableCell" />
         </LinearLayout>
 
-        <View
+        <!-- 行分隔线：用 ImageView 而非裸 View —— RemoteViews 白名单不含 View，OEM launcher 会 inflate 失败 -->
+        <ImageView
             android:layout_width="match_parent"
             android:layout_height="1dp"
+            android:scaleType="fitXY"
             android:background="@drawable/w_row_divider" />
 
         <!-- Row 2: Slot 3 -->
@@ -281,9 +287,11 @@
                 style="@style/TimetableCell" />
         </LinearLayout>
 
-        <View
+        <!-- 行分隔线：用 ImageView 而非裸 View —— RemoteViews 白名单不含 View，OEM launcher 会 inflate 失败 -->
+        <ImageView
             android:layout_width="match_parent"
             android:layout_height="1dp"
+            android:scaleType="fitXY"
             android:background="@drawable/w_row_divider" />
 
         <!-- Row 3: Slot 4 -->
@@ -326,9 +334,11 @@
                 style="@style/TimetableCell" />
         </LinearLayout>
 
-        <View
+        <!-- 行分隔线：用 ImageView 而非裸 View —— RemoteViews 白名单不含 View，OEM launcher 会 inflate 失败 -->
+        <ImageView
             android:layout_width="match_parent"
             android:layout_height="1dp"
+            android:scaleType="fitXY"
             android:background="@drawable/w_row_divider" />
 
         <!-- Row 4: Slot 5 -->
