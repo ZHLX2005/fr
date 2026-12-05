@@ -391,11 +391,15 @@ class _CalendarMonthPaneState extends State<CalendarMonthPane>
           children: [
             // shadow：待进入的月份，从翻页方向对侧滑入
             // （flip 0→1 时 offset dir*w*(1-flip)：+w → 0）。
+            // RepaintBoundary 必须在 Transform **内部**：外层包 boundary
+            // 时翻月位移落在 boundary 内部，每帧都在新的小数偏移上重新
+            // 光栅化，文字 glyph 逐帧重新对齐到像素网格 = 文字「游动」。
+            // 放进内部后内容只光栅化一次，位移只改合成矩阵。
             if (shadowGrid != null)
               Positioned.fill(
                 child: Transform.translate(
                   offset: Offset(_flipDir * width * (1 - flip), 0),
-                  child: shadowGrid,
+                  child: RepaintBoundary(child: shadowGrid),
                 ),
               ),
             // 主层：当前月份，翻页时向方向侧滑出
@@ -404,7 +408,7 @@ class _CalendarMonthPaneState extends State<CalendarMonthPane>
             Positioned.fill(
               child: Transform.translate(
                 offset: Offset(-_flipDir * width * flip, 0),
-                child: mainGrid,
+                child: RepaintBoundary(child: mainGrid),
               ),
             ),
           ],
@@ -442,6 +446,14 @@ class _CalendarMonthPaneState extends State<CalendarMonthPane>
           ),
           // 月历区：高度随收展弹簧联动，内部支持纵向收展 / 横向翻月。
           // 同时监听行数弹簧：翻月后行数 4/5/6 变化时高度连续过渡。
+          //
+          // 高度必须走 layout：下方抓手与日面板要跟着上下移动（试过固定
+          // 高度 + ClipRect 裁剪，抓手会停在整月下方，布局错）。因此这里
+          // 做两件事来压住取整抖动：
+          // 1. 高度对齐到物理像素——Flutter 本来就会取整，显式对齐避免
+          //    「逻辑高度连续、实际尺寸阶梯」造成的文字基线跳动；
+          // 2. 末段微颤由 CalendarSpring 的像素级容差 + snapToEnd 砍掉
+          //    （实测每条弹簧有 13~18 帧在 <1px 幅度上空转）。
           ValueListenableBuilder<double>(
             valueListenable: widget.collapse,
             builder: (context, raw, _) {
@@ -450,7 +462,9 @@ class _CalendarMonthPaneState extends State<CalendarMonthPane>
                 valueListenable: _rowsT,
                 builder: (context, rows, _) {
                   final full = rows * widget.rowHeight;
-                  final height = widget.rowHeight + (full - widget.rowHeight) * p;
+                  final height = calendarSnapToPixel(
+                    widget.rowHeight + (full - widget.rowHeight) * p,
+                  );
                   return GestureDetector(
                     behavior: HitTestBehavior.translucent,
                     onVerticalDragStart: _onVerticalStart,
@@ -468,7 +482,11 @@ class _CalendarMonthPaneState extends State<CalendarMonthPane>
                             // 布局期记下网格区宽度供翻月位移用，免去逐帧
                             // context.findRenderObject()。
                             _gridWidth = constraints.maxWidth;
-                            return RepaintBoundary(child: flipStack);
+                            // 不在这里包 RepaintBoundary：翻月位移的
+                            // Transform 在它内部，boundary 包在外面会让
+                            // 位移落进 boundary 内部（文字逐帧重光栅化）。
+                            // 各层的 boundary 已下沉到各自 Transform 内部。
+                            return flipStack;
                           },
                         ),
                       ),
@@ -810,6 +828,12 @@ class _PanelScrollState extends State<_PanelScroll>
             child: SizedBox.expand(
               child: Stack(
                 children: [
+                  // 用 Positioned(top:) 而不是 Transform：内容高度是自然
+                  // 高度（任务列表按内容撑开），Transform 不改变子节点布局
+                  // 约束，改用后子节点拿不到确定高度、Column 直接溢出
+                  // （实测 RenderFlex overflowed by 79px）。top 被取整到
+                  // 物理像素的阶梯由 CalendarSpring 的像素级容差 +
+                  // snapToEnd 压住（末段微颤 17f → 4f）。
                   ValueListenableBuilder<double>(
                     valueListenable: _offN,
                     builder: (context, off, child) => Positioned(

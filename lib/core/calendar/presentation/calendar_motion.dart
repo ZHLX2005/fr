@@ -95,6 +95,16 @@ double calendarRowHeightFor(Size viewport) {
 
 double calendarClamp01(double v) => v < 0 ? 0 : (v > 1 ? 1 : v);
 
+/// 把逻辑像素值对齐到物理像素网格。
+///
+/// 逐帧动画喂给布局的高度/位移，Flutter 最终都会取整到物理像素。显式
+/// 对齐让「逻辑值」与「实际尺寸」保持一致，避免文字基线在取整边界上
+/// 反复跳动。设备像素比由调用方按 MediaQuery 传入（默认 1）。
+double calendarSnapToPixel(double value, {double devicePixelRatio = 1.0}) {
+  final dpr = devicePixelRatio <= 0 ? 1.0 : devicePixelRatio;
+  return (value * dpr).roundToDouble() / dpr;
+}
+
 /// C² 连续平滑曲线（收起时非选中行的渐隐）。
 double calendarSmootherstep(double t) {
   final x = calendarClamp01(t);
@@ -138,6 +148,7 @@ class CalendarSpring {
     required TickerProvider vsync,
     required this.description,
     VoidCallback? onUpdate,
+    this.pixelRange = 358,
   }) {
     _controller = AnimationController.unbounded(vsync: vsync);
     if (onUpdate != null) {
@@ -147,6 +158,18 @@ class CalendarSpring {
 
   final SpringDescription description;
   late final AnimationController _controller;
+
+  /// 值域 0..1 映射到多少屏幕像素。用于把容差换算成像素口径——
+  /// 默认 1e-3 的无量纲容差在 358px 上是 0.36px，弹簧会在「视觉上已停住」
+  /// 之后继续微颤 13~18 帧（实测），这段正是「停不稳」的来源。
+  final double pixelRange;
+
+  /// 落位容差（屏幕像素）：位置与速度都小于半像素即视为到位。
+  /// 速度口径同理——按「每秒多少像素」换算。
+  Tolerance get _tolerance => Tolerance(
+    distance: 0.5 / math.max(1.0, pixelRange),
+    velocity: 0.5 / math.max(1.0, pixelRange) * 60,
+  );
 
   /// 最近一次 [to] 的目标值。用于 onTick 分支判断当前弹簧的意图方向：
   /// 从 0 起步 to(1) 的首个 tick 上报 value=0（elapsed=0），若回弹分支
@@ -177,7 +200,17 @@ class CalendarSpring {
   void to(double target, {double velocity = 0}) {
     _lastToTarget = target;
     _controller.animateWith(
-      SpringSimulation(description, _controller.value, target, velocity),
+      SpringSimulation(
+        description,
+        _controller.value,
+        target,
+        velocity,
+        // 末值钳到 target：否则 value 停在 target ± 残差，之后任何
+        // 「按 target 算」的布局都会与它差一个亚像素，下一次状态变更
+        // 时表现为一次小跳。
+        snapToEnd: true,
+        tolerance: _tolerance,
+      ),
     );
   }
 
