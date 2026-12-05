@@ -440,7 +440,9 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
       }
       final monthRect = box.localToGlobal(Offset.zero) & box.size;
       final palette = CalendarPalette.of(context);
-      _morphKeepFade.value = 0;
+      // 源面板不在这里硬切：它由 curve 驱动在转场前 45% 淡出（见
+      // _startMorphGhost 的 listener）。此处置 0 会让卡片外观/周条/抓手/
+      // 日面板在同一帧全部消失，只剩 ghost 的裸网格。
       _startMorphGhost(
         finalRect: monthRect,
         startRect: cardRect,
@@ -518,7 +520,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
       }
       final cardRect = cardBox.localToGlobal(Offset.zero) & cardBox.size;
       final palette = CalendarPalette.of(context);
-      _morphKeepFade.value = 0;
+      // 同 _morphToMonth：源面板交给 curve 淡出，不在此处硬切。
       _startMorphGhost(
         finalRect: monthRect,
         startRect: cardRect,
@@ -539,8 +541,15 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
   }
 
   Widget _ghostMonthContent(CalendarPalette palette) {
+    // 必须与真实月页同参，否则 ghost 到位那一帧会跳：
+    //  - rowHeight：真实月页传 calendarRowHeightFor(视口)，这里漏传会落到
+    //    默认的 kCalendarRowHeight(56)，窄屏真实是 52——网格行高差 4px，
+    //    OverflowBox 按 5×56=280 撑开，比 ghost 盒子（真实网格区高）高出
+    //    一截并溢出绘制，t=1 恒等时与真实网格对不上。
+    //  - 底色：真实网格区在卡片内（_cardDecoration 的 surface），不是
+    //    palette.background。
     return Container(
-      color: palette.background,
+      color: palette.surface,
       child: CalendarMonthGridContent(
         month: _visibleMonth,
         selectedDate: _selectedDate,
@@ -548,6 +557,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
         markedDates: _markedDates,
         mondayFirst: _mondayFirst,
         palette: palette,
+        rowHeight: calendarRowHeightFor(MediaQuery.sizeOf(context)),
         collapse: _collapse.value,
       ),
     );
@@ -581,13 +591,17 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
     );
     _morphController = controller;
 
-    // 目标面板淡入 + 年网格汇聚：与 ghost 共用同一控制器（原型里
-    // paneM/paneY opacity、.year-grid FLIP 与 ghost 同周期播放）。
+    // 目标面板淡入 + 源面板淡出 + 年网格汇聚：与 ghost 共用同一控制器
+    // （原型里 paneM/paneY opacity、.year-grid FLIP 与 ghost 同周期播放）。
     curve.addListener(() {
       final t = curve.value;
       _paneFade.value = expand
-          ? ((t - 0.5) / 0.5).clamp(0.0, 1.0) // 原型 paneM：0.5 起淡入
+          ? ((t - 0.32) / 0.5).clamp(0.0, 1.0) // 原型 paneM：0.5 起淡入
           : (t / 0.45).clamp(0.0, 1.0); // 原型 paneY：0.45 内淡入
+      // 源面板跟随转场淡出，不在 ghost 插入那一帧硬切：硬切会让卡片外观、
+      // 周条、抓手、日面板（月→年）或 11 张年卡（年→月）在同一帧全部消失，
+      // 屏幕上只剩 ghost 的裸网格。0.45 内淡完，与目标面板淡入交叠。
+      _morphKeepFade.value = (1 - t / 0.45).clamp(0.0, 1.0);
       if (!expand) {
         // 网格汇聚与 expand 同形：起点变换 → 80% 过冲 → 恒等。
         _yearGridXform.value = _morphMatrix(
