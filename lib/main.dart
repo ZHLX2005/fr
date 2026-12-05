@@ -234,6 +234,12 @@ Future<void> _runDeferredBoot() async {
 }
 
 /// App 根 widget — ConsumerWidget（无状态，主题走 Riverpod）
+/// 上次按它预解析过 Lab 图标矢量图形的主题。
+///
+/// 图标颜色跟着主题走（colorize 后的 SVG 文本是缓存 key），主题一变就得
+/// 按新色重新解析，否则用户切完主题再进 Lab 会看到一帧空白占位。
+ThemeData? _lastLabIconPrewarmTheme;
+
 class MyApp extends ConsumerWidget {
   const MyApp({super.key});
 
@@ -242,6 +248,22 @@ class MyApp extends ConsumerWidget {
     // ★ 主题从 Riverpod 派生 provider 取值（state 变 → 整树重建）
     final themeData = ref.watch(themeDataProvider);
     final themeMode = ref.watch(materialThemeModeProvider);
+
+    // Lab 图标预解析：光 prewarm SVG 文本不够——FutureBuilder 与
+    // SvgPicture 各自还有 1 帧 placeholder，进 Lab 时图标必然闪一下。
+    // 这里按当前主题色把矢量图形解析进缓存，之后 LabDemoIcon 走
+    // RawPicture 同步绘制，首帧就有像素。post-frame 是为了拿到
+    // MaterialApp 内部（已带 theme）的 context。
+    if (themeData != _lastLabIconPrewarmTheme) {
+      _lastLabIconPrewarmTheme = themeData;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final ctx = rootNavigatorKey.currentContext;
+        if (ctx == null) return;
+        unawaited(
+          LabDemoIcon.prewarmForContext(ctx, allLabIconAssetBaseNames),
+        );
+      });
+    }
 
     return classic_provider.MultiProvider(
       providers: [

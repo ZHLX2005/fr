@@ -15,6 +15,8 @@
 // 4. `tintLightLevel / tintDarkLevel` 控背景盒的色调亮度（lab 卡片 / 详情弹窗
 //    用了同一图标但底色不同，色彩饱和度需要微调）。
 
+import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
@@ -60,6 +62,10 @@ class LabDemoIcon extends StatefulWidget {
   State<LabDemoIcon> createState() => _LabDemoIconState();
 
   /// 预热一组资产（通常是 Lab 全部 48 个），让首次构建不需要等待 IO。
+  ///
+  /// 只解决 IO 延迟——**不解决首帧空白**。`FutureBuilder` 与
+  /// `SvgPicture.string` 各自都还有 1 帧 placeholder，要彻底消除得用
+  /// [prewarmForContext] 把矢量图形也解析好。
   static Future<void> prewarm(Iterable<String> assetBaseNames) async {
     await Future.wait(assetBaseNames.map((n) => _loadSvg(n)));
   }
@@ -67,19 +73,48 @@ class LabDemoIcon extends StatefulWidget {
   /// 单一预热入口，给一个 basename。
   static Future<void> prewarmOne(String assetBaseName) =>
       _loadSvg(assetBaseName);
+
+  /// 按给定主题色把资产解析成 [PictureInfo] 并缓存，让后续 build 走
+  /// [RawPicture] 同步绘制。
+  ///
+  /// 主题切换后 colorize 文本变了，缓存自然未命中 → 下次调用按新色重建。
+  static Future<void> prewarmPictures(
+    Iterable<String> assetBaseNames, {
+    required Color ink,
+    required Color accent,
+    required Brightness brightness,
+  }) async {
+    final (fg, acc) = adaptiveLabIconColors(ink, accent, brightness);
+    final fgHex = _toHex(fg);
+    final accentHex = _toHex(acc);
+    await Future.wait(
+      assetBaseNames.map((n) async {
+        final svg = await _loadSvg(n);
+        await _resolvePicture(
+          _colorize(svg, inkHex: fgHex, accentHex: accentHex),
+        );
+      }),
+    );
+  }
+
+  /// 从 [context] 取当前主题色后预解析。调用方应挂在能拿到主题、且早于
+  /// 用户进入 Lab 的位置（`MyApp.build` 的 post-frame）。
+  static Future<void> prewarmForContext(
+    BuildContext context,
+    Iterable<String> assetBaseNames,
+  ) {
+    final strategy = _resolve(context);
+    final brightness = Theme.of(context).colorScheme.brightness;
+    return prewarmPictures(
+      assetBaseNames,
+      ink: strategy.text,
+      accent: strategy.accent,
+      brightness: brightness,
+    );
+  }
 }
 
 class _LabDemoIconState extends State<LabDemoIcon> {
-  late Future<String> _source = _loadSvg(widget.assetBaseName);
-
-  @override
-  void didUpdateWidget(covariant LabDemoIcon oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.assetBaseName != widget.assetBaseName) {
-      _source = _loadSvg(widget.assetBaseName);
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final strategy = _resolve(context);
@@ -90,8 +125,26 @@ class _LabDemoIconState extends State<LabDemoIcon> {
     final fgHex = _toHex(fg);
     final accentHex = _toHex(accent);
 
+    final ready = _readySvg[widget.assetBaseName];
+    if (ready != null) {
+      final colored = _colorize(ready, inkHex: fgHex, accentHex: accentHex);
+      final info = _pictureCache[colored];
+      // 两级缓存都命中：同步绘制，首帧即有像素。
+      if (info != null) return _paintPicture(info);
+      // 文本就绪、图形未解析（主题刚切过）：补解析，完成后重建。
+      return FutureBuilder<PictureInfo>(
+        future: _resolvePicture(colored),
+        builder: (context, snap) {
+          if (snap.hasError) return _fallbackIcon(accent);
+          if (!snap.hasData) return _placeholder();
+          return _paintPicture(snap.data!);
+        },
+      );
+    }
+
+    // 冷启动：SVG 文本还没读回来（正常只在 prewarm 生效前出现）。
     return FutureBuilder<String>(
-      future: _source,
+      future: _loadSvg(widget.assetBaseName),
       builder: (context, snap) {
         // 加载失败：Material 兜底图标 + 控制台报错，绝不静默空白。
         // 最常见根因：pubspec 新增资产后只做了热重载/热重启——资产不重新
@@ -105,29 +158,81 @@ class _LabDemoIconState extends State<LabDemoIcon> {
             );
             return true;
           }());
-          return Icon(Icons.widgets_outlined, size: widget.size, color: accent);
+          return _fallbackIcon(accent);
         }
-        if (snap.connectionState != ConnectionState.done || !snap.hasData) {
-          // 加载中：占一个同等尺寸的盒子，避免布局抖动
-          return SizedBox(width: widget.size, height: widget.size);
-        }
+        if (!snap.hasData) return _placeholder();
         final colored = _colorize(
           snap.data!,
           inkHex: fgHex,
           accentHex: accentHex,
         );
-        return Semantics(
-          label: widget.semanticsLabel,
-          image: true,
-          child: SvgPicture.string(
-            colored,
-            width: widget.size,
-            height: widget.size,
-          ),
+        return FutureBuilder<PictureInfo>(
+          future: _resolvePicture(colored),
+          builder: (context, ps) {
+            if (ps.hasError) return _fallbackIcon(accent);
+            if (!ps.hasData) return _placeholder();
+            return _paintPicture(ps.data!);
+          },
         );
       },
     );
   }
+
+  /// 同步绘制已解析的矢量图形。
+  ///
+  /// 布局口径对齐 vector_graphics 的 `build`：先按 picture 自身尺寸等比
+  /// 推出宽高，再 FittedBox 缩放——避免与旧 `SvgPicture.string` 路径出现
+  /// 亚像素差异。
+  Widget _paintPicture(PictureInfo info) {
+    double? width = widget.size;
+    double? height = widget.size;
+    if (height != null && !info.size.isEmpty) {
+      width = height / info.size.height * info.size.width;
+    }
+    Widget child = FittedBox(
+      fit: BoxFit.contain,
+      alignment: Alignment.center,
+      clipBehavior: Clip.hardEdge,
+      child: SizedBox.fromSize(
+        size: info.size,
+        child: CustomPaint(painter: _PicturePainter(info.picture)),
+      ),
+    );
+    if (width != null && height != null) {
+      child = SizedBox(width: width, height: height, child: child);
+    }
+    return Semantics(
+      label: widget.semanticsLabel,
+      image: true,
+      child: child,
+    );
+  }
+
+  /// 占一个同等尺寸的盒子，避免布局抖动。
+  Widget _placeholder() =>
+      SizedBox(width: widget.size, height: widget.size);
+
+  Widget _fallbackIcon(Color accent) =>
+      Icon(Icons.widgets_outlined, size: widget.size, color: accent);
+}
+
+/// 把已解析的 [ui.Picture] 直接画出来。
+///
+/// 不用 `SvgPicture`/`RawPicture` 是因为它们（vector_graphics 内部）首帧
+/// 必然走 async 拿 PictureInfo；这里 picture 已在缓存里，同步就能画。
+class _PicturePainter extends CustomPainter {
+  const _PicturePainter(this.picture);
+
+  final ui.Picture picture;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.drawPicture(picture);
+  }
+
+  @override
+  bool shouldRepaint(_PicturePainter oldDelegate) =>
+      !identical(oldDelegate.picture, picture);
 }
 
 /// 单例缓存：asset basename → Future[String] 形式的字典，去重 → 一次性 loadString。
@@ -136,11 +241,36 @@ class _LabDemoIconState extends State<LabDemoIcon> {
 /// session——移除后下次构建重新 loadString，完整重启后自然恢复。
 final Map<String, Future<String>> _svgCache = {};
 
+/// 已就绪的 SVG 源文本：asset basename → 原始 SVG。
+///
+/// [build] 同步查它——命中就不必走 [FutureBuilder]，也就没有
+/// `ConnectionState.none` 那帧空白（实测每次挂载必有 1 帧）。
+final Map<String, String> _readySvg = {};
+
+/// 已解析的矢量图形：colorize 后的 SVG 文本 → [PictureInfo]。
+///
+/// `SvgPicture.string` 内部（vector_graphics 的 `_loadAssetBytes`）即使命中
+/// `_livePictureCache` 也要 async + setState，所以它自己必然还有 1 帧
+/// placeholder。命中这里即可用 [RawPicture] 同步绘制，零异步帧。
+final Map<String, PictureInfo> _pictureCache = {};
+
+/// 解析中的请求：colorize 后的 SVG 文本 → Future。同一文本并发只解析一次。
+final Map<String, Future<PictureInfo>> _pendingPictures = {};
+
+/// [_pictureCache] 条目上限。主题切换会让 key（colorize 文本）失效，
+/// 不设上限则 5 套主题 × 48 个资产会一直堆着。
+const int _kPictureCacheLimit = 240;
+
 Future<String> _loadSvg(String assetBaseName) {
+  final ready = _readySvg[assetBaseName];
+  if (ready != null) return Future.value(ready);
   final cached = _svgCache[assetBaseName];
   if (cached != null) return cached;
   final path = 'assets/lab-demo-icons/$assetBaseName.svg';
-  final future = rootBundle.loadString(path).catchError((Object e) {
+  final future = rootBundle.loadString(path).then((svg) {
+    _readySvg[assetBaseName] = svg;
+    return svg;
+  }).catchError((Object e) {
     // 失败即出缓存，允许重试（未来 AssetsManifest 更新 / 重启后生效）
     _svgCache.remove(assetBaseName);
     throw e;
@@ -148,6 +278,37 @@ Future<String> _loadSvg(String assetBaseName) {
   _svgCache[assetBaseName] = future;
   return future;
 }
+
+/// 解析 colorize 后的 SVG 文本为 [PictureInfo]，带去重与缓存。
+Future<PictureInfo> _resolvePicture(String coloredSvg) {
+  final cached = _pictureCache[coloredSvg];
+  if (cached != null) return Future.value(cached);
+  final pending = _pendingPictures[coloredSvg];
+  if (pending != null) return pending;
+  final future = vg
+      .loadPicture(SvgStringLoader(coloredSvg), null)
+      .then((info) {
+        _pendingPictures.remove(coloredSvg);
+        _pictureCache[coloredSvg] = info;
+        if (_pictureCache.length > _kPictureCacheLimit) {
+          // Map 保插入序，淘汰最早进来的那些（旧主题色）。
+          final stale = _pictureCache.keys
+              .take(_pictureCache.length - _kPictureCacheLimit)
+              .toList();
+          for (final k in stale) {
+            _pictureCache.remove(k);
+          }
+        }
+        return info;
+      })
+      .catchError((Object e) {
+        _pendingPictures.remove(coloredSvg);
+        throw e;
+      });
+  _pendingPictures[coloredSvg] = future;
+  return future;
+}
+
 
 /// 把设计稿硬编码的两种颜色替换成主题色。
 String _colorize(
@@ -219,8 +380,27 @@ ColorStrategy _resolve(BuildContext context) {
 }
 
 /// 测试钩子：清空 SVG 缓存。仅 `flutter test` 用。
+///
+/// 必须 dispose 掉 [ui.Picture]：它是 native 资源，只丢引用会让测试框架的
+/// leak 检查在 teardown 卡住（实测多用例连续跑会 stall）。
 @visibleForTesting
-void debugResetLabDemoIconCache() => _svgCache.clear();
+void debugResetLabDemoIconCache() {
+  for (final info in _pictureCache.values) {
+    info.picture.dispose();
+  }
+  _svgCache.clear();
+  _readySvg.clear();
+  _pictureCache.clear();
+  _pendingPictures.clear();
+}
+
+/// 测试钩子：当前已同步就绪的资产数（SVG 文本 + 已解析图形）。
+@visibleForTesting
+int debugReadySvgCount() => _readySvg.length;
+
+/// 测试钩子：当前已缓存的 [PictureInfo] 数。
+@visibleForTesting
+int debugPictureCacheCount() => _pictureCache.length;
 
 // ── LabIconKind / slug→asset 查表 ──
 
