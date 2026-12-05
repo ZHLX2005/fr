@@ -106,10 +106,26 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
   int _morphFadePane = -1;
   final ValueNotifier<double> _paneFade = ValueNotifier<double>(1.0);
 
+  /// morph 期间需要钉在活动位的**源**面板。tab 瞬跳会把源面板平移出屏，
+  /// 而 ghost 要等目标面板布局完才插得进来——两者不同帧就会出现一帧
+  /// 「源已移出、目标 opacity=0、ghost 未插入」的全屏空白（实测 1 帧）。
+  /// 钉住源面板直到 ghost 插入的同一帧再放开，转场才连续。
+  int _morphKeepPane = -1;
+
+  /// 源面板的淡出。ghost 插入那一帧置 0——用 notifier 而非 setState：
+  /// 后者会触发整页 rebuild（年页 12 卡 × 42 格），实测让 morph 从
+  /// 9.6 ms/帧涨到 16 ms/帧。
+  final ValueNotifier<double> _morphKeepFade = ValueNotifier<double>(1.0);
+
   /// 月→年：年网格汇聚 FLIP（原型 .year-grid 的 transform）与卡片错峰浮现。
   final ValueNotifier<Matrix4?> _yearGridXform = ValueNotifier<Matrix4?>(null);
   final ValueNotifier<double> _yearStagger = ValueNotifier<double>(1.0);
-  int _staggerTarget = 0;
+
+  /// 错峰的目标卡片索引。派生自 _visibleMonth 而非独立字段：独立字段要在
+  /// morph 第二段赋值，那次 rebuild 会让被钉住的源面板（年页 12 卡 × 42 格）
+  /// 在转场第一帧整页重绘——实测 morph 从 9.6 涨到 13.3 ms/帧。
+  /// 静止态 _yearStagger==1 时 _cardOpacity 直接返回 1，取值无影响。
+  int get _staggerTarget => _visibleMonth.month - 1;
 
   @override
   void initState() {
@@ -159,6 +175,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
     _collapse.dispose();
     _collapsedFlag.dispose();
     _paneFade.dispose();
+    _morphKeepFade.dispose();
     _yearGridXform.dispose();
     _yearStagger.dispose();
     super.dispose();
@@ -386,6 +403,9 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
     final cardRect = cardBox.localToGlobal(Offset.zero) & cardBox.size;
 
     final days = calendarDaysInMonth(monthFirst.year, monthFirst.month);
+    // 一段做完：锁住源面板（年页）+ tab 瞬跳 + 目标面板隐形。源面板被
+    // _morphKeepPane 钉在活动位，本帧外观与点击前完全一致；月页同帧完成
+    // 布局（opacity=0 不绘制），post-frame 就能量到终态矩形。
     setState(() {
       _selectedDate = DateTime(
         monthFirst.year,
@@ -395,22 +415,24 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
       _visibleMonth = monthFirst;
       _tab = 1;
       _tabTo = 1;
-      // 原型 tabInstant：morph 期间页签瞬跳落位（面板不滑动，避免与
-      // ghost 双重运动；同时让月面板回到原位，终态矩形测量才准确）。
       _tabSpring.jump(1);
       _morphing = true;
+      _morphKeepPane = 0;
+      _morphKeepFade.value = 1.0;
       _morphFadePane = 1;
       _paneFade.value = 0;
     });
     unawaited(_reload());
 
-    // 月历区终态矩形：等本帧布局完成后测量。
+    // 量终态矩形并插入 ghost；源面板淡出与 ghost 插入必须同帧。
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_morphing) return;
       final box = _monthGridAreaKey.currentContext?.findRenderObject();
       if (box is! RenderBox || !box.hasSize) {
         setState(() {
           _morphing = false;
+          _morphKeepPane = -1;
+          _morphKeepFade.value = 1.0;
           _morphFadePane = -1;
           _paneFade.value = 1.0;
         });
@@ -418,6 +440,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
       }
       final monthRect = box.localToGlobal(Offset.zero) & box.size;
       final palette = CalendarPalette.of(context);
+      _morphKeepFade.value = 0;
       _startMorphGhost(
         finalRect: monthRect,
         startRect: cardRect,
@@ -459,20 +482,26 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
       return;
     }
     final monthRect = monthBox.localToGlobal(Offset.zero) & monthBox.size;
+    // 一段做完：锁住源面板（月页）+ tab 瞬跳 + 目标面板隐形。源面板被
+    // _morphKeepPane 钉在活动位，本帧外观与点击前完全一致；年页同帧完成
+    // 布局（opacity=0 不绘制），post-frame 就能量到卡片矩形。
+    // _reload 也必须在这里发：延后到转场期间会让它的整页重建落在动画帧里。
     setState(() {
       _tab = 0;
       _tabTo = 0;
-      // 原型 tabInstant：瞬跳落位（理由同 _morphToMonth）。
       _tabSpring.jump(0);
       _morphing = true;
+      _morphKeepPane = 1;
+      _morphKeepFade.value = 1.0;
       _morphFadePane = 0;
       _paneFade.value = 0;
-      _staggerTarget = _visibleMonth.month - 1;
       if (_year != _visibleMonth.year) {
         _year = _visibleMonth.year;
       }
     });
     unawaited(_reload());
+
+    // 量卡片矩形并插入 ghost；源面板淡出与 ghost 插入必须同帧。
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_morphing) return;
       final cardKey = _yearCardKeys[_visibleMonth.month - 1];
@@ -480,6 +509,8 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
       if (cardBox is! RenderBox || !cardBox.hasSize) {
         setState(() {
           _morphing = false;
+          _morphKeepPane = -1;
+          _morphKeepFade.value = 1.0;
           _morphFadePane = -1;
           _paneFade.value = 1.0;
         });
@@ -487,6 +518,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
       }
       final cardRect = cardBox.localToGlobal(Offset.zero) & cardBox.size;
       final palette = CalendarPalette.of(context);
+      _morphKeepFade.value = 0;
       _startMorphGhost(
         finalRect: monthRect,
         startRect: cardRect,
@@ -646,6 +678,8 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
       if (!mounted) return;
       setState(() {
         _morphing = false;
+        _morphKeepPane = -1;
+        _morphKeepFade.value = 1.0;
         _morphFadePane = -1;
         _paneFade.value = 1.0;
       });
@@ -715,7 +749,10 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
   /* ═══════════ 收展 ═══════════ */
 
   void _onCollapseDrive(double raw) {
-    _collapseSpring.stop();
+    // 必须把值同步进 controller：to() 用 _controller.value 作弹簧起点，
+    // 只 stop 不 jump 会让松手后的弹簧从「拖拽开始前的旧值」出发——
+    // 松手瞬间先跳回旧值再完整播一遍，视觉上就是两次收展。
+    _collapseSpring.jump(raw);
     _collapse.value = raw;
   }
 
@@ -991,7 +1028,13 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
                                 children: [
                                   for (var i = 0; i < 5; i++)
                                     Transform.translate(
-                                      offset: Offset((i - tc) * w, 0),
+                                      // morph 期间源面板钉在活动位（offset 0），
+                                      // 不被 tab 瞬跳平移出屏；否则 ghost 插入前
+                                      // 会有一帧全屏空白。
+                                      offset: Offset(
+                                        i == _morphKeepPane ? 0 : (i - tc) * w,
+                                        0,
+                                      ),
                                       child: SizedBox(
                                         width: w,
                                         height: constraints.maxHeight,
@@ -1040,6 +1083,15 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
   /// [pane] 是 build 期缓存的 Widget 实例：逐帧只重建本方法里的
   /// Transform/Opacity（3~4 个 widget），面板内容一次都不 rebuild。
   Widget _paneLayer(int i, double t, double w, Widget pane) {
+    // morph 期间源面板原样保留在活动位（不受 tab 距离的缩放/淡出影响），
+    // 淡出交给 _morphKeepFade——不 setState，避免整页 rebuild。
+    if (i == _morphKeepPane) {
+      return ValueListenableBuilder<double>(
+        valueListenable: _morphKeepFade,
+        builder: (context, fade, child) => Opacity(opacity: fade, child: child),
+        child: pane,
+      );
+    }
     final dRaw = (i - t).abs();
     if (dRaw > 1.1) {
       return const SizedBox.expand();
