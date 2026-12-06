@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../profile/native_controller/native_controller_page.dart';
 import 'lab_container.dart';
@@ -8,7 +9,7 @@ import '../profile/banner_crop_page.dart';
 import 'theme_container.dart';
 import '../../core/ui/global/renderers/main.dart';
 import '../../core/ui/global/nav/main.dart';
-import '../profile/character_profile_page.dart';
+import '../profile/easter_egg_menu_sheet.dart';
 import '../../core/ui/global/notification/main.dart';
 
 /// App 级 banner 路径缓存。
@@ -75,47 +76,15 @@ class _ProfilePageState extends State<ProfilePage> {
 
     if (_tapCount >= 5) {
       _tapCount = 0;
-      _showEasterEggDialog();
+      _showEasterEggMenu();
     }
   }
   // ---------- /底部小字连点彩蛋 ----------
 
-  void _showEasterEggDialog() {
-    showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        icon: Icon(Icons.auto_awesome, size: 40),
-        title: const Text('🎉 发现彩蛋！'),
-        content: Text('人物小谱已经解锁，要不要进去看看？'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('下次再说'),
-          ),
-          OutlinedButton(
-            onPressed: () {
-              Navigator.pop(context);
-              Navigator.push(
-                this.context,
-                MaterialPageRoute(
-                  builder: (context) => const CharacterProfilePage(),
-                ),
-              );
-            },
-            style: OutlinedButton.styleFrom(
-              foregroundColor: Theme.of(context).colorScheme.primary,
-              side: BorderSide(
-                color: Theme.of(context)
-                    .colorScheme
-                    .primary
-                    .withValues(alpha: 0.5),
-              ),
-            ),
-            child: const Text('去看看'),
-          ),
-        ],
-      ),
-    );
+  /// 彩蛋入口与设置页页头共用同一张 FR 风格菜单（见 easter_egg_menu_sheet）。
+  void _showEasterEggMenu() {
+    HapticFeedback.mediumImpact();
+    showEasterEggMenuSheet(context);
   }
 
   @override

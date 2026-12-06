@@ -13,11 +13,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/nav/nav_catalog.dart';
 import '../../core/nav/nav_pins_notifier.dart';
 import '../../core/theme/state/theme_provider.dart';
+import '../../core/ui/brand/fr_brand_lockup.dart';
 import '../../core/ui/brand/fr_wordmark.dart';
-import '../../core/ui/brand/pea_pod_art.dart';
 import '../../core/ui/brand/pea_pod_palette.dart';
 import '../../core/ui/global/nav/main.dart';
 import '../containers/theme_container.dart';
+import '../profile/easter_egg_menu_sheet.dart';
 import 'const_settings.dart';
 import 'pin_editor_sheet.dart';
 import 'pinned_grid.dart';
@@ -36,6 +37,30 @@ class _AppSettingsPageState extends ConsumerState<AppSettingsPage> {
   /// 「第四颗豆」句点的联动入口：豆荚 onPlay 时经它调 play()。
   /// 挂在页面 State 上，主题切换重建 _Header 也不会丢句点的动画状态。
   final GlobalKey<FrWordmarkState> _brandBeanKey = GlobalKey();
+
+  // ---------- 页头品牌 lockup 连点彩蛋 ----------
+  int _brandTapCount = 0;
+  DateTime? _lastBrandTap;
+
+  /// 连点页头 fr 图标 5 次唤起彩蛋菜单；相邻两点超过 2 秒重新计数。
+  void _onBrandTap() {
+    final now = DateTime.now();
+    if (_lastBrandTap == null ||
+        now.difference(_lastBrandTap!) > kSettingsEasterEggTapWindow) {
+      _brandTapCount = 1;
+    } else {
+      _brandTapCount++;
+    }
+    _lastBrandTap = now;
+
+    if (_brandTapCount >= kSettingsEasterEggTapCount) {
+      _brandTapCount = 0;
+      _lastBrandTap = null;
+      HapticFeedback.mediumImpact();
+      showEasterEggMenuSheet(context);
+    }
+  }
+  // ---------- /页头品牌 lockup 连点彩蛋 ----------
 
   @override
   Widget build(BuildContext context) {
@@ -69,6 +94,7 @@ class _AppSettingsPageState extends ConsumerState<AppSettingsPage> {
               children: [
                 _Header(
                   onManage: () => showPinEditorSheet(context),
+                  onBrandTap: _onBrandTap,
                   themeMode: themeMode,
                   beanKey: _brandBeanKey,
                 ),
@@ -191,11 +217,13 @@ class _TrashFab extends StatelessWidget {
 class _Header extends StatelessWidget {
   const _Header({
     required this.onManage,
+    required this.onBrandTap,
     required this.themeMode,
     required this.beanKey,
   });
 
   final VoidCallback onManage;
+  final VoidCallback onBrandTap;
   final AppThemeMode themeMode;
   final GlobalKey<FrWordmarkState> beanKey;
 
@@ -203,46 +231,27 @@ class _Header extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final palette = PeaPodPalette.of(themeMode);
-    // 画布 = 内容 26dp / 内容占比；画布左侧自带 23.66% 透明留白（设计稿把豆荚
-    // 摆在偏左上，让斜向图形的视觉重心落在画布中心），左补偿让可见左沿对齐
-    // 页面 16dp 边距。
-    final artSize = kSettingsBrandContentSize / PeaPodArt.contentRatio;
-    // 字标补偿：豆荚水平可见右沿只到画布 70.4%（右侧透明 29.57%，斜向图形的
-    // 水平宽比对角线口径窄），叠加左补偿位移后净透明 ≈ 53.23%。字标左移这段
-    // 再留 gap 才是墨迹级可见间距——用 SizedBox 留 gap 会被透明区撑到 ~27dp。
-    final wordmarkShift = -(artSize *
-        (PeaPodArt.contentLeftInsetRatio + PeaPodArt.contentRightInsetRatio) -
-        kSettingsWordmarkGap);
     return Row(
       children: [
         // 品牌 lockup 取代「设置」二字：豆荚做标志、「fr」做字标、豆色句点收尾。
         // 默认静止；点豆荚播一轮 Q 弹，句点经 onPlay 同步跳出回落。
         // 语义仍标为「设置」—— 页面不写字，屏幕阅读器与自动化测试对页面的
-        // 认知不应跟着丢掉。
+        // 认知不应跟着丢掉。Listener 统计品牌区连点，不抢豆荚自己的点按手势。
         Semantics(
           label: '设置',
           button: true,
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Transform.translate(
-                offset: Offset(-artSize * PeaPodArt.contentLeftInsetRatio, 0),
-                child: PeaPodArt(
-                  key: kSettingsBrandArtKey,
-                  palette: palette,
-                  size: artSize,
-                  onPlay: () => beanKey.currentState?.play(),
-                ),
-              ),
-              Transform.translate(
-                offset: Offset(wordmarkShift, 0),
-                child: FrWordmark(
-                  key: beanKey,
-                  beanColor: palette.dots.first,
-                  fontSize: kSettingsWordmarkSize,
-                ),
-              ),
-            ],
+          child: Listener(
+            behavior: HitTestBehavior.translucent,
+            onPointerDown: (_) => onBrandTap(),
+            child: FrBrandLockup(
+              palette: palette,
+              contentSize: kSettingsBrandContentSize,
+              wordmarkSize: kSettingsWordmarkSize,
+              wordmarkGap: kSettingsWordmarkGap,
+              artKey: kSettingsBrandArtKey,
+              wordmarkKey: beanKey,
+              onPlay: () => beanKey.currentState?.play(),
+            ),
           ),
         ),
         const Spacer(),

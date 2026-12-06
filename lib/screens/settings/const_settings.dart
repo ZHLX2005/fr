@@ -78,6 +78,13 @@ const double kSettingsWordmarkGap = 10.0;
 /// 页头品牌图形的 key（widget 测试用它定位 / 点按）。
 const Key kSettingsBrandArtKey = Key('settings-brand-peapod');
 
+// ── 彩蛋手势（页头 fr 品牌 lockup 连点） ───────────────────────
+/// 触发彩蛋菜单所需的连点数。
+const int kSettingsEasterEggTapCount = 5;
+
+/// 相邻两点的最大间隔；超过即重新计数（与 ProfilePage 底部小字彩蛋同口径）。
+const Duration kSettingsEasterEggTapWindow = Duration(seconds: 2);
+
 // ── 钉选管理弹窗 ────────────────────────────────────────────────
 const double kSettingsSheetRadius = 28.0;
 const double kSettingsSheetBarrierAlpha = 0.28;

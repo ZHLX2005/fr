@@ -17,16 +17,23 @@ class CharacterProfilePage extends StatefulWidget {
 
 class _CharacterProfilePageState extends State<CharacterProfilePage> {
   late final Future<CharacterProfileData> _profileFuture = _loadProfile();
-  late final rive.FileLoader _douziFileLoader = rive.FileLoader.fromAsset(
-    'assets/rive/douzi.riv',
-    riveFactory: rive.Factory.flutter,
-  );
+
+  /// 延迟到真正绘制 Rive 面板时才创建；`dispose()` 不得反向触发创建
+  /// （否则页面未加载完就被关闭时，会在 dispose 里去加载原生库）。
+  rive.FileLoader? _douziFileLoader;
+
+  rive.FileLoader get _douziLoader =>
+      _douziFileLoader ??= rive.FileLoader.fromAsset(
+        'assets/rive/douzi.riv',
+        riveFactory: rive.Factory.flutter,
+      );
+
   _ProfileSection _activeSection = _ProfileSection.character;
   final PageController _pageController = PageController();
 
   @override
   void dispose() {
-    _douziFileLoader.dispose();
+    _douziFileLoader?.dispose();
     _pageController.dispose();
     super.dispose();
   }
@@ -118,7 +125,7 @@ class _CharacterProfilePageState extends State<CharacterProfilePage> {
                     children: [
                       _CharacterDetailPanel(
                         profile: profile,
-                        fileLoader: _douziFileLoader,
+                        fileLoader: _douziLoader,
                         hexagonItems: hexagonItems,
                       ),
                       _StoryDetailPanel(
