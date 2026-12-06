@@ -170,7 +170,7 @@ void main() {
 
   testWidgets('FAB 新建：表单提交后有 toast 反馈', (tester) async {
     final repo = await _pump(tester);
-    await tester.tap(find.text('新建任务'));
+    await tester.tap(find.byKey(const ValueKey('calendar.fab.add')));
     await tester.pumpAndSettle();
 
     final sheetField = find

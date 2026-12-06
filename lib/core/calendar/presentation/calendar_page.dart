@@ -1823,13 +1823,13 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
           ),
           const SizedBox(height: 12),
           _CalendarFab(
+            key: const ValueKey('calendar.fab.add'),
             size: 52,
             color: palette.accent,
             shadowBlur: 14,
             shadowOffsetY: 6,
             onTap: _addTask,
-            label: '新建任务',
-            child: Icon(Icons.add, size: 24, color: palette.onAccent),
+            child: Icon(Icons.add, size: 26, color: palette.onAccent),
           ),
         ],
       ),
@@ -1957,11 +1957,11 @@ class _CollapseAction extends StatelessWidget {
 /// FAB 通用壳：按压缩放 .92（原型）+ 阴影随按压收缩，抬手回弹。
 class _CalendarFab extends StatefulWidget {
   const _CalendarFab({
+    super.key,
     required this.size,
     required this.color,
     required this.onTap,
     required this.child,
-    this.label,
     this.border,
     this.shadowBlur = 14,
     this.shadowOffsetY = 6,
@@ -1974,9 +1974,6 @@ class _CalendarFab extends StatefulWidget {
   final double shadowOffsetY;
   final VoidCallback onTap;
   final Widget child;
-
-  /// 右侧文案；给了就渲染成胶囊（extended FAB），否则保持圆形。
-  final String? label;
 
   @override
   State<_CalendarFab> createState() => _CalendarFabState();
@@ -1998,21 +1995,12 @@ class _CalendarFabState extends State<_CalendarFab> {
         duration: const Duration(milliseconds: 180),
         curve: Curves.easeOutBack,
         child: Container(
-          constraints: BoxConstraints(
-            minWidth: widget.size,
-            minHeight: widget.size,
-          ),
+          width: widget.size,
           height: widget.size,
-          padding: widget.label == null
-              ? null
-              : const EdgeInsets.symmetric(horizontal: 16),
           alignment: Alignment.center,
           decoration: BoxDecoration(
             color: widget.color,
-            shape: widget.label == null ? BoxShape.circle : BoxShape.rectangle,
-            borderRadius: widget.label == null
-                ? null
-                : BorderRadius.circular(widget.size / 2),
+            shape: BoxShape.circle,
             border: widget.border,
             boxShadow: [
               BoxShadow(
@@ -2027,24 +2015,7 @@ class _CalendarFabState extends State<_CalendarFab> {
               ),
             ],
           ),
-          child: widget.label == null
-              ? widget.child
-              : Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    widget.child,
-                    const SizedBox(width: 6),
-                    Text(
-                      widget.label!,
-                      style: TextStyle(
-                        fontSize: 14,
-                        height: 1.1,
-                        fontWeight: FontWeight.w600,
-                        color: CalendarPalette.of(context).onAccent,
-                      ),
-                    ),
-                  ],
-                ),
+          child: widget.child,
         ),
       ),
     );
