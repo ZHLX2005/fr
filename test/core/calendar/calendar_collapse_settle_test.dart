@@ -75,6 +75,7 @@ class _HostState extends State<_Host> with TickerProviderStateMixin {
       onSelect: (_) {},
       onToggleTask: (_) {},
       onDeleteTask: (_) {},
+      onAddTask: () {},
       onQuickAdd: (_) {},
     );
   }
@@ -95,7 +96,9 @@ Future<_HostState> _pumpHost(
         colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF6B7F82)),
         useMaterial3: true,
       ),
-      home: Scaffold(body: _Host(collapse: collapse, events: events)),
+      home: Scaffold(
+        body: _Host(collapse: collapse, events: events),
+      ),
     ),
   );
   await tester.pumpAndSettle();
@@ -103,9 +106,7 @@ Future<_HostState> _pumpHost(
 }
 
 void main() {
-  testWidgets('松手瞬间弹簧起点必须等于松手时的视觉值（不得跳回旧值）', (
-    tester,
-  ) async {
+  testWidgets('松手瞬间弹簧起点必须等于松手时的视觉值（不得跳回旧值）', (tester) async {
     final collapse = ValueNotifier<double>(0);
     final events = <String>[];
     await _pumpHost(tester, collapse, events);

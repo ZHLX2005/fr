@@ -233,6 +233,32 @@ void main() {
     );
   });
 
+  testWidgets('切页签不重建面板子树（复用手势/滚动状态）', (tester) async {
+    await _pumpCalendar(tester, initialTab: 1);
+    final before = tester.widget<CalendarMonthPane>(
+      find.byType(CalendarMonthPane),
+    );
+
+    await tester.tap(
+      find.descendant(
+        of: find.byType(CalendarCapsuleNav),
+        matching: find.text('周'),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final after = tester.widget<CalendarMonthPane>(
+      find.byType(CalendarMonthPane),
+    );
+    expect(
+      identical(before, after),
+      isTrue,
+      reason:
+          '页签切换只改 tab 状态，不应把月面板 Widget 重建一遍'
+          '（年页 12 卡 × 42 格会拖垮点击那一帧）',
+    );
+  });
+
   testWidgets('月页纵向拖拽收成单周行：页签仍停在月', (tester) async {
     await _pumpCalendar(tester, initialTab: 1);
 
@@ -511,6 +537,14 @@ void main() {
 
     final task = (await repo.tasksOnDay(DateTime.now())).first;
     expect(task.completed, true);
-    expect(find.byIcon(Icons.check), findsOneWidget);
+    // 五个面板常驻树中（离屏面板透明度 0 但仍挂载），全局 find 会同时
+    // 命中日程页的同一任务；按组件作用域收窄。
+    expect(
+      find.descendant(
+        of: find.byType(CalendarMonthPane),
+        matching: find.byIcon(Icons.check),
+      ),
+      findsOneWidget,
+    );
   });
 }

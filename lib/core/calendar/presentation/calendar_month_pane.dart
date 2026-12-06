@@ -32,6 +32,7 @@ class CalendarMonthPane extends StatefulWidget {
     required this.onSelect,
     required this.onToggleTask,
     required this.onDeleteTask,
+    required this.onAddTask,
     required this.onQuickAdd,
     this.onRetryStorage,
     this.gridAreaKey,
@@ -58,6 +59,9 @@ class CalendarMonthPane extends StatefulWidget {
   final ValueChanged<DateTime> onSelect;
   final ValueChanged<CalendarTask> onToggleTask;
   final ValueChanged<CalendarTask> onDeleteTask;
+
+  /// 打开完整新建表单（标题 / 日期 / 时间 / 全天 / 备注）。
+  final VoidCallback onAddTask;
 
   /// 日面板底部「快速添加到 X月X日」：只提交标题，时间由页面侧排布。
   final ValueChanged<String> onQuickAdd;
@@ -106,7 +110,8 @@ class _CalendarMonthPaneState extends State<CalendarMonthPane>
   /// 拖拽换算基准：手势开始时锁定，拖拽期间不随行数弹簧漂移——
   /// 否则翻月后行数还在过渡时拖收展，手指位移对应的收展量会跟着变，
   /// 跟手关系被破坏。
-  double get _range => math.max(1.0, _rows * widget.rowHeight - widget.rowHeight);
+  double get _range =>
+      math.max(1.0, _rows * widget.rowHeight - widget.rowHeight);
 
   int _rowsFor(DateTime month) {
     final first = DateTime(month.year, month.month, 1);
@@ -311,12 +316,27 @@ class _CalendarMonthPaneState extends State<CalendarMonthPane>
         // 任务列表与快速添加输入框一起重录。
         final panel = RepaintBoundary(child: _buildDayPanel(context));
         if (!wide) {
+          // 键盘弹起时把整块高度让给日面板。月历卡片是固定高度，硬留在
+          // 上面会把日面板挤到几十像素（实测溢出 59px），快速添加输入框
+          // 被裁到可视区外——用户看到的就是「点一下，输入框不见了」。
+          // 面板本身用 Key 钉住，进出键盘模式不重建、不丢焦点。
+          //
+          // 键盘高度取 View.viewInsets（原始平台值）：Scaffold 在
+          // resizeToAvoidBottomInset=true 时会把 body 的 MediaQuery
+          // .viewInsets 清零，按 MediaQuery 判断永远读不到键盘。
+          MediaQuery.viewInsetsOf(context); // 订阅开合
+          final view = View.of(context);
+          final keyboard = view.viewInsets.bottom / view.devicePixelRatio;
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              card,
-              const SizedBox(height: 14),
-              Expanded(child: panel),
+              if (keyboard == 0)
+                KeyedSubtree(
+                  key: const ValueKey('calendar.monthCard'),
+                  child: card,
+                ),
+              if (keyboard == 0) const SizedBox(height: 14),
+              Expanded(key: const ValueKey('calendar.panel'), child: panel),
             ],
           );
         }
@@ -553,6 +573,7 @@ class _CalendarMonthPaneState extends State<CalendarMonthPane>
               selectedDate: selected,
               tasks: widget.tasks,
               palette: widget.palette,
+              onAdd: widget.onAddTask,
             ),
           ),
           if (lunarLabel.isNotEmpty)
@@ -603,7 +624,16 @@ class _CalendarMonthPaneState extends State<CalendarMonthPane>
   }
 
   static const List<String> _kCnDigits = [
-    '〇', '一', '二', '三', '四', '五', '六', '七', '八', '九',
+    '〇',
+    '一',
+    '二',
+    '三',
+    '四',
+    '五',
+    '六',
+    '七',
+    '八',
+    '九',
   ];
 
   /// 农历年份用汉字数字（原型 `yearCn`：二零二六）。
@@ -836,12 +866,8 @@ class _PanelScrollState extends State<_PanelScroll>
                   // snapToEnd 压住（末段微颤 17f → 4f）。
                   ValueListenableBuilder<double>(
                     valueListenable: _offN,
-                    builder: (context, off, child) => Positioned(
-                      left: 0,
-                      right: 0,
-                      top: -off,
-                      child: child!,
-                    ),
+                    builder: (context, off, child) =>
+                        Positioned(left: 0, right: 0, top: -off, child: child!),
                     child: KeyedSubtree(
                       key: _contentKey,
                       child: ConstrainedBox(
@@ -932,13 +958,17 @@ class _CalendarMonthGridContentState extends State<CalendarMonthGridContent>
     final first = DateTime(widget.month.year, widget.month.month, 1);
     final start = calendarWeekStart(first, mondayFirst: widget.mondayFirst);
     final offset = first.difference(start).inDays;
-    return ((offset + calendarDaysInMonth(widget.month.year, widget.month.month)) /
+    return ((offset +
+                calendarDaysInMonth(widget.month.year, widget.month.month)) /
             7)
         .ceil();
   }
 
   int get _selWeek {
-    final start = calendarWeekStart(widget.month, mondayFirst: widget.mondayFirst);
+    final start = calendarWeekStart(
+      widget.month,
+      mondayFirst: widget.mondayFirst,
+    );
     final offset = widget.selectedDate.difference(start).inDays;
     return (offset ~/ 7).clamp(0, _rows - 1);
   }
@@ -1223,11 +1253,15 @@ class _TaskPanelHeader extends StatelessWidget {
     required this.selectedDate,
     required this.tasks,
     required this.palette,
+    required this.onAdd,
   });
 
   final DateTime selectedDate;
   final List<CalendarTask> tasks;
   final CalendarPalette palette;
+
+  /// 打开完整新建表单：比底部快速添加更显眼的「＋」入口。
+  final VoidCallback onAdd;
 
   @override
   Widget build(BuildContext context) {
@@ -1260,7 +1294,60 @@ class _TaskPanelHeader extends StatelessWidget {
               '${tasks.length} 项 · 已完成 $done',
               style: TextStyle(fontSize: 11, color: palette.textSecondary),
             ),
+          const SizedBox(width: 8),
+          _AddTaskButton(palette: palette, onTap: onAdd),
         ],
+      ),
+    );
+  }
+}
+
+/// 日面板头部的「＋」：实心强调色圆钮，是新增任务最显眼的入口。
+class _AddTaskButton extends StatefulWidget {
+  const _AddTaskButton({required this.palette, required this.onTap});
+
+  final CalendarPalette palette;
+  final VoidCallback onTap;
+
+  @override
+  State<_AddTaskButton> createState() => _AddTaskButtonState();
+}
+
+class _AddTaskButtonState extends State<_AddTaskButton> {
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: '新建任务',
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTapDown: (_) => setState(() => _pressed = true),
+        onTapUp: (_) => setState(() => _pressed = false),
+        onTapCancel: () => setState(() => _pressed = false),
+        onTap: widget.onTap,
+        child: AnimatedScale(
+          scale: _pressed ? 0.9 : 1,
+          duration: const Duration(milliseconds: 130),
+          curve: Curves.easeOutBack,
+          child: Container(
+            width: 30,
+            height: 30,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: widget.palette.accent,
+              shape: BoxShape.circle,
+              boxShadow: [
+                BoxShadow(
+                  color: widget.palette.shadow,
+                  blurRadius: 6,
+                  offset: const Offset(0, 2),
+                ),
+              ],
+            ),
+            child: Icon(Icons.add, size: 19, color: widget.palette.onAccent),
+          ),
+        ),
       ),
     );
   }
@@ -1313,14 +1400,15 @@ class _CalendarQuickAddState extends State<_CalendarQuickAdd> {
     final value = _controller.text.trim();
     if (value.isEmpty || !widget.enabled) return;
     _controller.clear();
-    _focus.unfocus();
+    // 不清焦点：连续录入时输入框不消失、键盘不收起；新任务会立即出现在
+    // 上方列表里，配合 toast 让「已添加」这件事看得见。
     widget.onSubmit(value);
   }
 
   @override
   Widget build(BuildContext context) {
     final p = widget.palette;
-    final hint = '＋ 快速添加到 ${widget.date.month}月${widget.date.day}日';
+    final hint = '添加任务到 ${widget.date.month}月${widget.date.day}日…';
     return Padding(
       padding: const EdgeInsets.only(top: 8),
       child: Container(
@@ -1331,30 +1419,118 @@ class _CalendarQuickAddState extends State<_CalendarQuickAdd> {
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 180),
           decoration: BoxDecoration(
-            color: _focused ? p.surfaceAlt : Colors.transparent,
-            borderRadius: BorderRadius.circular(11),
+            // 淡强调底色 + 强调描边：比原先的透明虚线框显眼得多，
+            // 但仍是「快速录入」而不是抢走整块面板的主按钮。
+            color: _focused
+                ? p.surfaceAlt
+                : p.accentSoft.withValues(alpha: 0.22),
+            borderRadius: BorderRadius.circular(13),
             border: Border.all(
-              color: _focused ? p.accent : p.divider,
+              color: _focused ? p.accent : p.accent.withValues(alpha: 0.30),
               width: _focused ? 1.2 : 1,
             ),
           ),
-          padding: const EdgeInsets.symmetric(horizontal: 11),
-          child: TextField(
-            controller: _controller,
-            focusNode: _focus,
-            enabled: widget.enabled,
-            textInputAction: TextInputAction.done,
-            onSubmitted: (_) => _submit(),
-            style: TextStyle(fontSize: 12.5, color: p.textPrimary),
-            cursorColor: p.accent,
-            cursorHeight: 15,
-            decoration: InputDecoration(
-              isDense: true,
-              border: InputBorder.none,
-              contentPadding: const EdgeInsets.symmetric(vertical: 9),
-              hintText: hint,
-              hintStyle: TextStyle(fontSize: 12.5, color: p.textSecondary),
-            ),
+          padding: const EdgeInsets.only(left: 11, right: 5),
+          child: Row(
+            children: [
+              Icon(
+                Icons.edit_calendar_outlined,
+                size: 16,
+                color: p.accent.withValues(alpha: widget.enabled ? 1 : 0.4),
+              ),
+              const SizedBox(width: 7),
+              Expanded(
+                child: TextField(
+                  controller: _controller,
+                  focusNode: _focus,
+                  enabled: widget.enabled,
+                  textInputAction: TextInputAction.done,
+                  onSubmitted: (_) => _submit(),
+                  style: TextStyle(fontSize: 13, color: p.textPrimary),
+                  cursorColor: p.accent,
+                  cursorHeight: 16,
+                  decoration: InputDecoration(
+                    isDense: true,
+                    border: InputBorder.none,
+                    contentPadding: const EdgeInsets.symmetric(vertical: 10),
+                    hintText: hint,
+                    hintStyle: TextStyle(
+                      fontSize: 13,
+                      color: p.textSecondary.withValues(alpha: 0.9),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 4),
+              ValueListenableBuilder<TextEditingValue>(
+                valueListenable: _controller,
+                builder: (context, value, _) {
+                  final canSubmit =
+                      widget.enabled && value.text.trim().isNotEmpty;
+                  return _QuickAddButton(
+                    palette: p,
+                    enabled: canSubmit,
+                    onTap: _submit,
+                  );
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 快速添加右侧的圆形提交键：有内容才点亮，避免「点了没反应」。
+class _QuickAddButton extends StatefulWidget {
+  const _QuickAddButton({
+    required this.palette,
+    required this.enabled,
+    required this.onTap,
+  });
+
+  final CalendarPalette palette;
+  final bool enabled;
+  final VoidCallback onTap;
+
+  @override
+  State<_QuickAddButton> createState() => _QuickAddButtonState();
+}
+
+class _QuickAddButtonState extends State<_QuickAddButton> {
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTapDown: widget.enabled ? (_) => setState(() => _pressed = true) : null,
+      onTapUp: widget.enabled ? (_) => setState(() => _pressed = false) : null,
+      onTapCancel: widget.enabled
+          ? () => setState(() => _pressed = false)
+          : null,
+      onTap: widget.enabled ? widget.onTap : null,
+      child: AnimatedScale(
+        scale: _pressed ? 0.9 : 1,
+        duration: const Duration(milliseconds: 120),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 150),
+          width: 34,
+          height: 34,
+          decoration: BoxDecoration(
+            color: widget.enabled
+                ? p.accent
+                : p.divider.withValues(alpha: 0.55),
+            shape: BoxShape.circle,
+          ),
+          child: Icon(
+            Icons.add,
+            size: 19,
+            color: widget.enabled
+                ? p.onAccent
+                : p.textSecondary.withValues(alpha: 0.6),
           ),
         ),
       ),

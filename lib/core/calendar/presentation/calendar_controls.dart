@@ -52,9 +52,7 @@ class _CalendarIconButtonState extends State<CalendarIconButton> {
           width: widget.size,
           height: widget.size,
           decoration: BoxDecoration(
-            color: _pressed
-                ? widget.palette.accentSoft
-                : Colors.transparent,
+            color: _pressed ? widget.palette.accentSoft : Colors.transparent,
             borderRadius: BorderRadius.circular(widget.radius),
           ),
           child: Transform.rotate(
@@ -222,7 +220,12 @@ class CalendarToast {
         return Positioned(
           left: 24,
           right: 24,
-          bottom: MediaQuery.of(context).padding.bottom + 96,
+          // 键盘弹起时把 toast 抬到键盘上方：快速添加是「回车即存」，
+          // 此时键盘仍在，贴底的 toast 会被键盘整个盖住。
+          bottom:
+              MediaQuery.of(context).viewInsets.bottom +
+              MediaQuery.of(context).padding.bottom +
+              96,
           child: IgnorePointer(
             child: TweenAnimationBuilder<double>(
               tween: Tween(begin: 0, end: 1),
@@ -238,8 +241,10 @@ class CalendarToast {
                 );
               },
               child: Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 11,
+                ),
                 decoration: BoxDecoration(
                   color: palette.textPrimary.withValues(alpha: 0.9),
                   borderRadius: BorderRadius.circular(14),

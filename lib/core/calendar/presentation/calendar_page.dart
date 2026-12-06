@@ -41,6 +41,7 @@ class CalendarPage extends ConsumerStatefulWidget {
     super.key,
     this.initialTab = 1,
     this.initialCollapsed = false,
+    this.bottomBarReserve = 0,
   });
 
   /// 初始页签（0 年 / 1 月 / 2 周 / 3 日 / 4 日程）。
@@ -48,6 +49,14 @@ class CalendarPage extends ConsumerStatefulWidget {
 
   /// 初始月面板是否收成单周（深链/调试直达 `?collapsed=1`）。
   final bool initialCollapsed;
+
+  /// 宿主浮层底栏（QuickNavBottomBar）的占位高度。
+  ///
+  /// 钉在快捷底栏时页面是壳根页，底栏以 Stack 浮层盖在页面上；内容若铺到
+  /// 屏幕底，日面板的「快速添加」会藏在底栏下面（看起来点了没反应、甚至
+  /// 点到的是底栏按钮）。由宿主传入后整页内容收在底栏之上。独立路由
+  /// （Debug harness / Lab push）没有底栏，传 0。
+  final double bottomBarReserve;
 
   @override
   ConsumerState<CalendarPage> createState() => _CalendarPageState();
@@ -61,8 +70,6 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
   final DateTime _today = calendarDateOnly(DateTime.now());
 
   int _tab = 1; // 0 年 1 月 2 周 3 日 4 日程
-  /// 弹簧正在去往的页签（与 [_tab] 同值时表示已落定）。
-  int _tabTo = 1;
   final ValueNotifier<double> _tabT = ValueNotifier<double>(1);
   final ValueNotifier<double> _tabV = ValueNotifier<double>(0);
   late final CalendarSpring _tabSpring;
@@ -85,6 +92,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
   bool _mondayFirst = true;
 
   bool _loading = true;
+
   /// 首轮数据是否已到（之后 reload 不再显示转圈）。
   bool _loadedOnce = false;
   List<CalendarTask> _selectedDayTasks = const [];
@@ -131,7 +139,6 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
   void initState() {
     super.initState();
     _tab = widget.initialTab.clamp(0, 4);
-    _tabTo = _tab;
     _tabSpring = CalendarSpring(
       vsync: this,
       description: kCalendarTabSpring,
@@ -335,13 +342,26 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
         }
       }
       if (!mounted || token != _loadToken) return;
+      // morph 进行中：只把数据写进字段，不触发整页 rebuild。780ms 的
+      // 容器变换里任何一次 setState 都会重铺被钉住的源面板（年页 12 卡
+      // × 42 格）与目标面板，落在动画帧上就是一次可感知的卡顿。数据在
+      // morph 收尾的那次 setState 里一起生效。
+      if (_morphing) {
+        _applyLoaded(
+          selected: selected,
+          marked: marked,
+          week: week,
+          agenda: agenda,
+        );
+        return;
+      }
       setState(() {
-        _selectedDayTasks = selected;
-        _markedDates = marked;
-        _weekTasks = week;
-        _agendaGroups = agenda;
-        _loading = false;
-        _loadedOnce = true;
+        _applyLoaded(
+          selected: selected,
+          marked: marked,
+          week: week,
+          agenda: agenda,
+        );
       });
     } catch (error, stack) {
       debugPrint('[calendar] 加载任务失败: $error');
@@ -358,6 +378,22 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
     }
   }
 
+  void _applyLoaded({
+    required List<CalendarTask> selected,
+    required Set<String> marked,
+    required List<List<CalendarTask>> week,
+    required List<MapEntry<DateTime, List<CalendarTask>>> agenda,
+  }) {
+    _selectedDayTasks = selected;
+    _markedDates = marked;
+    _weekTasks = week;
+    _agendaGroups = agenda;
+    // morph 期间静默落地时也要收掉 loading：否则首轮加载恰好落在容器变换
+    // 里，转场结束后会永远停在转圈。
+    _loading = false;
+    _loadedOnce = true;
+  }
+
   /* ═══════════ 页签切换 + 深度转场 ═══════════ */
 
   void _setTab(int index) {
@@ -366,7 +402,6 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
       // 页签真值必须随弹簧一起更新：标题文案、胶囊高亮与后续 morph
       // 的方向判定（月⇄年）都读 _tab，只动弹簧会让状态机停在旧页签。
       _tab = index;
-      _tabTo = index;
       _tabSpring.to(index.toDouble());
     });
     // 切页签不改变选中日/可视月，五页签要的数据（选中日任务、月标记、
@@ -414,7 +449,6 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
       );
       _visibleMonth = monthFirst;
       _tab = 1;
-      _tabTo = 1;
       _tabSpring.jump(1);
       _morphing = true;
       _morphKeepPane = 0;
@@ -490,7 +524,6 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
     // _reload 也必须在这里发：延后到转场期间会让它的整页重建落在动画帧里。
     setState(() {
       _tab = 0;
-      _tabTo = 0;
       _tabSpring.jump(0);
       _morphing = true;
       _morphKeepPane = 1;
@@ -595,13 +628,16 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
     // （原型里 paneM/paneY opacity、.year-grid FLIP 与 ghost 同周期播放）。
     curve.addListener(() {
       final t = curve.value;
-      _paneFade.value = expand
+      final targetIn = expand
           ? ((t - 0.32) / 0.5).clamp(0.0, 1.0) // 原型 paneM：0.5 起淡入
           : (t / 0.45).clamp(0.0, 1.0); // 原型 paneY：0.45 内淡入
-      // 源面板跟随转场淡出，不在 ghost 插入那一帧硬切：硬切会让卡片外观、
-      // 周条、抓手、日面板（月→年）或 11 张年卡（年→月）在同一帧全部消失，
-      // 屏幕上只剩 ghost 的裸网格。0.45 内淡完，与目标面板淡入交叠。
-      _morphKeepFade.value = (1 - t / 0.45).clamp(0.0, 1.0);
+      _paneFade.value = targetIn;
+      // 源面板保持不透明，直到目标面板完全盖住它。旧实现让源/目标同时
+      // 做 1→0 与 0→1 的交叉淡变：全屏面板各留一半透明度时背景会从
+      // 中间透出来，整屏先暗后亮——这正是「年月切换闪一下」的来源。
+      // 现在目标面板被排到最上层且不透明，源面板在目标到达 1 的那一帧
+      // 直接撤掉（被完全遮住，视觉无变化）。
+      _morphKeepFade.value = targetIn >= 0.999 ? 0.0 : 1.0;
       if (!expand) {
         // 网格汇聚与 expand 同形：起点变换 → 80% 过冲 → 恒等。
         _yearGridXform.value = _morphMatrix(
@@ -654,10 +690,14 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
                       ),
                       child: Stack(
                         children: [
+                          // RepaintBoundary 必须在 Transform 内部：ghost 内容
+                          // 只光栅化一次，逐帧缩放只改合成矩阵。缺了它，42 个
+                          // 格子的文字会在每个新缩放下重新光栅化并重新对齐
+                          // 像素网格——就是转场里的「文字游动 / 闪烁」。
                           Positioned.fill(
                             child: Opacity(
                               opacity: monthOpacity,
-                              child: monthContent,
+                              child: RepaintBoundary(child: monthContent),
                             ),
                           ),
                           // 原型收缩方向 ghost 只装月历克隆；起点卡片
@@ -666,7 +706,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
                             Positioned.fill(
                               child: Opacity(
                                 opacity: startOpacity,
-                                child: startContent,
+                                child: RepaintBoundary(child: startContent),
                               ),
                             ),
                         ],
@@ -820,7 +860,10 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
 
   /* ═══════════ 任务操作 ═══════════ */
 
-  Future<void> _addTask() => _createTask(_selectedDate);
+  Future<void> _addTask() {
+    HapticFeedback.selectionClick();
+    return _createTask(_selectedDate);
+  }
 
   /// 日面板「快速添加」：只收标题，起止时间按原型推算——
   /// 默认 09:00–10:00；当天已有任务时接在最后一个之后 30 分钟（上限 23:00）。
@@ -839,9 +882,8 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
       ..sort((a, b) => a.start.compareTo(b.start));
     var startMinutes = 9 * 60;
     if (timed.isNotEmpty) {
-      final lastEnd = timed.last.end ?? timed.last.start.add(
-        const Duration(hours: 1),
-      );
+      final lastEnd =
+          timed.last.end ?? timed.last.start.add(const Duration(hours: 1));
       final endMinutes = lastEnd.hour * 60 + lastEnd.minute;
       startMinutes = math.min(23 * 60, math.max(9 * 60, endMinutes + 30));
     }
@@ -908,7 +950,26 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
     if (draft == null || !mounted) return;
     try {
       await _repo!.create(draft);
+      if (!mounted) return;
+      // 表单里改了日期时把视图跟过去：否则任务建在另一天，用户在当前
+      // 选中日看不到任何变化，观感就是「点了添加，任务消失了」。
+      final day = calendarDateOnly(draft.start);
+      setState(() {
+        _selectedDate = day;
+        _visibleMonth = DateTime(day.year, day.month, 1);
+        _year = day.year;
+      });
       await _reload();
+      if (!mounted) return;
+      final hh = draft.start.hour.toString().padLeft(2, '0');
+      final mm = draft.start.minute.toString().padLeft(2, '0');
+      CalendarToast.show(
+        context,
+        draft.allDay
+            ? '已添加 · ${day.month}月${day.day}日 全天'
+            : '已添加 · ${day.month}月${day.day}日 $hh:$mm',
+        CalendarPalette.of(context),
+      );
     } catch (error) {
       if (!mounted) return;
       CalendarToast.show(
@@ -1005,88 +1066,160 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
   @override
   Widget build(BuildContext context) {
     final palette = CalendarPalette.of(context);
-    // 面板在 build 期建一次（只有数据变化才重建），转场逐帧只动
-    // Transform/Opacity；否则每帧要重建两个完整面板（年页 504 个格子）。
+    // 面板按数据签名缓存：切页签只是 tab 状态变化，不算数据变化——若不
+    // 缓存，每点一次页签都会把可达面板（年页 12 卡 × 42 格、周/日时间轴）
+    // 整棵重建一遍，点击那一帧直接掉帧。签名变化（选中日/月份/任务/主题/
+    // 视口…）时才重建。
     final panes = _buildPanes();
+    // 键盘弹起时由 Scaffold 自身压缩 body，这里不再叠加 inset；键盘收起
+    // 时把内容收在「浮层底栏 / 系统手势区」之上（独立路由没有底栏）。
+    //
+    // 用 View.viewInsets（原始平台值）而不是 MediaQuery：Scaffold 在
+    // resizeToAvoidBottomInset=true 时会把 body 的 MediaQuery.viewInsets
+    // 清成 0，子页面因此读不到键盘高度。MediaQuery.viewInsetsOf 只为
+    // 订阅 inset 变化（键盘开合时重建本页）。
+    MediaQuery.viewInsetsOf(context);
+    final view = View.of(context);
+    final keyboard = view.viewInsets.bottom / view.devicePixelRatio;
+    final bottomPad = keyboard > 0
+        ? 0.0
+        : math.max(
+            widget.bottomBarReserve,
+            MediaQuery.paddingOf(context).bottom,
+          );
     return Scaffold(
       backgroundColor: palette.background,
       body: SafeArea(
         bottom: false,
         // 顶栏整宽（原型 `.topbar` 贴窗口左右各 30），内容区单独收在
         // 1280 内居中（原型 `.viewport`）——两者缩进不同，不能共用一个框。
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            _buildTopbar(palette),
-            Expanded(
-              child: Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 1280),
-                  child: SizedBox(
-                    width: double.infinity,
-                    height: double.infinity,
-                    child: ClipRect(
-                      child: ValueListenableBuilder<double>(
-                        valueListenable: _tabT,
-                        builder: (context, t, _) {
-                          return LayoutBuilder(
-                            builder: (context, constraints) {
-                              final w = math.max(1.0, constraints.maxWidth);
-                              final tc = t.clamp(0.0, 4.0);
-                              // 深度层叠：各面板独立 translate((i-tc)*w)。
-                              // 命中区随偏移平移（active 面板 offset=0 恰好占满
-                              // 可视区，相邻面板被自身边界拒绝），不会出现整排
-                              // Row 的溢出或「只有第 0 页可点」的命中黑洞。
-                              return Stack(
-                                clipBehavior: Clip.none,
-                                children: [
-                                  for (var i = 0; i < 5; i++)
-                                    Transform.translate(
-                                      // morph 期间源面板钉在活动位（offset 0），
-                                      // 不被 tab 瞬跳平移出屏；否则 ghost 插入前
-                                      // 会有一帧全屏空白。
-                                      offset: Offset(
-                                        i == _morphKeepPane ? 0 : (i - tc) * w,
-                                        0,
+        child: Padding(
+          padding: EdgeInsets.only(bottom: bottomPad),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _buildTopbar(palette),
+              Expanded(
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 1280),
+                    child: SizedBox(
+                      width: double.infinity,
+                      height: double.infinity,
+                      child: ClipRect(
+                        child: ValueListenableBuilder<double>(
+                          valueListenable: _tabT,
+                          builder: (context, t, _) {
+                            return LayoutBuilder(
+                              builder: (context, constraints) {
+                                final w = math.max(1.0, constraints.maxWidth);
+                                final tc = t.clamp(0.0, 4.0);
+                                // 深度层叠：各面板独立 translate((i-tc)*w)。
+                                // 命中区随偏移平移（active 面板 offset=0 恰好占满
+                                // 可视区，相邻面板被自身边界拒绝），不会出现整排
+                                // Row 的溢出或「只有第 0 页可点」的命中黑洞。
+                                //
+                                // morph 期间重排绘制顺序：目标面板放到最上层，
+                                // 源面板压到最底层且保持不透明——目标面板以
+                                // 不透明背景盖着源面板淡入，中途不会透出背景
+                                // （两页各 50% 叠在背景上会整屏暗一下）。子节点
+                                // 带稳定 Key，换序只改绘制顺序，不重建元素树。
+                                return Stack(
+                                  clipBehavior: Clip.none,
+                                  children: [
+                                    for (final i in _paneOrder())
+                                      Transform.translate(
+                                        key: ValueKey<int>(i),
+                                        // morph 期间源面板钉在活动位（offset 0），
+                                        // 不被 tab 瞬跳平移出屏；否则 ghost 插入前
+                                        // 会有一帧全屏空白。
+                                        offset: Offset(
+                                          i == _morphKeepPane
+                                              ? 0
+                                              : (i - tc) * w,
+                                          0,
+                                        ),
+                                        child: SizedBox(
+                                          width: w,
+                                          height: constraints.maxHeight,
+                                          child: _paneLayer(i, t, w, panes[i]),
+                                        ),
                                       ),
-                                      child: SizedBox(
-                                        width: w,
-                                        height: constraints.maxHeight,
-                                        child: _paneLayer(i, t, w, panes[i]),
-                                      ),
-                                    ),
-                                ],
-                              );
-                            },
-                          );
-                        },
+                                  ],
+                                );
+                              },
+                            );
+                          },
+                        ),
                       ),
                     ),
                   ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
       floatingActionButton: _buildFabs(palette),
     );
   }
 
-  /// 本轮转场可能扫过的面板（含 ±1 邻域）；区间外的面板不构建。
-  bool _paneInReach(int i) {
-    final t0 = _tabT.value;
-    final target = _tabTo.toDouble();
-    return i >= math.min(t0, target) - 1.2 && i <= math.max(t0, target) + 1.2;
+  /// 面板绘制顺序：morph 时源面板沉底、目标面板置顶。
+  List<int> _paneOrder() {
+    if (_morphKeepPane < 0 && _morphFadePane < 0) {
+      return const <int>[0, 1, 2, 3, 4];
+    }
+    final order = <int>[0, 1, 2, 3, 4];
+    if (_morphKeepPane >= 0) {
+      order.remove(_morphKeepPane);
+      order.insert(0, _morphKeepPane);
+    }
+    if (_morphFadePane >= 0) {
+      order.remove(_morphFadePane);
+      order.add(_morphFadePane);
+    }
+    return order;
   }
 
+  List<Widget>? _panesCache;
+  int? _panesCacheSig;
+
   List<Widget> _buildPanes() {
-    return <Widget>[
-      for (var i = 0; i < 5; i++)
-        if (_paneInReach(i))
-          RepaintBoundary(child: _buildPane(i))
-        else
-          const SizedBox.expand(),
+    final size = MediaQuery.sizeOf(context);
+    final sig = Object.hash(
+      _year,
+      _visibleMonth,
+      _selectedDate,
+      _mondayFirst,
+      _showCompleted,
+      identityHashCode(_markedDates),
+      identityHashCode(_selectedDayTasks),
+      identityHashCode(_weekTasks),
+      identityHashCode(_agendaGroups),
+      _loading,
+      _storageError,
+      _repo != null,
+      // CalendarPalette.of 每次都是新对象，不能拿它做签名；取主题的
+      // ColorScheme（ThemeData 不变时实例稳定）代表配色。
+      identityHashCode(Theme.of(context).colorScheme),
+      size.width,
+      size.height,
+      widget.bottomBarReserve,
+    );
+    final cached = _panesCache;
+    if (cached != null && _panesCacheSig == sig) return cached;
+    if (cached != null && _morphing && _morphFadePane >= 0) {
+      // 容器变换启动帧：只重建目标面板。源面板被钉在活动位、数据其实没变，
+      // 若跟着签名一起重建，年页 12 卡 × 42 格会整棵重铺——正好落在动画
+      // 第一帧。其余面板此时在屏外，收尾统一刷新即可。
+      final next = List<Widget>.of(cached);
+      next[_morphFadePane] = RepaintBoundary(child: _buildPane(_morphFadePane));
+      _panesCache = next;
+      return next;
+    }
+    _panesCacheSig = sig;
+    return _panesCache = <Widget>[
+      for (var i = 0; i < 5; i++) RepaintBoundary(child: _buildPane(i)),
     ];
   }
 
@@ -1096,53 +1229,63 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
   ///
   /// [pane] 是 build 期缓存的 Widget 实例：逐帧只重建本方法里的
   /// Transform/Opacity（3~4 个 widget），面板内容一次都不 rebuild。
+  ///
+  /// 结构必须恒定：每页永远是同一条 `Transform → Opacity →
+  /// Transform.scale → pane` 链，逐帧只改数值。任何「按状态返回不同
+  /// 结构」的分支（曾用 `return pane` 省掉透明层）都会让面板子树在转场
+  /// 起止帧被卸载重建——既丢状态，又必然掉一帧。
   Widget _paneLayer(int i, double t, double w, Widget pane) {
-    // morph 期间源面板原样保留在活动位（不受 tab 距离的缩放/淡出影响），
-    // 淡出交给 _morphKeepFade——不 setState，避免整页 rebuild。
-    if (i == _morphKeepPane) {
-      return ValueListenableBuilder<double>(
-        valueListenable: _morphKeepFade,
-        builder: (context, fade, child) => Opacity(opacity: fade, child: child),
-        child: pane,
-      );
-    }
     final dRaw = (i - t).abs();
-    if (dRaw > 1.1) {
-      return const SizedBox.expand();
+    final keeping = i == _morphKeepPane;
+    final fading = i == _morphFadePane;
+
+    final double dx;
+    final double scale;
+    final double baseOpacity;
+    if (keeping || fading) {
+      // morph：源/目标都钉在活动位，透明度交给通知器逐帧驱动。
+      dx = 0;
+      scale = 1;
+      baseOpacity = 1;
+    } else if (dRaw > 1.1) {
+      // 远端面板保持挂载但完全透明：首次挂载留在启动/数据刷新时完成，
+      // 不会在转场途中突然挂一棵 42 格子树造成掉帧。基位移已由外层
+      // Transform 给出，这里不再叠加视差偏移。
+      dx = 0;
+      scale = 1;
+      baseOpacity = 0;
+    } else {
+      final d = math.min(dRaw, 1.0);
+      dx = (t.clamp(0.0, 4.0) - i) * w * 0.16 * (1 - d);
+      scale = 1 - 0.06 * d * d;
+      // 只在离场尾段淡出：两页都全屏且重叠时，若中途各留 50% 透明度，
+      // 背景会从两页之间透出来——整屏先暗一下再亮回来，看起来就是
+      // 「切页闪一下」。d<0.55 保持完全遮住屏幕，之后随离场自然淡出。
+      baseOpacity = ((1 - d) / 0.45).clamp(0.0, 1.0);
     }
-    if (i == _morphFadePane) {
-      return ValueListenableBuilder<double>(
-        valueListenable: _paneFade,
-        builder: (context, fade, child) => Opacity(
-          opacity: fade,
+
+    return ValueListenableBuilder<double>(
+      valueListenable: keeping
+          ? _morphKeepFade
+          : (fading ? _paneFade : _kPaneFull),
+      builder: (context, k, child) => Transform.translate(
+        offset: Offset(dx, 0),
+        child: Opacity(
+          opacity: (baseOpacity * k).clamp(0.0, 1.0),
           child: Transform.scale(
-            scale: 1,
-            alignment: const Alignment(0, -0.16),
+            scale: scale,
+            alignment: const Alignment(0, -0.16), // origin 50% 42%
             child: child,
           ),
         ),
-        child: pane,
-      );
-    }
-    final d = math.min(dRaw, 1.0);
-    final dd = d * d;
-    // 全程交叉淡入淡出：旧版 (1-1.25d) 在 d>0.8 就归零，配合急促弹簧
-    // 观感是「闪一下」；线性衰减让两页在整个弹簧行程里自然交叠。
-    final opacity = (1 - d).clamp(0.0, 1.0);
-    final scale = 1 - 0.07 * dd;
-    final px = (t.clamp(0.0, 4.0) - i) * w * 0.16 * (1 - d);
-    return Transform.translate(
-      offset: Offset(px, 0),
-      child: Opacity(
-        opacity: opacity,
-        child: Transform.scale(
-          scale: scale,
-          alignment: const Alignment(0, -0.16), // origin 50% 42%
-          child: pane,
-        ),
       ),
+      child: pane,
     );
   }
+
+  /// 普通面板的恒定「无附加透明度」源（ValueListenableBuilder 需要
+  /// 一个永远不通知的对象；直接传 null 不行）。
+  static final ValueNotifier<double> _kPaneFull = ValueNotifier<double>(1);
 
   Widget _buildPane(int index) {
     final palette = CalendarPalette.of(context);
@@ -1208,6 +1351,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
               onSelect: _selectDate,
               onToggleTask: _toggleTask,
               onDeleteTask: _deleteTask,
+              onAddTask: _addTask,
               onQuickAdd: _quickAddTask,
               rowHeight: calendarRowHeightFor(MediaQuery.sizeOf(context)),
             ),
@@ -1221,7 +1365,8 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
         final weekEnd = weekStart.add(const Duration(days: 6));
         return _paneShell(
           palette: palette,
-          title: '${weekStart.month}月${weekStart.day}日 – '
+          title:
+              '${weekStart.month}月${weekStart.day}日 – '
               '${weekEnd.month}月${weekEnd.day}日',
           subtitle: '第 ${_isoWeekOfYear(weekStart)} 周 · 拖动空白处新建',
           actions: [
@@ -1281,9 +1426,8 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
               icon: Icons.chevron_left,
               palette: palette,
               tooltip: '前一天',
-              onTap: () => _selectDate(
-                _selectedDate.subtract(const Duration(days: 1)),
-              ),
+              onTap: () =>
+                  _selectDate(_selectedDate.subtract(const Duration(days: 1))),
             ),
             CalendarPaneAction(
               icon: Icons.chevron_right,
@@ -1356,7 +1500,8 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
   /// 本月有安排的天数（按 月份 + 标记集合 缓存）：收展拖拽逐帧都要问一次，
   /// 不缓存就是每帧几十次 startsWith。
   int _markedInMonthCount() {
-    final prefix = '${_visibleMonth.year}-'
+    final prefix =
+        '${_visibleMonth.year}-'
         '${_visibleMonth.month.toString().padLeft(2, '0')}-';
     if (identical(_markedCountSet, _markedDates) &&
         _markedCountPrefix == prefix) {
@@ -1562,9 +1707,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
     final start = calendarWeekStart(first, mondayFirst: _mondayFirst);
     final offset = _selectedDate.difference(start).inDays;
     final rows =
-        ((first
-                        .difference(start)
-                        .inDays +
+        ((first.difference(start).inDays +
                     calendarDaysInMonth(
                       _visibleMonth.year,
                       _visibleMonth.month,
@@ -1574,6 +1717,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
     final week = (offset ~/ 7).clamp(0, math.max(0, rows - 1));
     return week.toInt() + 1;
   }
+
   String _lunarMonthText() {
     final lunar = solar2lunar(_visibleMonth.year, _visibleMonth.month, 1);
     if (lunar == null) return '';
@@ -1581,7 +1725,16 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
   }
 
   static const List<String> _kCnDigits = [
-    '〇', '一', '二', '三', '四', '五', '六', '七', '八', '九',
+    '〇',
+    '一',
+    '二',
+    '三',
+    '四',
+    '五',
+    '六',
+    '七',
+    '八',
+    '九',
   ];
 
   /// 汉字年份（原型 `yearCn`：二零二六年）。
@@ -1589,11 +1742,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
       year.toString().split('').map((d) => _kCnDigits[int.parse(d)]).join();
 
   void _stepMonth(int delta) {
-    final next = DateTime(
-      _visibleMonth.year,
-      _visibleMonth.month + delta,
-      1,
-    );
+    final next = DateTime(_visibleMonth.year, _visibleMonth.month + delta, 1);
     _flipMonth(next);
   }
 
@@ -1611,15 +1760,15 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
   ];
 
   Widget _buildFabs(CalendarPalette palette) {
-    // 主壳的悬浮底栏（barHeight 64 + barBottomGap 16）以 Stack 叠在
-    // 页面之上，会把贴底的 FAB 压住。这里引用底栏常量整体上提到栏体
-    // 之上，另加 24px 净空给按钮阴影（blur 14 / offsetY 6 下探 ~20px）
-    // 与底栏自身向上阴影留出呼吸感——任何一方改数都自动联动。
+    // 主壳的悬浮底栏以 Stack 叠在页面之上。钉在底栏时页面内容已整体收在
+    // 底栏之上（widget.bottomBarReserve），FAB 再抬高到日面板「快速添加」
+    // 之上（否则会盖住输入框右侧的提交按钮）；独立路由没有底栏，FAB 仍
+    // 抬高到快速添加之上。
+    final bottom = widget.bottomBarReserve > 0
+        ? widget.bottomBarReserve + 68
+        : QuickNavBottomBar.barHeight + QuickNavBottomBar.barBottomGap + 24;
     return Padding(
-      padding: EdgeInsets.only(
-        bottom:
-            QuickNavBottomBar.barHeight + QuickNavBottomBar.barBottomGap + 24,
-      ),
+      padding: EdgeInsets.only(bottom: bottom),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.center,
@@ -1647,7 +1796,8 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
             shadowBlur: 14,
             shadowOffsetY: 6,
             onTap: _addTask,
-            child: Icon(Icons.add, size: 26, color: palette.onAccent),
+            label: '新建任务',
+            child: Icon(Icons.add, size: 24, color: palette.onAccent),
           ),
         ],
       ),
@@ -1779,6 +1929,7 @@ class _CalendarFab extends StatefulWidget {
     required this.color,
     required this.onTap,
     required this.child,
+    this.label,
     this.border,
     this.shadowBlur = 14,
     this.shadowOffsetY = 6,
@@ -1791,6 +1942,9 @@ class _CalendarFab extends StatefulWidget {
   final double shadowOffsetY;
   final VoidCallback onTap;
   final Widget child;
+
+  /// 右侧文案；给了就渲染成胶囊（extended FAB），否则保持圆形。
+  final String? label;
 
   @override
   State<_CalendarFab> createState() => _CalendarFabState();
@@ -1812,12 +1966,21 @@ class _CalendarFabState extends State<_CalendarFab> {
         duration: const Duration(milliseconds: 180),
         curve: Curves.easeOutBack,
         child: Container(
-          width: widget.size,
+          constraints: BoxConstraints(
+            minWidth: widget.size,
+            minHeight: widget.size,
+          ),
           height: widget.size,
+          padding: widget.label == null
+              ? null
+              : const EdgeInsets.symmetric(horizontal: 16),
           alignment: Alignment.center,
           decoration: BoxDecoration(
             color: widget.color,
-            shape: BoxShape.circle,
+            shape: widget.label == null ? BoxShape.circle : BoxShape.rectangle,
+            borderRadius: widget.label == null
+                ? null
+                : BorderRadius.circular(widget.size / 2),
             border: widget.border,
             boxShadow: [
               BoxShadow(
@@ -1832,7 +1995,24 @@ class _CalendarFabState extends State<_CalendarFab> {
               ),
             ],
           ),
-          child: widget.child,
+          child: widget.label == null
+              ? widget.child
+              : Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    widget.child,
+                    const SizedBox(width: 6),
+                    Text(
+                      widget.label!,
+                      style: TextStyle(
+                        fontSize: 14,
+                        height: 1.1,
+                        fontWeight: FontWeight.w600,
+                        color: CalendarPalette.of(context).onAccent,
+                      ),
+                    ),
+                  ],
+                ),
         ),
       ),
     );
