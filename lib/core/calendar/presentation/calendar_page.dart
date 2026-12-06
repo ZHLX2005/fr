@@ -96,7 +96,16 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
   /// 首轮数据是否已到（之后 reload 不再显示转圈）。
   bool _loadedOnce = false;
   List<CalendarTask> _selectedDayTasks = const [];
+
+  /// 当前可视月 42 格范围内的任务日期（月视图圆点）。
   Set<String> _markedDates = const {};
+
+  /// 当前年份全年有任务的日期（年视图 12 张迷你月卡的圆点与「全年 N 天」）。
+  ///
+  /// 与 [_markedDates] 分开：后者只覆盖可视月的 6 周网格，直接拿它喂年视图
+  /// 会让除当前月以外的 11 张卡片全是空点、计数也错。接口用现成的
+  /// [CalendarTaskRepository.taskDateKeysBetween]（整年区间）。
+  Set<String> _yearMarkedDates = const {};
   List<List<CalendarTask>> _weekTasks = const [];
   List<MapEntry<DateTime, List<CalendarTask>>> _agendaGroups = const [];
 
@@ -284,6 +293,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
       setState(() {
         _selectedDayTasks = const [];
         _markedDates = const {};
+        _yearMarkedDates = const {};
         _weekTasks = const [];
         _agendaGroups = const [];
         _loading = false;
@@ -315,6 +325,14 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
         monthStart.add(const Duration(days: 42)),
         includeCompleted: _showCompleted,
       );
+      // 年视图要的是全年标记：月网格那 42 天只覆盖当前月，直接复用会让
+      // 其余 11 张迷你月卡全空。taskDateKeysBetween 的 end 是「含当天」，
+      // 所以传 12-31 而不是次年 1-1。
+      final yearMarkedFuture = repo.taskDateKeysBetween(
+        DateTime(_year, 1, 1),
+        DateTime(_year, 12, 31),
+        includeCompleted: _showCompleted,
+      );
       final weekFuture = Future.wait(<Future<List<CalendarTask>>>[
         for (var i = 0; i < 7; i++)
           repo.tasksOnDay(
@@ -332,6 +350,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
 
       final selected = await selectedFuture;
       final marked = await markedFuture;
+      final yearMarked = await yearMarkedFuture;
       final week = await weekFuture;
       final agendaDays = await agendaFuture;
       final agenda = <MapEntry<DateTime, List<CalendarTask>>>[];
@@ -350,6 +369,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
         _applyLoaded(
           selected: selected,
           marked: marked,
+          yearMarked: yearMarked,
           week: week,
           agenda: agenda,
         );
@@ -359,6 +379,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
         _applyLoaded(
           selected: selected,
           marked: marked,
+          yearMarked: yearMarked,
           week: week,
           agenda: agenda,
         );
@@ -370,6 +391,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
       setState(() {
         _selectedDayTasks = const [];
         _markedDates = const {};
+        _yearMarkedDates = const {};
         _weekTasks = const [];
         _agendaGroups = const [];
         _loading = false;
@@ -381,11 +403,13 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
   void _applyLoaded({
     required List<CalendarTask> selected,
     required Set<String> marked,
+    required Set<String> yearMarked,
     required List<List<CalendarTask>> week,
     required List<MapEntry<DateTime, List<CalendarTask>>> agenda,
   }) {
     _selectedDayTasks = selected;
     _markedDates = marked;
+    _yearMarkedDates = yearMarked;
     _weekTasks = week;
     _agendaGroups = agenda;
     // morph 期间静默落地时也要收掉 loading：否则首轮加载恰好落在容器变换
@@ -485,7 +509,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
         startContent: CalendarMiniMonthCard(
           month: monthFirst,
           today: _today,
-          markedDates: _markedDates,
+          markedDates: _yearMarkedDates,
           mondayFirst: _mondayFirst,
           palette: palette,
           isCurrentMonth:
@@ -562,7 +586,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
         startContent: CalendarMiniMonthCard(
           month: _visibleMonth,
           today: _today,
-          markedDates: _markedDates,
+          markedDates: _yearMarkedDates,
           mondayFirst: _mondayFirst,
           palette: palette,
           isCurrentMonth:
@@ -587,7 +611,9 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
         month: _visibleMonth,
         selectedDate: _selectedDate,
         today: _today,
-        markedDates: _markedDates,
+        // ghost 可能被拉去放大任意月份（年卡点击），年集合是覆盖全年的
+        // 超集，任何月份都能拿到正确圆点。
+        markedDates: _yearMarkedDates,
         mondayFirst: _mondayFirst,
         palette: palette,
         rowHeight: calendarRowHeightFor(MediaQuery.sizeOf(context)),
@@ -839,7 +865,11 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
   }
 
   void _flipMonth(DateTime newMonth) {
-    setState(() => _visibleMonth = DateTime(newMonth.year, newMonth.month, 1));
+    setState(() {
+      _visibleMonth = DateTime(newMonth.year, newMonth.month, 1);
+      // 跨年翻月时年视图必须跟着走，否则年页标题/全年标记会停在上一年。
+      _year = newMonth.year;
+    });
     unawaited(_reload());
   }
 
@@ -847,6 +877,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
     setState(() {
       _selectedDate = calendarDateOnly(newWeekBase);
       _visibleMonth = DateTime(newWeekBase.year, newWeekBase.month, 1);
+      _year = newWeekBase.year;
     });
     unawaited(_reload());
   }
@@ -1193,6 +1224,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
       _mondayFirst,
       _showCompleted,
       identityHashCode(_markedDates),
+      identityHashCode(_yearMarkedDates),
       identityHashCode(_selectedDayTasks),
       identityHashCode(_weekTasks),
       identityHashCode(_agendaGroups),
@@ -1298,13 +1330,13 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
         return _paneShell(
           palette: palette,
           title: '$_year年',
-          subtitle: '全年 ${_markedDates.length} 天有安排',
+          subtitle: '全年 ${_yearMarkedDates.length} 天有安排',
           // 年网格汇聚与卡片错峰由 CalendarYearPane 内部监听通知器，
           // 这里不再逐帧重建整个年页（12 卡 × 42 格）。
           child: CalendarYearPane(
             year: _year,
             today: _today,
-            markedDates: _markedDates,
+            markedDates: _yearMarkedDates,
             mondayFirst: _mondayFirst,
             palette: palette,
             cardKeys: _yearCardKeys,
