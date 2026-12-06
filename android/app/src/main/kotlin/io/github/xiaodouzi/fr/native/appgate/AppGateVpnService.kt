@@ -120,6 +120,9 @@ class AppGateVpnService : VpnService() {
 
             // 必须在 establish 之前采集底层网络 DNS，否则 activeNetwork 已是 VPN 自身
             val realDns = detectRealDns()
+            // 同理：网络类型初始值也必须在 establish 之前采集——establish 后
+            // activeNetwork 是 VPN 自身（无 WiFi transport），WiFi 会被误判成移动。
+            val initialNetwork = detectNetwork()
 
             vpnInterface = builder.establish()
                 ?: throw IllegalStateException("VPN 接口建立失败（可能被系统拒绝）")
@@ -129,13 +132,19 @@ class AppGateVpnService : VpnService() {
 
             forwarder = AppGateForwarder(this, ::writeToTun).apply {
                 this.store = this@AppGateVpnService.store
-                currentNetwork = detectNetwork()
+                // 初始网络类型在 establish 之前采集（见上方 initialNetwork），
+                // 运行期由 networkCallback（下方注册）持续更新。
+                currentNetwork = initialNetwork
                 // DNS 黑洞修复：把目的为虚拟 DNS 的查询转发到真实 DNS
                 this.dnsServers = realDns
                 // packetLoop 已用 5 元组解析并回填 uidMap；拦截决策按 key 查询即可
                 uidResolver = { key -> AppGateBus.getUid(key) }
                 onBlocked = { p, uid -> emitCapture(p, uid, blocked = true) }
             }
+
+            // 网络类型实时跟踪：默认 NetworkRequest 天然排除 VPN（含 NOT_VPN
+            // capability），WiFi/蜂窝切换时更新 currentNetwork。
+            registerNetworkTracking()
 
             promoteForeground()
             running = true
@@ -150,6 +159,7 @@ class AppGateVpnService : VpnService() {
 
     private fun stopVpn() {
         running = false
+        unregisterNetworkTracking()
         forwarder?.shutdown()
         forwarder = null
         runCatching { input?.close() }; input = null
@@ -245,31 +255,90 @@ class AppGateVpnService : VpnService() {
     }
 
     /**
-     * 5 元组 -> uid 归属解析（反馈第 2 轮增强）。
+     * 5 元组 -> uid 归属解析（反馈第 2 轮增强，第 5 轮重写）。
      *
      * 优先级：
-     * 1. API 29+ 用 [AppGateUidResolver]（VpnService.getConnectionOwnerUid）
-     *    按 5 元组精确反查发起连接的 uid，并回填 uidMap；
-     * 2. 解析失败 / 低版本，回退到 Channel 侧预置的全局 uidMap；
-     * 3. 仍未命中返回 -1（规则默认放行，保证 demo 可用不被误伤）。
+     * 1. uidMap 缓存命中直接返回（热路径零开销，每包只查一次 ConcurrentHashMap）；
+     * 2. 未命中调 [AppGateUidResolver]：API 29+ 走 ConnectivityManager
+     *    （public API，VPN 活跃时生效；旧实现反射 VpnService 的 SystemApi
+     *    变体必被 SecurityException 拒掉，uid 恒 -1），<Q 解析 /proc/net；
+     * 3. 解析成功回填 uidMap；仍失败返回 -1（规则默认放行）。
      *
-     * 这修复了上一轮 uid 恒为 -1、抓包无法归属到应用的问题，
-     * 是「从应用入口查看该应用抓包」与「分应用联网控制」的数据基础。
+     * 这是「从应用入口查看该应用抓包」与「分应用联网控制」的共同数据基础。
      */
     private fun resolveUid(p: AppGatePacket): Int {
         val key = p.key
+        val cached = AppGateBus.getUid(key)
+        if (cached >= 0) return cached
         val resolved = AppGateUidResolver.resolve(
+            connectivityManager,
             p.protocol, p.srcIp, p.srcPort, p.dstIp, p.dstPort,
         )
         if (resolved >= 0) {
             AppGateBus.putUid(key, resolved)
             return resolved
         }
-        return AppGateBus.getUid(key)
+        return -1
+    }
+
+    // ---------------- 网络类型跟踪（WiFi / 移动） ----------------
+
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private val connectivityManager
+        get() = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+
+    /**
+     * 注册底层网络回调，持续更新 [AppGateForwarder.currentNetwork]。
+     *
+     * NetworkRequest 默认能力集包含 NOT_VPN，不会匹配 VPN 自身网络；
+     * 只监听带 INTERNET 能力的真实网络，WiFi/蜂窝切换即时生效。
+     * （旧实现只在启动时读一次 activeNetwork——establish 后那已是 VPN，
+     * 恒判 MOBILE，导致「拦截 WiFi 永远无效」。）
+     */
+    private fun registerNetworkTracking() {
+        if (networkCallback != null) return
+        val request = android.net.NetworkRequest.Builder()
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+            .build()
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onCapabilitiesChanged(
+                network: android.net.Network,
+                capabilities: NetworkCapabilities,
+            ) {
+                updateNetworkType(capabilities)
+            }
+
+            override fun onAvailable(network: android.net.Network) {
+                runCatching {
+                    connectivityManager.getNetworkCapabilities(network)?.let { updateNetworkType(it) }
+                }
+            }
+        }
+        runCatching { connectivityManager.registerNetworkCallback(request, cb) }
+            .onSuccess { networkCallback = cb }
+    }
+
+    private fun unregisterNetworkTracking() {
+        networkCallback?.let { cb ->
+            runCatching { connectivityManager.unregisterNetworkCallback(cb) }
+        }
+        networkCallback = null
+    }
+
+    private fun updateNetworkType(caps: NetworkCapabilities) {
+        val type = if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+            AppGateStore.NetworkType.WIFI
+        } else {
+            AppGateStore.NetworkType.MOBILE
+        }
+        if (type != forwarder?.currentNetwork) {
+            forwarder?.currentNetwork = type
+        }
     }
 
     private fun detectNetwork(): AppGateStore.NetworkType {
-        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val cm = connectivityManager
         val caps = cm.activeNetwork?.let { cm.getNetworkCapabilities(it) }
         val wifi = caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
         return if (wifi) AppGateStore.NetworkType.WIFI else AppGateStore.NetworkType.MOBILE
