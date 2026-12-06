@@ -71,7 +71,14 @@ class _AppGatePageState extends State<_AppGatePage>
 
   Future<void> _refreshStats() async {
     final s = await _svc.state();
-    if (mounted) setState(() => _stats = s);
+    if (!mounted) return;
+    setState(() {
+      _stats = s;
+      // 状态自愈：一次性查询同样回填状态。此前状态只依赖事件流，一旦
+      // 事件丢失/迟到，UI 停在「未启动」而真身在跑——按钮永远显示
+      // 「启动网关」，既没法启动观感上也「无法关闭」。
+      _status = vpnStatusFrom((s['state']?.toString() ?? '').toUpperCase());
+    });
   }
 
   @override

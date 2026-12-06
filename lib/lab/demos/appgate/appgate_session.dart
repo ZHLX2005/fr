@@ -55,16 +55,7 @@ class AppGateSessionBridge {
 
   /// 把一条原生状态同步进 host（幂等，任意来源可调）。
   static Future<void> sync({VpnStatus? status, String? wire}) async {
-    VpnStatus? s = status;
-    if (s == null && wire != null) {
-      s = switch (wire.toUpperCase()) {
-        'STARTING' => VpnStatus.starting,
-        'RUNNING' => VpnStatus.running,
-        'STOPPING' => VpnStatus.stopping,
-        'ERROR' => VpnStatus.error,
-        _ => VpnStatus.idle,
-      };
-    }
+    final s = status ?? (wire != null ? vpnStatusFrom(wire) : null);
     if (s == null) return;
 
     final running = s == VpnStatus.running || s == VpnStatus.starting;

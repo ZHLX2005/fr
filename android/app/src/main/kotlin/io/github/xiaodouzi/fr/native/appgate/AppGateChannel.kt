@@ -41,6 +41,10 @@ class AppGateChannel(
         }
 
         override fun onListen(arguments: Any?, events: EventChannel.EventSink) {
+            // 幂等注册：broadcast 流的 onCancel 只在最后一个订阅者取消时触发
+            // （Flutter 侧有常驻订阅者时页面反复进出不会 onCancel），
+            // 直接 add 会累积重复 listener，同一条事件被发 N 次。
+            AppGateBus.offCapture(listener)
             sink = events
             AppGateBus.onCapture(listener)
             // 补发最近抓包
@@ -62,6 +66,8 @@ class AppGateChannel(
         }
 
         override fun onListen(arguments: Any?, events: EventChannel.EventSink) {
+            // 幂等注册，理由同 captureSink（防常驻订阅者导致 listener 累积）
+            AppGateBus.offState(listener)
             sink = events
             AppGateBus.onState(listener)
             events.success(mapOf("state" to AppGateBus.state.name, "error" to AppGateBus.lastError))

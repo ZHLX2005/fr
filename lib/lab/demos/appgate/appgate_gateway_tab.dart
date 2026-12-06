@@ -27,7 +27,11 @@ class _AppGateGatewayTabState extends State<AppGateGatewayTab> {
   final _svc = AppGateService.instance;
   bool _busy = false;
 
-  bool get _running => widget.status == VpnStatus.running;
+  /// 活动中（含启动中/停止中）：这些状态下主按钮都是「停止」——
+  /// STARTING 时按钮若仍显示「启动网关」，重复点击无反馈，用户
+  /// 既看不到已启动、也找不到停止入口（反馈第 4 轮）。
+  bool get _active =>
+      widget.status == VpnStatus.running || widget.status == VpnStatus.starting;
 
   Future<void> _toggle() async {
     if (!_svc.isSupported) {
@@ -36,7 +40,7 @@ class _AppGateGatewayTabState extends State<AppGateGatewayTab> {
     }
     setState(() => _busy = true);
     try {
-      if (_running) {
+      if (_active) {
         await _svc.stop();
       } else {
         final started = await _svc.start();
@@ -117,7 +121,7 @@ class _AppGateGatewayTabState extends State<AppGateGatewayTab> {
               shape: BoxShape.circle,
             ),
             child: Icon(
-              _running ? Icons.shield : Icons.shield_outlined,
+              _active ? Icons.shield : Icons.shield_outlined,
               size: 40,
               color: statusColor,
             ),
@@ -162,11 +166,11 @@ class _AppGateGatewayTabState extends State<AppGateGatewayTab> {
                       width: 18, height: 18,
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
-                  : Icon(_running ? Icons.power_settings_new : Icons.play_arrow),
-              label: Text(_running ? '停止网关' : '启动网关'),
+                  : Icon(_active ? Icons.power_settings_new : Icons.play_arrow),
+              label: Text(_active ? '停止网关' : '启动网关'),
               style: FilledButton.styleFrom(
-                backgroundColor: _running ? c.danger : c.accent,
-                foregroundColor: _running ? c.scheme.onError : c.scheme.onPrimary,
+                backgroundColor: _active ? c.danger : c.accent,
+                foregroundColor: _active ? c.scheme.onError : c.scheme.onPrimary,
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(AppRadius.lg),
                 ),

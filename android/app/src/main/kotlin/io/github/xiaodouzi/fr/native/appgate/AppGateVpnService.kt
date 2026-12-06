@@ -79,7 +79,15 @@ class AppGateVpnService : VpnService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> { stopVpn(); return START_NOT_STICKY }
-            ACTION_START -> startVpn()
+            ACTION_START -> {
+                // 立刻前台化：startForegroundService 拉起的服务必须在 5 秒内
+                // startForeground，否则系统抛 RemoteServiceException 杀掉整个
+                // app 进程（「点了启动没反应、无法关闭」的崩溃根源之一）。
+                // establish 耗时再长也不至于吃满 5 秒约束；失败路径 stopVpn
+                // 里的 stopForeground 也由此有了合法的前台状态可退。
+                promoteForeground()
+                startVpn()
+            }
         }
         return START_STICKY
     }
@@ -88,7 +96,15 @@ class AppGateVpnService : VpnService() {
         if (intent?.action == SERVICE_INTERFACE) super.onBind(intent) else null
 
     private fun startVpn() {
-        if (running) return
+        // 防抖：RUNNING/STARTING 期间重复 start 直接忽略——否则会二次 establish
+        // 建第二条 TUN（失败 → ERROR → UI 无法启动也「无法关闭」）。
+        if (running ||
+            AppGateBus.state == VpnState.STARTING ||
+            AppGateBus.state == VpnState.RUNNING
+        ) {
+            AppGateBus.setState(AppGateBus.state)
+            return
+        }
         AppGateBus.setState(VpnState.STARTING)
         try {
             // 防止自身流量回环：把自己排除在 VPN 之外
@@ -121,7 +137,7 @@ class AppGateVpnService : VpnService() {
                 onBlocked = { p, uid -> emitCapture(p, uid, blocked = true) }
             }
 
-            startForeground(NOTIFY_ID, buildNotification())
+            promoteForeground()
             running = true
             AppGateBus.setState(VpnState.RUNNING)
 
@@ -140,9 +156,35 @@ class AppGateVpnService : VpnService() {
         runCatching { output?.close() }; output = null
         runCatching { vpnInterface?.close() }; vpnInterface = null
         ioThread = null
-        stopForeground(STOP_FOREGROUND_REMOVE)
+        // stopForeground(int) 重载是 API 33 才有的；minSdk 21，低版本上调用
+        // 会 NoSuchMethodError 崩掉服务（「无法正常关闭」的崩溃根源之二）。
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+        } else {
+            @Suppress("DEPRECATION") stopForeground(true)
+        }
         AppGateBus.setState(VpnState.IDLE)
         stopSelf()
+    }
+
+    /**
+     * 前台化（幂等，可重复调用）。
+     *
+     * Android 14+（API 34）按 manifest 的 foregroundServiceType 校验：声明了
+     * specialUse 就必须在 startForeground 三参重载里显式带上该类型，否则抛
+     * MissingForegroundServiceTypeException。API 29~33 无类型校验，两参即可。
+     */
+    private fun promoteForeground() {
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                startForeground(
+                    NOTIFY_ID, buildNotification(),
+                    android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
+                )
+            } else {
+                startForeground(NOTIFY_ID, buildNotification())
+            }
+        }
     }
 
     /** TUN 读循环。 */
