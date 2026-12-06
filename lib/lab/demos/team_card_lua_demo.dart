@@ -24,6 +24,7 @@ import '../../core/game_kit/lobby/game_lobby_slots.dart';
 import '../../core/game_kit/lobby/game_lobby_spec.dart';
 import '../../core/team_card/lobby/team_card_lobby_spec.dart';
 import '../lab_container.dart';
+import '../room_session.dart';
 import 'team_card/constants.dart';
 import 'team_card/engine.dart'
     show RoomHandle, TeamCardRoom, myIsHost;
@@ -33,13 +34,18 @@ import 'team_card/widgets.dart' show SetupPage, PlayingView;
 // Demo 注册
 // ══════════════════════════════════════════════════════════════
 
+/// slug 单一来源（注册 getter 与 RoomSession 托管共用，审计规则 §4）。
+const kTeamCardLuaSlug = 'team-card-lua';
+
 class TeamCardLuaDemo extends DemoPage {
   TeamCardLuaDemo();
   @override String get title => '团建卡牌（联机）';
-  @override String get slug => 'team-card-lua';
+  @override String get slug => kTeamCardLuaSlug;
   @override String get description => '谁是卧底/狼人杀 · Lua 服务端权威 + 三区大厅';
   @override bool get preferFullScreen => true;
   @override DemoType get type => DemoType.game;
+  // 联机房间随 host 托管：pop 不断连，重进 reattach 回房间
+  @override DemoScope get scope => DemoScope.session;
   @override Widget buildPage(BuildContext context) => const _TeamCardLuaDemoPage();
 }
 
@@ -60,9 +66,25 @@ class _TeamCardLuaDemoPageState extends State<_TeamCardLuaDemoPage> {
   String _phase = 'entry';
   RoomHandle? _handle;
 
+  /// 房间会话托管（session scope）：pop 只 detach，显式退出才 drop。
+  final _session = RoomSession(kTeamCardLuaSlug);
+
+  @override
+  void initState() {
+    super.initState();
+    // 重进 reattach：上次会话仍存活 → 直接回房间（配置是一次性动作，
+    // 恢复进 playing 视图；waiting/playing 由房间 snapshot 自身决定）
+    final h = _session.existing();
+    if (h != null) {
+      _handle = h;
+      _phase = 'playing';
+    }
+  }
+
   @override
   void dispose() {
-    _handle?.dispose();
+    // 只 detach：连接由 host 继续持有（15 min 空闲回收兜底），pop 不断连
+    _session.detach();
     super.dispose();
   }
 
@@ -72,6 +94,7 @@ class _TeamCardLuaDemoPageState extends State<_TeamCardLuaDemoPage> {
   ///   · host + state=='setup' → true  → 进 HostPoolConfigView（SET_* + OPEN）
   ///   · 否则 → false                    → 直接进 PlayingView（lobby 等待房）
   void _onStarted(RoomHandle handle, LobbyStartedCtx ctx) {
+    _session.attach(handle);
     final needsConfig = ctx.extras['needsConfig'] == true;
     setState(() {
       _handle = handle;
@@ -92,6 +115,7 @@ class _TeamCardLuaDemoPageState extends State<_TeamCardLuaDemoPage> {
       _phase = 'entry';
     });
     if (h != null) await h.leave();
+    await _session.drop();
   }
 
   @override

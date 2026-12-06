@@ -13,6 +13,7 @@
 
 import 'package:flutter/material.dart';
 import '../lab_container.dart';
+import '../room_session.dart';
 import 'package:xiaodouzi_fr/core/theme/board/board_theme.dart';
 import 'coup_lua/engine.dart' show RoomHandle;
 import 'coup_lua/widgets.dart' show OnlineGamePage;
@@ -24,12 +25,15 @@ import '../../core/coup/lobby/coup_lobby_spec.dart';
 // Demo 注册
 // ══════════════════════════════════════════════════════════════
 
+/// slug 单一来源（注册 getter 与 RoomSession 托管共用，审计规则 §4）。
+const kCoupLuaSlug = 'coup-lua';
+
 class CoupLuaDemo extends DemoPage {
   CoupLuaDemo();
   @override
   String get title => '政变（联机）';
   @override
-  String get slug => 'coup-lua';
+  String get slug => kCoupLuaSlug;
   @override
   String get description => 'Coup 互联网多人对抗 · Lua 服务端权威 + 角色卡 + 质疑/阻断';
   @override
@@ -37,6 +41,9 @@ class CoupLuaDemo extends DemoPage {
   // 归属游戏中心（联机 · 派对），不出现在 Lab 列表
   @override
   DemoType get type => DemoType.game;
+  // 联机房间随 host 托管：pop 不断连，重进 reattach 回对局
+  @override
+  DemoScope get scope => DemoScope.session;
   @override
   Widget buildPage(BuildContext context) => const CoupLuaPage();
 }
@@ -56,19 +63,33 @@ class CoupLuaPage extends StatefulWidget {
 class _CoupLuaPageState extends State<CoupLuaPage> {
   RoomHandle? _handle;
 
+  /// 房间会话托管（session scope）：pop 只 detach，显式退出才 drop。
+  final _session = RoomSession(kCoupLuaSlug);
+
+  @override
+  void initState() {
+    super.initState();
+    // 重进 reattach：上次会话仍存活 → 直接回到房间视图，不闪回大厅表单
+    _handle = _session.existing();
+  }
+
   @override
   void dispose() {
-    _handle?.dispose();
+    // 只 detach：连接由 host 继续持有（15 min 空闲回收兜底），pop 不断连
+    _session.detach();
     super.dispose();
   }
 
-  void _onStarted(RoomHandle h, LobbyStartedCtx ctx) =>
-      setState(() => _handle = h);
+  void _onStarted(RoomHandle h, LobbyStartedCtx ctx) {
+    _session.attach(h);
+    setState(() => _handle = h);
+  }
 
   Future<void> _disconnect() async {
     final h = _handle;
     setState(() => _handle = null);
     if (h != null) await h.leave();
+    await _session.drop();
   }
 
   @override

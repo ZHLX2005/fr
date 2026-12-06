@@ -19,6 +19,7 @@
 
 import 'package:flutter/material.dart';
 import '../lab_container.dart';
+import '../room_session.dart';
 import 'gomoku_lua/engine.dart' show RoomHandle;
 import 'gomoku_lua/widgets.dart' show OnlineGamePage;
 import 'gomoku_lua/opening/gomoku_opening_player.dart';
@@ -37,14 +38,19 @@ import '../../core/gomoku/lobby/gomoku_lobby_spec.dart';
 // Demo 注册
 // ══════════════════════════════════════════════════════════════
 
+/// slug 单一来源（注册 getter 与 RoomSession 托管共用，审计规则 §4）。
+const kGomokuLuaSlug = 'gomoku-lua';
+
 class GomokuLuaDemo extends DemoPage {
   GomokuLuaDemo();
   @override String get title => '五子棋（联机）';
-  @override String get slug => 'gomoku-lua';
+  @override String get slug => kGomokuLuaSlug;
   @override String get description => 'Gomoku 互联网双人对战 · Lua 服务端权威棋谱';
   @override bool get preferFullScreen => true;
   // 归属游戏中心（联机 · 棋游），不再出现在 Lab 列表
   @override DemoType get type => DemoType.game;
+  // 联机房间随 host 托管：pop 不断连，重进 reattach 回对局
+  @override DemoScope get scope => DemoScope.session;
   @override Widget buildPage(BuildContext context) => const GomokuLuaPage();
 }
 
@@ -71,8 +77,8 @@ class _GomokuLuaPageState extends State<GomokuLuaPage> {
   /// 「开局学习」开关（true → 替换为 GomokuOpeningPlayer 全屏页面）。
   bool _showOpeningStudy = false;
 
-  /// 对弈页 → 大厅重置句柄（push 前快照，pop 后用 resetToEntry 回到表单）。
-  RoomHandle? _activeHandle;
+  /// 房间会话托管（session scope）：pop 只 detach，显式退出才 drop。
+  final _session = RoomSession(kGomokuLuaSlug);
 
   @override
   void initState() {
@@ -80,6 +86,15 @@ class _GomokuLuaPageState extends State<GomokuLuaPage> {
     _loadSkinPrefs();
     // 进入大厅即后台合入 KV 索引（best-effort，失败回退空 catalog）
     fetchAndMergeGomokuSkins();
+    // 重进 reattach：上次会话仍存活 → 跳过大厅直接回到对局。
+    // 等皮肤偏好加载完再进房，避免闪回默认皮肤。
+    final h = _session.existing();
+    if (h != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        await _loadSkinPrefs();
+        if (mounted) _enterRoom(h);
+      });
+    }
   }
 
   Future<void> _loadSkinPrefs() async {
@@ -122,28 +137,32 @@ class _GomokuLuaPageState extends State<GomokuLuaPage> {
 
 
   /// 进入对局：push OnlineGamePage（带皮肤）；pop 后 resetToEntry。
-  Future<void> _onStarted(RoomHandle handle, LobbyStartedCtx ctx) async {
-    _activeHandle = handle;
+  Future<void> _onStarted(RoomHandle handle, LobbyStartedCtx ctx) =>
+      _enterRoom(handle);
+
+  Future<void> _enterRoom(RoomHandle handle) async {
+    _session.attach(handle);
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => OnlineGamePage(
           handle: handle,
           onLeave: () async {
             await handle.leave();
+            await _session.drop();
           },
           skinId: _skinId,
           skin: _localSkin,
         ),
       ),
     );
-    _activeHandle = null;
     if (!mounted) return;
     _lobbyKey.currentState?.exposed.resetToEntry();
   }
 
   @override
   void dispose() {
-    _activeHandle?.dispose();
+    // 只 detach：连接由 host 继续持有（15 min 空闲回收兜底），pop 不断连
+    _session.detach();
     super.dispose();
   }
 

@@ -1,13 +1,13 @@
 # Demo 运行时 Scope 审计与登记
 
-> 审计范围：`lib/lab/demos/**`（48 个 DemoPage 子类）
-> 审计日期：2026-10-12
+> 审计范围：`lib/lab/demos/**`（57 个 DemoPage 子类）
+> 审计日期：2026-10-12 首审 · 2026-12-06 复扫（联机 ×13 + appgate 迁 session）
 > 设计全文：`docs/superpowers/specs/2026-10-12-demo-scope-design.md`
 > 托管设施：`lib/lab/demo_session_host.dart`（`DemoSessionHost` / `HostedSession`）
 
 ## 1. 结论摘要
 
-当前 scope 分组：**session ×1（remotetype，P1 已落地）· global ×0 · page ×47（默认）**。
+当前 scope 分组：**session ×15（remotetype + appgate + 联机房间 ×13，均已接 host 托管）· global ×0 · page ×42（默认）**。
 
 ```text
 用户离开页面那一刻的预期：
@@ -19,13 +19,31 @@
 | slug | scope | 状态 | 托管对象 | 登记理由 | 落地 commit |
 | --- | --- | --- | --- | --- | --- |
 | `remotetype` | session | ✅ 已落地 | `RtSession`（WS + e2e 加密） | 用户离开页面时预期连接还在；pop 不断连、回前台自动重连 | `be1561ff` / `18a93506` |
+| `appgate` | session | ✅ 已落地 | 原生 `AppGateVpnService` + `AppGateBus` 全局单例 | VPN 网关/抓包状态在原生进程持有，离开页面存活、重进 EventChannel 补发 | 本轮（APPGate 任务 #46） |
+| `chess-online` | session | ✅ 已落地 | relay_v3 `RoomHandle`（`RoomSession`） | 房间连接随 host 托管；顺带修复系统返回时 handle 泄漏（原外层无 dispose） | 本轮 |
+| `coup-lua` | session | ✅ 已落地 | relay_v3 `RoomHandle`（`RoomSession`） | 同上，pop 不断连 + 重进 reattach 回对局 | 本轮 |
+| `cowrite-lua` | session | ✅ 已落地 | 同上 | 同上 | 本轮 |
+| `draughts-lua` | session | ✅ 已落地 | 同上 | 同上 | 本轮 |
+| `go-lua` | session | ✅ 已落地 | 同上 | 同上 | 本轮 |
+| `gomoku-lua` | session | ✅ 已落地 | 同上 | 同上 | 本轮 |
+| `jungle-chess-lua` | session | ✅ 已落地 | 同上 | 同上 | 本轮 |
+| `reversi-lua` | session | ✅ 已落地 | 同上 | 同上 | 本轮 |
+| `sudoku-lua` | session | ✅ 已落地 | 同上 | 同上（SudokuRoomPage 无 onLeave，靠 reattach/空闲回收闭环） | 本轮 |
+| `surround-game-lua` | session | ✅ 已落地 | 同上 | 同上 | 本轮 |
+| `team-card-lua` | session | ✅ 已落地 | 同上 | 同上（reattach 恢复 playing 相位） | 本轮 |
+| `tetris-lua` | session | ✅ 已落地 | 同上 | 同上 | 本轮 |
+| `xiangqi-lua` | session | ✅ 已落地 | 同上 | 同上 | 本轮 |
+
+联机租户的统一实现：`lib/lab/room_session.dart`（`RoomSession`）——
+attach（进房）/ detach（pop）/ drop（显式退出）/ existing（重进 reattach），
+slug 单一来源常量在各 demo 文件内（`kXxxSlug`）。
 
 **迁移候选**（按优先级，动手前先在此登记）：
 
 | 候选 | 理由 | 备注 |
 | --- | --- | --- |
-| 联机游戏 ×10（`*-lua` / `chess-online`） | 房间连接住在页面 State，pop 即掉线 | 依赖 net_p2p / relay_v3 的会话对象，迁前先确认其是否已可脱离页面存活 |
-| `recorder` / `metronome` | 长计时/录音「离开页面还在跑」的边界案例 | P2 后再判 |
+| `recorder` / `metronome` | 长计时/录音「离开页面还在跑」的边界案例 | P2 后再判；迁前需先确认录音/节拍引擎能否脱离页面存活 |
+| `message_net` / `mn-ws` | 疑似连接型 | 复扫确认：连接由 net_engine 全局服务 / lib/api/mnws 生命周期层持有，**维持 page 正确**，不迁 |
 
 **global 暂无合格者**：transport/discovery 等事实全局服务已住 `lib/services` 与 `core/net_engine`，
 不借 demo 通道。规则：demo 想升 global → 先问它是不是该毕业出 lab。

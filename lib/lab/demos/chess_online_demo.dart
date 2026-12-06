@@ -25,6 +25,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import '../lab_container.dart';
 import '../../core/net_engine/relay_v3/relay_v3_transport.dart' show RoomHandle;
+import '../room_session.dart';
 import '../../core/chess/replay/chess_game_record_list_page.dart';
 import '../../core/chess/lobby/chess_lobby_spec.dart';
 import '../../core/chess/p2p/chess_room_page.dart';
@@ -45,12 +46,15 @@ import '../../core/game_kit/lobby/game_lobby_spec.dart' show LobbyStartedCtx;
 // Demo 注册
 // ══════════════════════════════════════════════════════════════
 
+/// slug 单一来源（注册 getter 与 RoomSession 托管共用，审计规则 §4）。
+const kChessOnlineSlug = 'chess-online';
+
 class ChessOnlineDemo extends DemoPage {
   ChessOnlineDemo();
   @override
   String get title => '国际象棋（联机）';
   @override
-  String get slug => 'chess-online';
+  String get slug => kChessOnlineSlug;
   @override
   String get description => 'Chess 互联网双人对战 · v3 Lua 服务端权威';
   @override
@@ -58,6 +62,9 @@ class ChessOnlineDemo extends DemoPage {
   // 归属游戏中心（联机 · 棋游），不再出现在 Lab 列表
   @override
   DemoType get type => DemoType.game;
+  // 联机房间随 host 托管：pop 不断连，重进 reattach 回对局
+  @override
+  DemoScope get scope => DemoScope.session;
   @override
   Widget buildPage(BuildContext context) => const ChessOnlinePage();
 }
@@ -131,6 +138,25 @@ class _ChessOnlinePageState extends State<ChessOnlinePage> {
       if (!mounted) return;
       setState(() => _boardPalette = palette);
     });
+    // 重进 reattach：上次会话仍存活 → 跳过大厅直接回到对局。
+    // 房间已加入，无需再过皮肤进房门禁；皮肤按当前已加载状态传入。
+    final h = _session.existing();
+    if (h != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _enterRoom(h);
+      });
+    }
+  }
+
+  /// 房间会话托管（session scope）：pop 只 detach，显式退出才 drop。
+  final _session = RoomSession(kChessOnlineSlug);
+
+  @override
+  void dispose() {
+    // 只 detach：连接由 host 继续持有（15 min 空闲回收兜底），pop 不断连。
+    // 修复旧实现：原先是外层无字段无 dispose，系统返回时 handle 泄漏挂死。
+    _session.detach();
+    super.dispose();
   }
 
   /// v10 皮肤初始化（皮肤线上化 id49：启动期 registerHardcoded 已删除）：
@@ -288,20 +314,29 @@ class _ChessOnlinePageState extends State<ChessOnlinePage> {
       }
     }
     if (!mounted) return;
+    await _enterRoom(handle);
+  }
+
+  /// 进对局：托管 handle + push ChessRoomPage；pop 后 resetToEntry。
+  /// reattach 重进路径也走这里（房间已加入，跳过皮肤门禁）。
+  Future<void> _enterRoom(RoomHandle handle) async {
+    _session.attach(handle);
     // 进房先到准备页做房主配置 / 双方准备，匹配完成的此刻不进对局视图。
-    unawaited(Navigator.of(context).push<void>(
+    await Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
         builder: (_) => ChessRoomPage(
           handle: handle,
           skinId: _skinId,
           localSkin: _localSkins[_skinId],
           boardPalette: _boardPalette,
+          // ChessRoomPage 契约：显式 leave 后由外层处理 handle 生命周期
+          // ——drop 触发 host 的 dispose 闭环。
+          onLeave: () => _session.drop(),
         ),
       ),
-    ).then((_) {
-      if (!mounted) return;
-      _lobbyKey.currentState?.exposed.resetToEntry();
-    }));
+    );
+    if (!mounted) return;
+    _lobbyKey.currentState?.exposed.resetToEntry();
   }
 
   void _applyBoardPalette(BoardPalette? palette) {

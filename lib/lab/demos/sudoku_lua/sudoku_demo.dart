@@ -12,6 +12,7 @@
 
 import 'package:flutter/material.dart';
 import 'package:xiaodouzi_fr/lab/lab_container.dart';
+import 'package:xiaodouzi_fr/lab/room_session.dart';
 import '../../../core/ui/game/entry/main.dart';
 import 'package:xiaodouzi_fr/core/game_kit/lobby/game_lobby_slots.dart';
 import 'package:xiaodouzi_fr/core/game_kit/lobby/game_lobby_spec.dart'
@@ -22,12 +23,15 @@ import 'package:xiaodouzi_fr/core/sudoku/sudoku.dart';
 // Demo 注册
 // ══════════════════════════════════════════════════════════════
 
+/// slug 单一来源（注册 getter 与 RoomSession 托管共用，审计规则 §4）。
+const kSudokuLuaSlug = 'sudoku-lua';
+
 class SudokuLuaDemo extends DemoPage {
   SudokuLuaDemo();
   @override
   String get title => '数独（联机）';
   @override
-  String get slug => 'sudoku-lua';
+  String get slug => kSudokuLuaSlug;
   @override
   String get description => 'Sudoku 互联网双人对战 · v3 Lua 服务端权威 · 同题竞速';
   @override
@@ -35,6 +39,9 @@ class SudokuLuaDemo extends DemoPage {
   // 归属游戏中心（联机 · 益智），不出现在 Lab 列表
   @override
   DemoType get type => DemoType.game;
+  // 联机房间随 host 托管：pop 不断连，重进 reattach 回对局
+  @override
+  DemoScope get scope => DemoScope.session;
   @override
   Widget buildPage(BuildContext context) => const SudokuLuaPage();
 }
@@ -56,25 +63,40 @@ class _SudokuLuaPageState extends State<SudokuLuaPage> {
   final GlobalKey<GameLobbyPageState> _lobbyKey =
       GlobalKey<GameLobbyPageState>();
 
-  /// 对弈页句柄（dispose 时清理）。
-  RoomHandle? _activeHandle;
+  /// 房间会话托管（session scope）：pop 只 detach，显式退出才 drop。
+  final _session = RoomSession(kSudokuLuaSlug);
+
+  @override
+  void initState() {
+    super.initState();
+    // 重进 reattach：上次会话仍存活 → 跳过大厅直接回到对局
+    final h = _session.existing();
+    if (h != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _enterRoom(h);
+      });
+    }
+  }
 
   /// 进入对局：push SudokuRoomPage；pop 后 resetToEntry。
-  Future<void> _onStarted(RoomHandle handle, LobbyStartedCtx ctx) async {
-    _activeHandle = handle;
+  Future<void> _onStarted(RoomHandle handle, LobbyStartedCtx ctx) =>
+      _enterRoom(handle);
+
+  Future<void> _enterRoom(RoomHandle handle) async {
+    _session.attach(handle);
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => SudokuRoomPage(handle: handle),
       ),
     );
-    _activeHandle = null;
     if (!mounted) return;
     _lobbyKey.currentState?.exposed.resetToEntry();
   }
 
   @override
   void dispose() {
-    _activeHandle?.dispose();
+    // 只 detach：连接由 host 继续持有（15 min 空闲回收兜底），pop 不断连
+    _session.detach();
     super.dispose();
   }
 

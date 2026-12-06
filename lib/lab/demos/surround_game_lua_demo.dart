@@ -17,6 +17,7 @@
 
 import 'package:flutter/material.dart';
 import '../lab_container.dart';
+import '../room_session.dart';
 import 'package:xiaodouzi_fr/core/theme/board/board_theme.dart';
 import 'surround_game_lua/engine.dart' show RoomHandle;
 import 'surround_game_lua/widgets.dart' show OnlineGamePage;
@@ -28,14 +29,19 @@ import '../../core/surround_game/lobby/surround_lobby_spec.dart';
 // Demo 注册
 // ══════════════════════════════════════════════════════════════
 
+/// slug 单一来源（注册 getter 与 RoomSession 托管共用，审计规则 §4）。
+const kSurroundGameLuaSlug = 'surround-game-lua';
+
 class SurroundGameLuaDemo extends DemoPage {
   SurroundGameLuaDemo();
   @override String get title => '围追堵截（联机）';
-  @override String get slug => 'surround-game-lua';
+  @override String get slug => kSurroundGameLuaSlug;
   @override String get description => 'Quoridor 互联网双人对战 · Lua 服务端权威棋谱';
   @override bool get preferFullScreen => true;
   // 归属游戏中心（联机 · 棋游），不再出现在 Lab 列表
   @override DemoType get type => DemoType.game;
+  // 联机房间随 host 托管：pop 不断连，重进 reattach 回对局
+  @override DemoScope get scope => DemoScope.session;
   @override Widget buildPage(BuildContext context) => const SurroundGameLuaPage();
 }
 
@@ -54,16 +60,39 @@ class _SurroundGameLuaPageState extends State<SurroundGameLuaPage> {
   RoomHandle? _handle;
   bool _isHostSide = false;
 
+  /// 房间会话托管（session scope）：pop 只 detach，显式退出才 drop。
+  final _session = RoomSession(kSurroundGameLuaSlug);
+
   @override
-  void dispose() { _handle?.dispose(); super.dispose(); }
+  void initState() {
+    super.initState();
+    // 重进 reattach：上次会话仍存活 → 直接回到对局，不闪回大厅表单
+    final h = _session.existing();
+    if (h != null) {
+      _handle = h;
+      _isHostSide = _resolveHostSide(h);
+    }
+  }
+
+  /// GameLobbyPage 回调原逻辑：snapshot.host_id == 我的 deviceId ⇒ 我是 host。
+  bool _resolveHostSide(RoomHandle h) {
+    final hostId = h.latest?.context['host_id']?.toString();
+    return hostId != null && hostId == h.transport.deviceId;
+  }
+
+  @override
+  void dispose() {
+    // 只 detach：连接由 host 继续持有（15 min 空闲回收兜底），pop 不断连
+    _session.detach();
+    super.dispose();
+  }
 
   /// GameLobbyPage 回调：snapshot.host_id == 我的 deviceId ⇒ 我是 host（top）。
   void _onStarted(RoomHandle h, LobbyStartedCtx ctx) {
-    final hostId = h.latest?.context['host_id']?.toString();
-    final isHostSide = hostId != null && hostId == h.transport.deviceId;
+    _session.attach(h);
     setState(() {
       _handle = h;
-      _isHostSide = isHostSide;
+      _isHostSide = _resolveHostSide(h);
     });
   }
 
@@ -74,6 +103,7 @@ class _SurroundGameLuaPageState extends State<SurroundGameLuaPage> {
       _isHostSide = false;
     });
     if (h != null) await h.leave();
+    await _session.drop();
   }
 
   @override

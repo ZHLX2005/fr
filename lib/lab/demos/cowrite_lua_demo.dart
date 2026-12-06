@@ -16,6 +16,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../lab_container.dart';
+import '../room_session.dart';
 import 'package:xiaodouzi_fr/core/theme/board/board_theme.dart';
 import 'cowrite_lua/cowrite_engine.dart' show RoomHandle;
 import 'cowrite_lua/cowrite_widgets.dart' show OnlineCoWritePage;
@@ -29,13 +30,16 @@ import '../../core/cowrite/lobby/cowrite_lobby_spec.dart';
 // Demo 注册
 // ══════════════════════════════════════════════════════════════
 
+/// slug 单一来源（注册 getter 与 RoomSession 托管共用，审计规则 §4）。
+const kCoWriteLuaSlug = 'cowrite-lua';
+
 class CoWriteLuaDemo extends DemoPage {
   CoWriteLuaDemo();
   @override
   String get title => '协作笔记（联机）';
 
   @override
-  String get slug => 'cowrite-lua';
+  String get slug => kCoWriteLuaSlug;
 
   @override
   String get description => '双人协作笔记本 · Lua 服务端权威 · 首行广播 + 自动对齐视图';
@@ -45,6 +49,10 @@ class CoWriteLuaDemo extends DemoPage {
 
   @override
   DemoType get type => DemoType.tool;
+
+  // 联机房间随 host 托管：pop 不断连，重进 reattach 回协作视图
+  @override
+  DemoScope get scope => DemoScope.session;
 
   @override
   Widget buildPage(BuildContext context) => const CoWriteLuaPage();
@@ -67,13 +75,25 @@ class _CoWriteLuaPageState extends State<CoWriteLuaPage> {
   RoomHandle? _handle;
   bool _showReferences = false;
 
+  /// 房间会话托管（session scope）：pop 只 detach，显式退出才 drop。
+  final _session = RoomSession(kCoWriteLuaSlug);
+
+  @override
+  void initState() {
+    super.initState();
+    // 重进 reattach：上次会话仍存活 → 直接回到协作视图，不闪回大厅表单
+    _handle = _session.existing();
+  }
+
   @override
   void dispose() {
-    _handle?.dispose();
+    // 只 detach：连接由 host 继续持有（15 min 空闲回收兜底），pop 不断连
+    _session.detach();
     super.dispose();
   }
 
   void _onStarted(RoomHandle h, LobbyStartedCtx ctx) {
+    _session.attach(h);
     setState(() => _handle = h);
   }
 
@@ -81,6 +101,7 @@ class _CoWriteLuaPageState extends State<CoWriteLuaPage> {
     final h = _handle;
     setState(() => _handle = null);
     if (h != null) await h.leave();
+    await _session.drop();
   }
 
   @override

@@ -12,6 +12,7 @@
 import 'package:flutter/material.dart';
 
 import '../lab_container.dart';
+import '../room_session.dart';
 import '../../core/draughts/lobby/draughts_lobby_spec.dart';
 import '../../core/draughts/p2p/draughts_room_page.dart';
 import '../../core/ui/game/entry/main.dart';
@@ -23,6 +24,9 @@ import '../../core/net_engine/relay_v3/relay_v3_transport.dart' show RoomHandle;
 // Demo 注册
 // ══════════════════════════════════════════════════════════════
 
+/// slug 单一来源（注册 getter 与 RoomSession 托管共用，审计规则 §4）。
+const kDraughtsLuaSlug = 'draughts-lua';
+
 class DraughtsLuaDemo extends DemoPage {
   DraughtsLuaDemo();
 
@@ -30,7 +34,7 @@ class DraughtsLuaDemo extends DemoPage {
   String get title => '国际跳棋（联机）';
 
   @override
-  String get slug => 'draughts-lua';
+  String get slug => kDraughtsLuaSlug;
 
   @override
   String get description =>
@@ -41,6 +45,10 @@ class DraughtsLuaDemo extends DemoPage {
 
   @override
   DemoType get type => DemoType.game;
+
+  // 联机房间随 host 托管：pop 不断连，重进 reattach 回对局
+  @override
+  DemoScope get scope => DemoScope.session;
 
   @override
   Widget buildPage(BuildContext context) => const DraughtsLuaPage();
@@ -64,30 +72,46 @@ class _DraughtsLuaPageState extends State<DraughtsLuaPage> {
   final GlobalKey<GameLobbyPageState> _lobbyKey =
       GlobalKey<GameLobbyPageState>();
 
-  /// 对弈页句柄（dispose 时清理）。
-  RoomHandle? _activeHandle;
+  /// 房间会话托管（session scope）：pop 只 detach，显式退出才 drop。
+  final _session = RoomSession(kDraughtsLuaSlug);
 
-  /// 进入对局：push DraughtsRoomPage；pop 后 resetToEntry。
-  Future<void> _onStarted(RoomHandle handle, LobbyStartedCtx ctx) async {
-    _activeHandle = handle;
+  @override
+  void initState() {
+    super.initState();
+    // 重进 reattach：上次会话仍存活 → 跳过大厅直接回到对局
+    final h = _session.existing();
+    if (h != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _enterRoom(h);
+      });
+    }
+  }
+
+  /// 进入对局：push 对弈页；pop 后 resetToEntry。
+  Future<void> _onStarted(RoomHandle handle, LobbyStartedCtx ctx) =>
+      _enterRoom(handle);
+
+  Future<void> _enterRoom(RoomHandle handle) async {
+    _session.attach(handle);
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => DraughtsRoomPage(
           handle: handle,
           onLeave: () async {
             await handle.leave();
+            await _session.drop();
           },
         ),
       ),
     );
-    _activeHandle = null;
     if (!mounted) return;
     _lobbyKey.currentState?.exposed.resetToEntry();
   }
 
   @override
   void dispose() {
-    _activeHandle?.dispose();
+    // 只 detach：连接由 host 继续持有（15 min 空闲回收兜底），pop 不断连
+    _session.detach();
     super.dispose();
   }
 

@@ -28,6 +28,14 @@ class AppGateDemo extends DemoPage {
   @override
   IconData? get navIcon => Icons.shield_outlined;
 
+  /// 运行时归属（反馈第 2 轮补声明）：VPN 网关与抓包状态由原生层全局持有
+  /// （AppGateVpnService 前台服务 + AppGateBus 进程级单例），页面 pop 后
+  /// 抓包记录与联网规则继续存活、重进时 EventChannel.onListen 补发最近 100 条，
+  /// 判据 =「用户离开页面时预期网关还在跑」→ session。
+  /// 状态托管由原生全局单例承担，无需 Flutter DemoSessionHost 接入。
+  @override
+  DemoScope get scope => DemoScope.session;
+
   @override
   Widget buildPage(BuildContext context) => const _AppGatePage();
 }
