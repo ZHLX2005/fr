@@ -12,6 +12,7 @@
 ### 界面 / 设置（ui / settings）
 
 - **feat** 设置页新增彩蛋入口：连点页头 fr 品牌图标（豆荚 + 字标）5 次唤起**彩蛋菜单**。弹层改为 FR 品牌风格浮卡——豆荚 lockup + 三颗豆分隔 + 「人物小谱」菜单行，点行直达角色彩蛋页；原先 Profile 页底部小字弹出的通用 AlertDialog 一并收编为同一张浮卡，两处入口视觉与行为一致。
+- **refactor** 彩蛋菜单的面板抽成**全局 Q 弹菜单组件**（`core/ui/global/sheet/spring_sheet.dart`：`SpringSheetPanel` / `SpringSheetItem` / `showSpringSheet`）：整卡 `easeOutBack` 缩放上浮，品牌头 / 标题 / 豆点分隔 / 菜单行按 55ms 错峰入场，菜单行按下缩小、松手回弹；豆点分隔依次 Q 弹跳出。底部弹层族入口改为 `main.dart` barrel（`base_sheet.dart` + `spring_sheet.dart`），既有 `showBaseSheet` 调用无需改动。
 
 ## 2026-11-20
 
