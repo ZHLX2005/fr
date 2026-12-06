@@ -110,7 +110,8 @@ class AppGateVpnService : VpnService() {
             forwarder = AppGateForwarder(this, ::writeToTun).apply {
                 this.store = this@AppGateVpnService.store
                 currentNetwork = detectNetwork()
-                uidResolver = { key -> resolveUid(key) }
+                // packetLoop 已用 5 元组解析并回填 uidMap；拦截决策按 key 查询即可
+                uidResolver = { key -> AppGateBus.getUid(key) }
                 onBlocked = { p, uid -> emitCapture(p, uid, blocked = true) }
             }
 
@@ -149,7 +150,8 @@ class AppGateVpnService : VpnService() {
                 // 抓包上报（解析与 hex 在 emitCapture 内）
                 val parsed = AppGatePacket.parse(packet)
                 if (AppGatePacket.isValid(parsed)) {
-                    val uid = resolveUid(parsed.key)
+                    // 用 5 元组精确解析归属 uid（API 29+），并回填 uidMap 供拦截决策复用
+                    val uid = resolveUid(parsed)
                     emitCapture(parsed, uid, blocked = false)
                     forwarder?.handlePacket(packet)
                 }
@@ -195,14 +197,28 @@ class AppGateVpnService : VpnService() {
     }
 
     /**
-     * 5 元组 -> uid 归属解析。
+     * 5 元组 -> uid 归属解析（反馈第 2 轮增强）。
      *
-     * 优先取 Channel 侧预置的全局映射（按包名的规则触发时登记）；
-     * 未命中返回 -1（规则默认放行，保证 demo 可用不被误伤）。
-     * 精确的 inode->uid 反查由 PCAPdroid 的 native resolve_uid 实现，
-     * 本 demo 以轻量映射替代，已在参考仓库记录完整方案。
+     * 优先级：
+     * 1. API 29+ 用 [AppGateUidResolver]（VpnService.getConnectionOwnerUid）
+     *    按 5 元组精确反查发起连接的 uid，并回填 uidMap；
+     * 2. 解析失败 / 低版本，回退到 Channel 侧预置的全局 uidMap；
+     * 3. 仍未命中返回 -1（规则默认放行，保证 demo 可用不被误伤）。
+     *
+     * 这修复了上一轮 uid 恒为 -1、抓包无法归属到应用的问题，
+     * 是「从应用入口查看该应用抓包」与「分应用联网控制」的数据基础。
      */
-    private fun resolveUid(key: String): Int = AppGateBus.getUid(key)
+    private fun resolveUid(p: AppGatePacket): Int {
+        val key = p.key
+        val resolved = AppGateUidResolver.resolve(
+            p.protocol, p.srcIp, p.srcPort, p.dstIp, p.dstPort,
+        )
+        if (resolved >= 0) {
+            AppGateBus.putUid(key, resolved)
+            return resolved
+        }
+        return AppGateBus.getUid(key)
+    }
 
     private fun detectNetwork(): AppGateStore.NetworkType {
         val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager

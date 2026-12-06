@@ -156,6 +156,20 @@ class AppGateChannel(
                 val limit = call.argument<Int>("limit") ?: 100
                 result.success(AppGateBus.recent(limit).map { it.toMap() })
             }
+            "capturesForUid" -> {
+                // 按应用入口查看该应用的抓包：uid 优先，兼容 packageName 匹配
+                val uid = call.argument<Int>("uid") ?: -1
+                val packageName = call.argument<String>("packageName") ?: ""
+                val limit = call.argument<Int>("limit") ?: 200
+                val matched = AppGateBus.recent(500).asSequence()
+                    .filter { ev ->
+                        (uid >= 0 && ev.uid == uid) ||
+                            (packageName.isNotEmpty() && ev.packageName == packageName)
+                    }
+                    .toList()
+                    .takeLast(limit.coerceIn(0, 500))
+                result.success(matched.map { it.toMap() })
+            }
             else -> result.notImplemented()
         }
     }

@@ -121,4 +121,20 @@ class AppGateService {
     if (result == null) return [];
     return result.whereType<Map>().map((e) => CaptureRecord.fromMap(e)).toList();
   }
+
+  /// 按应用查看其抓包历史（uid 优先，兼容 packageName）。
+  Future<List<CaptureRecord>> capturesForUid({
+    required int uid,
+    String packageName = '',
+    int limit = 200,
+  }) async {
+    if (!isSupported) return [];
+    final result = await _method.invokeMethod('capturesForUid', {
+      'uid': uid,
+      'packageName': packageName,
+      'limit': limit,
+    }) as List?;
+    if (result == null) return [];
+    return result.whereType<Map>().map((e) => CaptureRecord.fromMap(e)).toList();
+  }
 }

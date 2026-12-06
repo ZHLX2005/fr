@@ -28,6 +28,9 @@
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <!-- APPGate VPN 服务绑定权限（VpnService 必需） -->
     <uses-permission android:name="android.permission.BIND_VPN_SERVICE" />
+    <!-- APPGate 分应用联网控制：Android 11+ 包可见性限制下需此权限枚举全部已安装应用，
+         否则 getInstalledPackages 只返回有限可见集合，导致部分应用无法被搜索/控制 -->
+    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
     <!-- UDP 多播必需 -->
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST" />
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />

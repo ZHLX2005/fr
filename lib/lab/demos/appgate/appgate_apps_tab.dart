@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../../core/theme/context/colors.dart';
 import '../../../design_tokens/radius.dart';
+import 'appgate_app_captures.dart';
 import 'appgate_models.dart';
 import 'appgate_service.dart';
 
@@ -177,40 +178,54 @@ class _AppGateAppsTabState extends State<AppGateAppsTab> {
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
       child: Row(
         children: [
-          CircleAvatar(
-            radius: 18,
-            backgroundColor: c.scheme.surfaceContainerHigh,
-            child: Icon(
-              app.system ? Icons.android : Icons.apps,
-              size: 18,
-              color: app.system ? c.textMuted : c.accent,
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+          // 点击头像/名称 → 查看该应用的抓包（反馈第 2 轮）
+          InkWell(
+            onTap: () => _openAppCaptures(context, app),
+            borderRadius: BorderRadius.circular(18),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
               children: [
-                Text(
-                  app.appName,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: c.text,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
+                CircleAvatar(
+                  radius: 18,
+                  backgroundColor: c.scheme.surfaceContainerHigh,
+                  child: Icon(
+                    app.system ? Icons.android : Icons.apps,
+                    size: 18,
+                    color: app.system ? c.textMuted : c.accent,
                   ),
                 ),
-                const SizedBox(height: 2),
-                Text(
-                  app.packageName,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(color: c.textMuted, fontSize: 10),
+                const SizedBox(width: 12),
+                SizedBox(
+                  width: 130,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        app.appName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: c.text,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        app.packageName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: c.textMuted, fontSize: 10),
+                      ),
+                    ],
+                  ),
                 ),
+                const SizedBox(width: 4),
+                Icon(Icons.chevron_right, size: 14, color: c.textMuted),
               ],
             ),
           ),
+          const Spacer(),
           _networkToggle(
             context, app, GateNetwork.wifi, wifi, Icons.wifi,
           ),
@@ -262,6 +277,15 @@ class _AppGateAppsTabState extends State<AppGateAppsTab> {
           ),
           child: Icon(icon, size: 18, color: color),
         ),
+      ),
+    );
+  }
+
+  /// 从应用入口进入「该应用的抓包」页面。
+  void _openAppCaptures(BuildContext context, AppGateApp app) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => AppGateAppCapturesPage(app: app),
       ),
     );
   }

@@ -27,19 +27,32 @@ class AppGateApps(private val context: Context) {
         val system: Boolean,
     )
 
-    /** 所有已安装应用（含系统应用），按名称排序。 */
+    /**
+     * 所有已安装应用（含系统应用），按名称排序。
+     *
+     * 健壮性（反馈第 2 轮）：部分应用的 `loadLabel` 会因资源缺失/受限配置抛异常，
+     * 早期实现会让整个 listApps 崩溃或漏掉该应用，表现为「部分应用搜不到」。
+     * 这里对标签加载做 runCatching 并回退到包名，保证任何已安装包都能出现在列表里。
+     *
+     * 注意：Android 11+（API 30+）的包可见性由 Manifest 的 QUERY_ALL_PACKAGES
+     * 权限放开；未声明时 getInstalledPackages 只返回有限可见集合，同样会导致
+     * 应用缺失——两种根因在此一并覆盖。
+     */
     @SuppressLint("QueryPermissionsNeeded")
     fun listInstalled(includeSystem: Boolean = false): List<AppInfo> {
-        val packages = pm.getInstalledPackages(0)
+        val packages = runCatching { pm.getInstalledPackages(0) }.getOrDefault(emptyList())
         return packages.mapNotNull { info ->
             val appInfo: ApplicationInfo = info.applicationInfo ?: return@mapNotNull null
             val isSystem = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0 ||
                 (appInfo.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0
             if (!includeSystem && isSystem) return@mapNotNull null
+            val label = runCatching { appInfo.loadLabel(pm).toString() }
+                .getOrDefault(info.packageName)
+                .takeIf { it.isNotBlank() } ?: info.packageName
             AppInfo(
                 uid = appInfo.uid,
                 packageName = info.packageName,
-                appName = appInfo.loadLabel(pm).toString(),
+                appName = label,
                 system = isSystem,
             )
         }.sortedBy { it.appName.lowercase() }
