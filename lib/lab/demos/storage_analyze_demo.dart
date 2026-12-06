@@ -372,10 +372,10 @@ class _StorageAnalyzePageState extends ConsumerState<_StorageAnalyzePage>
             tabAlignment: TabAlignment.start,
             tabs: const [
               Tab(text: '存储数据'),
+              Tab(text: '数据库'),
               Tab(text: '多媒体文件'),
               Tab(text: '应用配置'),
               Tab(text: '云同步'),
-              Tab(text: '数据库'),
             ],
           ),
           Expanded(
@@ -385,10 +385,10 @@ class _StorageAnalyzePageState extends ConsumerState<_StorageAnalyzePage>
                     controller: _tabController,
                     children: [
                       _buildStorageTab(),
+                      const StorageDbTab(),
                       _buildMediaTab(),
                       _buildPrefsTab(),
                       _CloudSyncTab(onAfterChange: _loadStorageData),
-                      const StorageDbTab(),
                     ],
                   ),
           ),
