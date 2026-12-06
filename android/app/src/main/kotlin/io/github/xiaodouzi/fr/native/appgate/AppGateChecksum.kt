@@ -59,6 +59,15 @@ object AppGateChecksum {
         packet[udpOff + 7] = (v and 0xFF).toByte()
     }
 
+    /** 回填 ICMP 校验和（偏移 headerLength+2，覆盖 ICMP 头+数据，无伪首部）。 */
+    fun fillIcmp(packet: ByteArray, headerLength: Int) {
+        packet[headerLength + 2] = 0
+        packet[headerLength + 3] = 0
+        val c = checksum(packet, headerLength, packet.size - headerLength)
+        packet[headerLength + 2] = (c shr 8).toByte()
+        packet[headerLength + 3] = (c and 0xFF).toByte()
+    }
+
     private fun pseudoChecksum(
         src: ByteArray, dst: ByteArray, proto: Int,
         data: ByteArray, offset: Int, length: Int,

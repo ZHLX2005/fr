@@ -20,8 +20,22 @@ import java.util.concurrent.atomic.AtomicLong
  * （经 [VpnService.protect] 排除 VPN 路由，避免回环）→ 把 payload 转发出去，
  * 并把服务端响应封装成 IP 包写回 TUN。
  *
+ * 反馈第 3 轮修复（「开启后所有应用断网」根因）：
+ * 1. **DNS 黑洞**：VPN 的 `addDnsServer` 指向虚拟地址 [AppGateVpnService.VPN_DNS]，
+ *    但旧实现把目的为该虚拟地址的 UDP 原样往外发——虚拟 IP 在真实网络不可路由，
+ *    DNS 永远无响应，所有应用域名解析失败。现在把目的为虚拟 DNS 的 UDP 查询
+ *    转发到系统真实 DNS（[dnsServers]，由 Service 在 establish 前从底层网络采集），
+ *    响应仍以「源 = 虚拟 DNS」伪装写回 TUN（见 [writeUdpResponse]）。
+ * 2. **TCP 序列号不递增**：旧实现服务端→客户端每个包 seq 恒为伪造 ISN；
+ *    SYN-ACK 本身消耗 1 个序号，后续数据包必须从 ISN+1 起逐包递增，
+ *    否则客户端内核按乱序重复全部丢弃。见 [TcpConnection.sendSegment]。
+ * 3. SYN 重传不再覆盖已建立的连接（旧实现会重建 socket 导致连接抖动）。
+ * 4. connect 完成前到达的客户端 payload 缓冲，握手完成后 flush（旧实现直接丢失）。
+ * 5. 服务端关闭时向客户端回 FIN+ACK；客户端 FIN 回 FIN+ACK 后再清理，
+ *    连接失败/结束时从连接表中移除自身。
+ *
  * 局限（demo 级别，已明确标注）：
- * - 仅支持 IPv4 TCP/UDP；ICMP 直接回不可达。
+ * - 仅支持 IPv4 TCP/UDP；ICMP 回不可达（带正确校验和）。
  * - TCP 采用「每连接一对 socket + 线程池」，未实现完整滑动窗口/重传，
  *   对高吞吐或异常网络场景不如 PCAPdroid 的 zdtun 稳健。
  * - 拦截判定放在首包（SYN / 首个 UDP 包），仅对「允许」的连接建立转发。
@@ -35,8 +49,17 @@ class AppGateForwarder(
     }
     private val tcpConns = ConcurrentHashMap<String, TcpConnection>()
     private val udpConns = ConcurrentHashMap<String, DatagramSocket>()
-    private val udpLastActive = ConcurrentHashMap<String, Long>()
     private val portSeed = AtomicLong(40000)
+
+    /** 真实 DNS 轮询游标。 */
+    private val dnsCursor = AtomicLong(0)
+
+    /**
+     * 底层网络的真实 DNS 服务器（Service 在 establish 之前采集，避免拿到 VPN 自身）。
+     * 空列表时由 [nextDnsServer] 兜底为公共 DNS。
+     */
+    @Volatile
+    var dnsServers: List<InetAddress> = emptyList()
 
     /** 当前网络：用于按应用规则判定放行。 */
     @Volatile
@@ -54,6 +77,17 @@ class AppGateForwarder(
     @Volatile
     var onBlocked: (AppGatePacket, Int) -> Unit = { _, _ -> }
 
+    /** 轮询取下一个真实 DNS（对虚拟 DNS 的查询转发到这里）。 */
+    private fun nextDnsServer(): InetSocketAddress? {
+        val fallback = listOf("223.5.5.5", "119.29.29.29", "8.8.8.8")
+        val list = dnsServers.ifEmpty {
+            fallback.mapNotNull { runCatching { InetAddress.getByName(it) }.getOrNull() }
+        }
+        if (list.isEmpty()) return null
+        val dns = list[((dnsCursor.getAndIncrement() % list.size + list.size) % list.size).toInt()]
+        return InetSocketAddress(dns, 53)
+    }
+
     /** 处理一个从 TUN 读出的出站包。 */
     fun handlePacket(packet: ByteArray) {
         val p = AppGatePacket.parse(packet)
@@ -63,7 +97,7 @@ class AppGateForwarder(
         val allowed = store?.isAllowedWithDefault(uid, currentNetwork) ?: true
         if (!allowed) {
             onBlocked(p, uid)
-            // 回unreachable 提示应用「网络不可达」，避免长时间等待超时
+            // 回 unreachable 提示应用「网络不可达」，避免长时间等待超时
             runCatching { writeToTun(AppGatePacket.buildIcmpUnreachable(packet)) }
             return
         }
@@ -85,7 +119,8 @@ class AppGateForwarder(
 
         // 方向判定：TUN 里读到的是本地应用发出的包（srcIp = VPN 地址）
         if (isSyn && !isAck) {
-            // 新连接：解析原始 IP 头里的 seq
+            // SYN 重传（SYN-ACK 未及时到达客户端时）：不重建连接，避免抖动
+            if (tcpConns.containsKey(p.key)) return
             val seq = seqOf(p.raw, p.headerLength)
             val conn = TcpConnection(p, seq, writeToTun)
             tcpConns[p.key] = conn
@@ -96,7 +131,13 @@ class AppGateForwarder(
         val conn = tcpConns[p.key] ?: return
         conn.onClientPacket(p)
 
-        if (isFin || isRst) {
+        if (isFin) {
+            // 客户端半关闭：回 FIN+ACK（ack 计入 FIN 本身占用的 1 个序号），
+            // 让客户端尽快完成四次挥手，而不是等超时
+            conn.sendFinAck()
+            tcpConns.remove(p.key)
+            conn.close()
+        } else if (isRst) {
             tcpConns.remove(p.key)
             conn.close()
         }
@@ -115,75 +156,128 @@ class AppGateForwarder(
         private val clientIsn: Long,
         private val write: (ByteArray) -> Unit,
     ) {
+        private val segLock = Any()
+
         @Volatile
         private var socket: Socket? = null
 
         @Volatile
         private var serverIsn: Long = 0
 
-        private val ackLock = Any()
+        /** 已发送到客户端的 payload 字节数（SYN 占 1 个序号，数据从 ISN+1 起）。 */
+        @Volatile
+        private var serverSentBytes = 0L
 
+        /** 客户端已确认的 payload 字节数。 */
         @Volatile
         private var clientAckOffset = 0L
+
+        /** connect 完成前到达的客户端 payload（握手后 flush）。 */
+        private val pendingPayloads = ArrayDeque<ByteArray>()
 
         fun start(targetIp: String, targetPort: Int) {
             pool.execute {
                 try {
                     val s = Socket()
                     vpn.protect(s) // 关键：排除 VPN 路由，防止回环
-                    s.connect(InetSocketAddress(targetIp, targetPort), 8000)
                     s.tcpNoDelay = true
+                    s.connect(InetSocketAddress(targetIp, targetPort), 8000)
                     socket = s
-                    // 伪造服务端 ISN（发给客户端用它做 ack 基准）
-                    serverIsn = (System.currentTimeMillis() and 0x7FFFFFFF).toLong()
+                    synchronized(segLock) {
+                        // 伪造服务端 ISN（发给客户端用它做 ack 基准）
+                        serverIsn = (System.currentTimeMillis() and 0x7FFFFFFF).toLong()
+                        // flush 握手完成前缓冲的客户端数据
+                        val out = s.getOutputStream()
+                        while (pendingPayloads.isNotEmpty()) {
+                            out.write(pendingPayloads.removeFirst())
+                        }
+                    }
                     sendSynAck()
                     // 读服务端响应并写回 TUN
                     val input = s.getInputStream()
                     val buf = ByteArray(8192)
                     while (!s.isClosed) {
                         val n = input.read(buf)
-                        if (n <= 0) break
+                        if (n <= 0) {
+                            // 服务端正常关闭：向客户端发 FIN+ACK，促其完成挥手
+                            sendFinFromServer()
+                            break
+                        }
                         val payload = buf.copyOf(n)
-                        write(toClientPacket(payload, payload.size))
+                        sendSegment(
+                            flags = (AppGatePacket.FLAG_PSH or AppGatePacket.FLAG_ACK).toByte(),
+                            payload = payload,
+                        )
                     }
                 } catch (e: Exception) {
                     // 连接失败：回 RST 给客户端，让其尽快失败
-                    runCatching { write(buildRst()) }
+                    runCatching { sendSegment((AppGatePacket.FLAG_RST or AppGatePacket.FLAG_ACK).toByte()) }
                 } finally {
+                    tcpConns.remove(first.key)
                     close()
                 }
             }
         }
 
-        /** 客户端 subsequent 包：把 payload 写入服务端 socket。 */
+        /** 客户端 subsequent 包：把 payload 写入服务端 socket（未连接则缓冲）。 */
         fun onClientPacket(p: AppGatePacket) {
             if (p.payload.isEmpty()) return
-            synchronized(ackLock) { clientAckOffset += p.payload.size }
+            synchronized(segLock) { clientAckOffset += p.payload.size }
+            val s = socket
+            if (s == null) {
+                synchronized(segLock) { pendingPayloads.addLast(p.payload) }
+                return
+            }
             try {
-                socket?.getOutputStream()?.write(p.payload)
+                s.getOutputStream().write(p.payload)
             } catch (e: IOException) {
                 close()
             }
         }
 
         private fun sendSynAck() {
-            val out = buildTcpSegment(flags = (AppGatePacket.FLAG_SYN or AppGatePacket.FLAG_ACK).toByte())
-            write(out)
-        }
-
-        /** 把服务端数据封装为发往客户端的 TCP PSH+ACK 包。 */
-        private fun toClientPacket(payload: ByteArray, len: Int): ByteArray =
-            buildTcpSegment(
-                flags = (AppGatePacket.FLAG_PSH or AppGatePacket.FLAG_ACK).toByte(),
-                payload = payload,
+            sendSegment(
+                flags = (AppGatePacket.FLAG_SYN or AppGatePacket.FLAG_ACK).toByte(),
+                syn = true,
             )
-
-        fun buildRst(): ByteArray {
-            val out = buildTcpSegment(flags = (AppGatePacket.FLAG_RST or AppGatePacket.FLAG_ACK).toByte())
-            return out
         }
 
-        private fun buildTcpSegment(flags: Byte, payload: ByteArray = ByteArray(0)): ByteArray {
+        /** 客户端 FIN 的应答（FIN+ACK）。 */
+        fun sendFinAck() {
+            sendSegment((AppGatePacket.FLAG_FIN or AppGatePacket.FLAG_ACK).toByte())
+        }
+
+        /** 服务端关闭触发的 FIN+ACK。 */
+        private fun sendFinFromServer() {
+            sendSegment((AppGatePacket.FLAG_FIN or AppGatePacket.FLAG_ACK).toByte())
+        }
+
+        /**
+         * 构造并写回一个服务端→客户端的 TCP 段。
+         *
+         * seq 规则（修复「所有应用断网」的关键）：
+         * - SYN-ACK：seq = ISN（SYN 占 1 个序号）；
+         * - 其余段：seq = ISN + 1 + 已发送字节数，发送后累加；
+         *   否则客户端内核把每个包都判成同一序号的重复包而丢弃。
+         *
+         * 全程持 [segLock]，保证 seq 单调递增且写入 TUN 顺序与 seq 一致。
+         */
+        private fun sendSegment(flags: Byte, payload: ByteArray = ByteArray(0), syn: Boolean = false) {
+            synchronized(segLock) {
+                val f = flags.toInt() and 0xFF
+                if (socket == null && (f and AppGatePacket.FLAG_SYN) == 0 &&
+                    (f and AppGatePacket.FLAG_RST) == 0
+                ) {
+                    return // 连接已关闭/未建立，静默丢弃（RST 除外）
+                }
+                val seq = if (syn) serverIsn else serverIsn + 1 + serverSentBytes
+                val out = buildTcpSegment(flags, payload, seq)
+                write(out)
+                serverSentBytes += payload.size
+            }
+        }
+
+        private fun buildTcpSegment(flags: Byte, payload: ByteArray, seq: Long): ByteArray {
             val src = first.dstIp // 服务端 -> 客户端，源是目标 IP
             val dst = first.srcIp
             val tcpHeader = 20
@@ -199,7 +293,7 @@ class AppGateForwarder(
             // TCP header
             b.putShort(first.dstPort.toShort()) // src = 服务端端口
             b.putShort(first.srcPort.toShort()) // dst = 客户端端口
-            b.putInt((serverIsn).toInt()) // seq
+            b.putInt(seq.toInt())
             b.putInt((clientIsn + 1 + clientAckOffset).toInt()) // ack
             b.put(((tcpHeader shr 2) shl 4).toByte()) // data offset
             b.put(flags)
@@ -229,13 +323,17 @@ class AppGateForwarder(
             udpConns[p.key] = sock
             pool.execute { udpReadLoop(p, sock) }
         }
-        udpLastActive[p.key] = System.currentTimeMillis()
         if (p.payload.isEmpty()) return
         try {
-            val dgram = DatagramPacket(
-                p.payload, p.payload.size,
-                InetAddress.getByName(p.dstIp), p.dstPort,
-            )
+            // DNS 黑洞修复：目的为虚拟 DNS 的查询转发到真实 DNS，
+            // 响应仍按原 5 元组（源 = 虚拟 DNS）伪装写回 TUN
+            val target: InetSocketAddress =
+                if (p.dstIp == AppGateVpnService.VPN_DNS && p.dstPort == 53) {
+                    nextDnsServer() ?: return
+                } else {
+                    InetSocketAddress(InetAddress.getByName(p.dstIp), p.dstPort)
+                }
+            val dgram = DatagramPacket(p.payload, p.payload.size, target)
             sock.send(dgram)
         } catch (e: Exception) {
             udpConns.remove(p.key)

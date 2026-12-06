@@ -16,6 +16,7 @@ import android.os.ParcelFileDescriptor
 import androidx.core.app.NotificationCompat
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.net.InetAddress
 
 /**
  * APPGate VPN 核心服务。
@@ -48,9 +49,9 @@ class AppGateVpnService : VpnService() {
         private const val CHANNEL_ID = "appgate_vpn"
         private const val NOTIFY_ID = 8801
 
-        // VPN 虚拟地址段（与外网隔离）
+        // VPN 虚拟地址段（与外网隔离）；DNS 黑洞修复中 Forwarder 需按此地址识别虚拟 DNS
         private const val VPN_ADDR = "10.9.0.2"
-        private const val VPN_DNS = "10.9.0.1"
+        const val VPN_DNS = "10.9.0.1"
         private const val MTU = 1500
 
         fun start(context: Context) {
@@ -101,6 +102,9 @@ class AppGateVpnService : VpnService() {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) builder.setMetered(false)
             runCatching { builder.addDisallowedApplication(packageName) }
 
+            // 必须在 establish 之前采集底层网络 DNS，否则 activeNetwork 已是 VPN 自身
+            val realDns = detectRealDns()
+
             vpnInterface = builder.establish()
                 ?: throw IllegalStateException("VPN 接口建立失败（可能被系统拒绝）")
 
@@ -110,6 +114,8 @@ class AppGateVpnService : VpnService() {
             forwarder = AppGateForwarder(this, ::writeToTun).apply {
                 this.store = this@AppGateVpnService.store
                 currentNetwork = detectNetwork()
+                // DNS 黑洞修复：把目的为虚拟 DNS 的查询转发到真实 DNS
+                this.dnsServers = realDns
                 // packetLoop 已用 5 元组解析并回填 uidMap；拦截决策按 key 查询即可
                 uidResolver = { key -> AppGateBus.getUid(key) }
                 onBlocked = { p, uid -> emitCapture(p, uid, blocked = true) }
@@ -225,6 +231,29 @@ class AppGateVpnService : VpnService() {
         val caps = cm.activeNetwork?.let { cm.getNetworkCapabilities(it) }
         val wifi = caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
         return if (wifi) AppGateStore.NetworkType.WIFI else AppGateStore.NetworkType.MOBILE
+    }
+
+    /**
+     * 采集底层网络的真实 DNS 服务器（DNS 黑洞修复的数据来源）。
+     *
+     * 在 [establish] 之前调用：此时 VPN 接口尚未建立，遍历系统全部网络的
+     * LinkProperties 即可拿到真实 DNS；过滤掉虚拟 DNS 自身兜底防误采。
+     * 采集失败/为空时由 Forwarder 侧兜底为公共 DNS（223.5.5.5 / 119.29.29.29 / 8.8.8.8）。
+     */
+    @Suppress("DEPRECATION") // allNetworks 在 API 31+ 有替代，但 minSdk 兼容场景仍最通用
+    private fun detectRealDns(): List<InetAddress> {
+        val result = LinkedHashSet<InetAddress>()
+        runCatching {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            for (network in cm.allNetworks) {
+                val lp = cm.getLinkProperties(network) ?: continue
+                for (dns in lp.dnsServers) {
+                    val host = dns.hostAddress ?: continue
+                    if (!host.startsWith(VPN_DNS)) result.add(dns)
+                }
+            }
+        }
+        return result.toList()
     }
 
     private fun createChannel() {

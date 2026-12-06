@@ -133,10 +133,13 @@ class AppGatePacket private constructor(
             // ICMP：type=3 destination unreachable, code=3 port unreachable
             out.put(3.toByte())
             out.put(3.toByte())
-            out.putShort(0) // checksum
+            out.putShort(0) // checksum 由 fillIcmp 回填
             out.putInt(0) // unused
             out.put(srcPacket, 20, innerLen) // 原始 IP 头 + 8 字节
-            return out.array()
+            val result = out.array()
+            AppGateChecksum.fillIpHeader(result, 20)
+            AppGateChecksum.fillIcmp(result, 20)
+            return result
         }
 
         /** TCP 校验和（伪首部 + TCP 段），用于构造响应包。 */
