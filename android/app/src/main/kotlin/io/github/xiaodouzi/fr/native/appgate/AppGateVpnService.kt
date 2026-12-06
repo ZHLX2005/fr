@@ -1,0 +1,238 @@
+package io.github.xiaodouzi.fr.native.appgate
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.VpnService
+import android.os.Build
+import android.os.IBinder
+import android.os.ParcelFileDescriptor
+import androidx.core.app.NotificationCompat
+import java.io.FileInputStream
+import java.io.FileOutputStream
+
+/**
+ * APPGate VPN 核心服务。
+ *
+ * 职责：
+ * 1. 通过 [VpnService.Builder] 建立 TUN 接口，接管全网流量；
+ * 2. 读线程从 TUN 读原始 IPv4 包，交给 [AppGateForwarder] 转发/拦截；
+ * 3. 每个包解析后经 [AppGateBus] 上报抓包事件（原始 hex + 协议摘要）；
+ * 4. 按 uid 归属应用，结合 [AppGateStore] 规则决定 WiFi/移动网络放行。
+ *
+ * Builder 参数参考 PCAPdroid：`addAddress` + 两条 /1 路由覆盖全网 +
+ * `addDnsServer` 指向虚拟地址以捕获 DNS；用 `setMetered(false)` 避免被计入流量。
+ */
+class AppGateVpnService : VpnService() {
+
+    private var vpnInterface: ParcelFileDescriptor? = null
+    private var input: FileInputStream? = null
+    private var output: FileOutputStream? = null
+    private var forwarder: AppGateForwarder? = null
+    @Volatile
+    private var running = false
+    private var ioThread: Thread? = null
+
+    private lateinit var store: AppGateStore
+    private lateinit var apps: AppGateApps
+
+    companion object {
+        const val ACTION_START = "io.github.xiaodouzi.fr.appgate.START"
+        const val ACTION_STOP = "io.github.xiaodouzi.fr.appgate.STOP"
+        private const val CHANNEL_ID = "appgate_vpn"
+        private const val NOTIFY_ID = 8801
+
+        // VPN 虚拟地址段（与外网隔离）
+        private const val VPN_ADDR = "10.9.0.2"
+        private const val VPN_DNS = "10.9.0.1"
+        private const val MTU = 1500
+
+        fun start(context: Context) {
+            val i = Intent(context, AppGateVpnService::class.java).setAction(ACTION_START)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(i)
+            } else {
+                context.startService(i)
+            }
+        }
+
+        fun stop(context: Context) {
+            val i = Intent(context, AppGateVpnService::class.java).setAction(ACTION_STOP)
+            context.startService(i)
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        store = AppGateStore(this)
+        apps = AppGateApps(this)
+        createChannel()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_STOP -> { stopVpn(); return START_NOT_STICKY }
+            ACTION_START -> startVpn()
+        }
+        return START_STICKY
+    }
+
+    override fun onBind(intent: Intent?): IBinder? =
+        if (intent?.action == SERVICE_INTERFACE) super.onBind(intent) else null
+
+    private fun startVpn() {
+        if (running) return
+        AppGateBus.setState(VpnState.STARTING)
+        try {
+            // 防止自身流量回环：把自己排除在 VPN 之外
+            val builder = Builder()
+                .setSession("APPGate")
+                .setMtu(MTU)
+                .addAddress(VPN_ADDR, 24)
+                .addRoute("0.0.0.0", 1)
+                .addRoute("128.0.0.0", 1)
+                .addDnsServer(VPN_DNS)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) builder.setMetered(false)
+            runCatching { builder.addDisallowedApplication(packageName) }
+
+            vpnInterface = builder.establish()
+                ?: throw IllegalStateException("VPN 接口建立失败（可能被系统拒绝）")
+
+            input = FileInputStream(vpnInterface!!.fileDescriptor)
+            output = FileOutputStream(vpnInterface!!.fileDescriptor)
+
+            forwarder = AppGateForwarder(this, ::writeToTun).apply {
+                this.store = this@AppGateVpnService.store
+                currentNetwork = detectNetwork()
+                uidResolver = { key -> resolveUid(key) }
+                onBlocked = { p, uid -> emitCapture(p, uid, blocked = true) }
+            }
+
+            startForeground(NOTIFY_ID, buildNotification())
+            running = true
+            AppGateBus.setState(VpnState.RUNNING)
+
+            ioThread = Thread({ packetLoop() }, "appgate-tun-read").apply { start() }
+        } catch (e: Exception) {
+            AppGateBus.setState(VpnState.ERROR, e.message ?: "启动失败")
+            stopVpn()
+        }
+    }
+
+    private fun stopVpn() {
+        running = false
+        forwarder?.shutdown()
+        forwarder = null
+        runCatching { input?.close() }; input = null
+        runCatching { output?.close() }; output = null
+        runCatching { vpnInterface?.close() }; vpnInterface = null
+        ioThread = null
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        AppGateBus.setState(VpnState.IDLE)
+        stopSelf()
+    }
+
+    /** TUN 读循环。 */
+    private fun packetLoop() {
+        val buf = ByteArray(MTU + 100)
+        while (running) {
+            try {
+                val n = input?.read(buf) ?: break
+                if (n <= 0) continue
+                val packet = buf.copyOf(n)
+                // 抓包上报（解析与 hex 在 emitCapture 内）
+                val parsed = AppGatePacket.parse(packet)
+                if (AppGatePacket.isValid(parsed)) {
+                    val uid = resolveUid(parsed.key)
+                    emitCapture(parsed, uid, blocked = false)
+                    forwarder?.handlePacket(packet)
+                }
+            } catch (e: Exception) {
+                if (running) AppGateBus.setState(VpnState.ERROR, e.message ?: "读包异常")
+                break
+            }
+        }
+    }
+
+    /** 把响应包写回 TUN（供 Forwarder 回调）。 */
+    private fun writeToTun(packet: ByteArray) {
+        try {
+            synchronized(this) { output?.write(packet); output?.flush() }
+        } catch (e: Exception) {
+            // 忽略：连接可能已关闭
+        }
+    }
+
+    /** 抓包 -> 事件总线。 */
+    private fun emitCapture(p: AppGatePacket, uid: Int, blocked: Boolean) {
+        val pkg = apps.uidToPackage(uid)
+        val appName = apps.uidToAppName(uid) ?: "未知应用($uid)"
+        val summary = runCatching {
+            AppGateInspector.summarize(p.payload, p.srcPort, p.dstPort, p.protocol)
+        }.getOrDefault("${p.protocolName} · ${p.payload.size}B")
+        val event = CaptureEvent(
+            id = System.currentTimeMillis(),
+            tsMillis = System.currentTimeMillis(),
+            protocol = p.protocolName,
+            srcIp = p.srcIp, dstIp = p.dstIp,
+            srcPort = p.srcPort, dstPort = p.dstPort,
+            uid = uid,
+            packageName = pkg ?: "",
+            appName = appName,
+            bytes = p.raw.size,
+            flags = p.tcpFlags,
+            summary = summary,
+            rawHex = if (AppGateBus.recordRaw) AppGateInspector.toHex(p.raw) else "",
+            blocked = blocked,
+        )
+        AppGateBus.emit(event)
+    }
+
+    /**
+     * 5 元组 -> uid 归属解析。
+     *
+     * 优先取 Channel 侧预置的全局映射（按包名的规则触发时登记）；
+     * 未命中返回 -1（规则默认放行，保证 demo 可用不被误伤）。
+     * 精确的 inode->uid 反查由 PCAPdroid 的 native resolve_uid 实现，
+     * 本 demo 以轻量映射替代，已在参考仓库记录完整方案。
+     */
+    private fun resolveUid(key: String): Int = AppGateBus.getUid(key)
+
+    private fun detectNetwork(): AppGateStore.NetworkType {
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val caps = cm.activeNetwork?.let { cm.getNetworkCapabilities(it) }
+        val wifi = caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+        return if (wifi) AppGateStore.NetworkType.WIFI else AppGateStore.NetworkType.MOBILE
+    }
+
+    private fun createChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val ch = NotificationChannel(CHANNEL_ID, "APPGate 网络网关", NotificationManager.IMPORTANCE_LOW)
+            getSystemService(NotificationManager::class.java)?.createNotificationChannel(ch)
+        }
+    }
+
+    private fun buildNotification(): Notification {
+        val pi = packageManager.getLaunchIntentForPackage(packageName)?.let {
+            PendingIntent.getActivity(this, 0, it, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        }
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.stat_sys_upload)
+            .setContentTitle("APPGate 已启用")
+            .setContentText("正在接管流量 · 点击返回")
+            .setContentIntent(pi)
+            .setOngoing(true)
+            .build()
+    }
+
+    override fun onDestroy() {
+        stopVpn()
+        super.onDestroy()
+    }
+}
