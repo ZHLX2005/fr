@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../calendar_store.dart';
+import 'sqlite_browser.dart';
 import 'sqlite_storage.dart';
 
 /// SQLite 存储实例。
@@ -18,7 +19,13 @@ final sqliteSettingsRepositoryProvider = Provider<KeyValueRepository?>((ref) {
 });
 
 /// 日历任务访问层。数据库不可用时为 `null`，页面须显式处理空状态。
-final sqliteCalendarRepositoryProvider =
-    Provider<CalendarTaskRepository?>((ref) {
+final sqliteCalendarRepositoryProvider = Provider<CalendarTaskRepository?>((
+  ref,
+) {
   return ref.watch(sqliteStorageProvider)?.calendar;
+});
+
+/// 只读数据库浏览器。存储分析「数据库」页签读它；数据库不可用时为 null。
+final sqliteBrowserProvider = Provider<SqliteDatabaseBrowser?>((ref) {
+  return ref.watch(sqliteStorageProvider)?.browser;
 });

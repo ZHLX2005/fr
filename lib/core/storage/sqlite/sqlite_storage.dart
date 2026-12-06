@@ -1,3 +1,4 @@
+import 'sqlite_browser.dart';
 import 'sqlite_calendar_repository.dart';
 import 'sqlite_settings_repository.dart';
 import 'sqlite_store.dart';
@@ -9,7 +10,8 @@ import 'sqlite_store.dart';
 class SqliteStorage {
   SqliteStorage._(this._store)
     : settings = SqliteSettingsRepository(_store),
-      calendar = SqliteCalendarRepository(_store);
+      calendar = SqliteCalendarRepository(_store),
+      browser = SqliteDatabaseBrowserImpl(_store);
 
   final SqliteStore _store;
 
@@ -18,6 +20,9 @@ class SqliteStorage {
 
   /// 日历任务数据访问层。
   final SqliteCalendarRepository calendar;
+
+  /// 只读数据库浏览器（存储分析「数据库」页签用）。
+  final SqliteDatabaseBrowser browser;
 
   String get databasePath => _store.databasePath;
 

@@ -58,6 +58,17 @@ class SqliteStore {
     );
   }
 
+  /// 原生只读查询（PRAGMA / COUNT / 浏览器分页用）。
+  ///
+  /// 只暴露给同目录内的浏览器实现；值必须参数化，标识符必须来自
+  /// `sqlite_master` 白名单。
+  Future<List<Map<String, Object?>>> rawQuery(
+    String sql, [
+    List<Object?>? arguments,
+  ]) {
+    return _db.rawQuery(sql, arguments);
+  }
+
   Future<int> insert(String table, Map<String, Object?> values) {
     return _db.insert(table, values);
   }

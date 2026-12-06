@@ -14,6 +14,7 @@ import '../../core/note/note_root_scope.dart';
 import '../lab_container.dart';
 import '../../core/ui/global/button/main.dart';
 import '../../../core/utils/format/main.dart';
+import 'storage_db_tab.dart';
 
 /// 存储分析 Demo
 class StorageAnalyzeDemo extends DemoPage {
@@ -24,7 +25,7 @@ class StorageAnalyzeDemo extends DemoPage {
   String get slug => 'storage-analyze';
 
   @override
-  String get description => '管理应用本地存储，清理缓存数据';
+  String get description => '管理应用本地存储 · 清理缓存 · 浏览 SQLite 表数据';
 
   @override
   Widget buildPage(BuildContext context) {
@@ -77,7 +78,7 @@ class _StorageAnalyzePageState extends ConsumerState<_StorageAnalyzePage>
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 4, vsync: this);
+    _tabController = TabController(length: 5, vsync: this);
     WidgetsBinding.instance.addPostFrameCallback((_) => _loadStorageData());
   }
 
@@ -365,11 +366,16 @@ class _StorageAnalyzePageState extends ConsumerState<_StorageAnalyzePage>
           ),
           TabBar(
             controller: _tabController,
+            // 5 个页签在窄屏等宽平分会挤掉「多媒体文件」；改为可滚动，
+            // 保持每个标签完整可读。
+            isScrollable: true,
+            tabAlignment: TabAlignment.start,
             tabs: const [
               Tab(text: '存储数据'),
               Tab(text: '多媒体文件'),
               Tab(text: '应用配置'),
               Tab(text: '云同步'),
+              Tab(text: '数据库'),
             ],
           ),
           Expanded(
@@ -382,6 +388,7 @@ class _StorageAnalyzePageState extends ConsumerState<_StorageAnalyzePage>
                       _buildMediaTab(),
                       _buildPrefsTab(),
                       _CloudSyncTab(onAfterChange: _loadStorageData),
+                      const StorageDbTab(),
                     ],
                   ),
           ),
