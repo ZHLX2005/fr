@@ -8,6 +8,7 @@ import 'appgate/appgate_capture_tab.dart';
 import 'appgate/appgate_gateway_tab.dart';
 import 'appgate/appgate_models.dart';
 import 'appgate/appgate_service.dart';
+import 'appgate/appgate_session.dart' show kAppGateDemoSlug;
 
 /// APPGate —— Android 流量抓包 + 分应用联网控制 Demo。
 ///
@@ -20,7 +21,7 @@ class AppGateDemo extends DemoPage {
   String get title => 'APPGate';
 
   @override
-  String get slug => 'appgate';
+  String get slug => kAppGateDemoSlug;
 
   @override
   String get description => 'VpnService 抓包 + 分应用联网控制';
@@ -32,7 +33,9 @@ class AppGateDemo extends DemoPage {
   /// （AppGateVpnService 前台服务 + AppGateBus 进程级单例），页面 pop 后
   /// 抓包记录与联网规则继续存活、重进时 EventChannel.onListen 补发最近 100 条，
   /// 判据 =「用户离开页面时预期网关还在跑」→ session。
-  /// 状态托管由原生全局单例承担，无需 Flutter DemoSessionHost 接入。
+  /// 真身在原生层，Flutter 侧由 appgate_session.dart 的桥把运行态镜像进
+  /// DemoSessionHost（ownedByHost=false，不参与空闲回收）：监视面板可见、
+  /// drop 即停 VPN。
   @override
   DemoScope get scope => DemoScope.session;
 

@@ -6,6 +6,21 @@ import '../../../core/ai_chat/system_messages/system_events_controller.dart';
 import '../../../services/api_client.dart';
 import '../../../services/apk_download_service.dart';
 import '../../../core/utils/format/main.dart';
+import '../../demo_session_host.dart';
+
+/// APK 下载 demo 的稳定 slug（与 [ApiTestDemo.slug] 对齐）。
+/// 放在本层而非 demo 文件：manager（被 demo 引用）也要用它挂会话镜像，
+/// 反向 import 会成环。
+const kApkDownloadDemoSlug = 'api-test';
+
+/// APK 下载的会话镜像 token：真身在全局单例 [ApkDownloadManager] +
+/// 后台下载 isolate（前台服务），页面 pop 后下载继续。
+/// 挂进 DemoSessionHost 让「会话托管监视」面板可见；drop = 取消下载。
+/// ownedByHost=false：host 不拥有下载的生死，空闲回收绝不替用户杀下载。
+class ApkDownloadSession {
+  ApkDownloadSession._();
+  static final _instance = ApkDownloadSession._();
+}
 
 /// APK 下载状态
 class ApkDownloadState {
@@ -86,7 +101,40 @@ class ApkDownloadState {
 class ApkDownloadManager {
   static final ApkDownloadManager _instance = ApkDownloadManager._internal();
   factory ApkDownloadManager() => _instance;
-  ApkDownloadManager._internal();
+  ApkDownloadManager._internal() {
+    // 会话镜像：下载态（下载中/暂停）同步进 demoSessionHost，
+    // 让「会话托管监视」面板可见、可 drop（= 取消下载）。
+    state.addListener(_syncHostSession);
+  }
+
+  /// 下载态 → host 条目同步（幂等；state 的每次变更都会进来）。
+  ///
+  /// attach/drop 都走 ownedByHost=false 镜像语义：不参与空闲回收，
+  /// host 摘掉条目不等于取消下载——下载的生死只由真身状态决定。
+  void _syncHostSession() {
+    final s = state.value;
+    final active = s.isDownloading || s.isPaused;
+    final hosted = demoSessionHost.active[kApkDownloadDemoSlug];
+    if (active && hosted == null) {
+      demoSessionHost.attach<ApkDownloadSession>(
+        kApkDownloadDemoSlug,
+        () => ApkDownloadSession._instance,
+        // 真销毁 = 取消下载。仅在下载态才执行：完成/出错后摘镜像时
+        // 不应向已停止的后台 isolate 多发一条 cancel 指令。
+        onDispose: () async {
+          final s = state.value;
+          if (s.isDownloading || s.isPaused) await cancelDownload();
+        },
+        ownedByHost: false,
+      );
+    } else if (!active &&
+        hosted != null &&
+        hosted.state is ApkDownloadSession) {
+      // 下载结束（完成/取消/出错）：摘镜像。onDispose=cancelDownload 对
+      // 非下载态是幂等 no-op。
+      unawaited(demoSessionHost.drop(kApkDownloadDemoSlug));
+    }
+  }
 
   final ValueNotifier<ApkDownloadState> state =
       ValueNotifier(const ApkDownloadState());

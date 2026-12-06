@@ -1,13 +1,13 @@
 # Demo 运行时 Scope 审计与登记
 
 > 审计范围：`lib/lab/demos/**`（57 个 DemoPage 子类）
-> 审计日期：2026-10-12 首审 · 2026-12-06 复扫（联机 ×13 + appgate 迁 session）
+> 审计日期：2026-10-12 首审 · 2026-12-06 复扫（联机 ×13 + appgate 迁 session）· 2026-12-06 二修（真身在外部（原生/单例）的 session 补 host 镜像）
 > 设计全文：`docs/superpowers/specs/2026-10-12-demo-scope-design.md`
 > 托管设施：`lib/lab/demo_session_host.dart`（`DemoSessionHost` / `HostedSession`）
 
 ## 1. 结论摘要
 
-当前 scope 分组：**session ×15（remotetype + appgate + 联机房间 ×13，均已接 host 托管）· global ×0 · page ×42（默认）**。
+当前 scope 分组：**session ×16（remotetype + appgate + 联机房间 ×13 + api-test，均已接 host 托管）· global ×0 · page ×41（默认）**。
 
 ```text
 用户离开页面那一刻的预期：
@@ -19,7 +19,8 @@
 | slug | scope | 状态 | 托管对象 | 登记理由 | 落地 commit |
 | --- | --- | --- | --- | --- | --- |
 | `remotetype` | session | ✅ 已落地 | `RtSession`（WS + e2e 加密） | 用户离开页面时预期连接还在；pop 不断连、回前台自动重连 | `be1561ff` / `18a93506` |
-| `appgate` | session | ✅ 已落地 | 原生 `AppGateVpnService` + `AppGateBus` 全局单例 | VPN 网关/抓包状态在原生进程持有，离开页面存活、重进 EventChannel 补发 | 本轮（APPGate 任务 #46） |
+| `appgate` | session | ✅ 已落地 | 真身：原生 `AppGateVpnService` + `AppGateBus` 全局单例；host 内为 `AppGateSession` 镜像（ownedByHost=false，`appgate_session.dart` 桥同步） | VPN 网关/抓包状态在原生进程持有，离开页面存活、重进 EventChannel 补发；VPN 运行中在监视面板可见，drop 即停 VPN | 本轮（APPGate 任务 #46/#47） |
+| `api-test` | session | ✅ 已落地 | 真身：全局单例 `ApkDownloadManager` + 后台 isolate（前台服务）；host 内为 `ApkDownloadSession` 镜像（ownedByHost=false，manager 状态监听同步） | 页面 pop 后下载继续、重进可看进度；下载中在监视面板可见，drop 即取消下载 | 本轮（二修） |
 | `chess-online` | session | ✅ 已落地 | relay_v3 `RoomHandle`（`RoomSession`） | 房间连接随 host 托管；顺带修复系统返回时 handle 泄漏（原外层无 dispose） | 本轮 |
 | `coup-lua` | session | ✅ 已落地 | relay_v3 `RoomHandle`（`RoomSession`） | 同上，pop 不断连 + 重进 reattach 回对局 | 本轮 |
 | `cowrite-lua` | session | ✅ 已落地 | 同上 | 同上 | 本轮 |
@@ -38,6 +39,12 @@
 attach（进房）/ detach（pop）/ drop（显式退出）/ existing（重进 reattach），
 slug 单一来源常量在各 demo 文件内（`kXxxSlug`）。
 
+**真身在外部的镜像型托管**（`HostedSession.ownedByHost == false`）：
+真身住在原生前台服务 / 全局单例的 session demo（appgate、api-test），
+host 条目只是运行态镜像——监视面板可见、drop 即真销毁（停 VPN / 取消下载）；
+**不参与空闲回收**：host 不拥有真身生死，离开页面 15 分钟绝不构成
+替用户断网 / 杀下载的理由。摘除时机 = 真身自己状态结束后的同步。
+
 **迁移候选**（按优先级，动手前先在此登记）：
 
 | 候选 | 理由 | 备注 |
@@ -50,7 +57,7 @@ slug 单一来源常量在各 demo 文件内（`kXxxSlug`）。
 
 ## 3. Page scope 概况（默认值，不需逐条登记）
 
-47 个 demo 维持默认 `DemoScope.page`，分组见 game center（`kGameMeta`）与
+46 个 demo 维持默认 `DemoScope.page`，分组见 game center（`kGameMeta`）与
 `DemoType`（game ×15 / tool ×2 / util ×31，含 timePage ×3）。**出现以下情况必须迁 session：**
 单机 demo 里出现长连接、后台任务或跨页面共享的可变运行态。
 

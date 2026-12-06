@@ -98,6 +98,14 @@ class _SessionCard extends StatelessWidget {
   final Future<void> Function() onDrop;
 
   String get _status {
+    // 真身在 host 外（原生服务 / 全局单例）的镜像条目：detached 不会被回收，
+    // 状态语义也和 host 拥有的会话不同。
+    if (!hs.ownedByHost) {
+      final d = hs.detachedAt;
+      return d == null
+          ? '外部持有 · attached'
+          : '外部持有 · detached（真身仍在跑，drop 即真销毁）';
+    }
     final d = hs.detachedAt;
     if (d == null) return 'attached（页面在场）';
     final mins = DateTime.now().difference(d).inMinutes;

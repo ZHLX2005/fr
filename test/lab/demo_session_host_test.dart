@@ -153,6 +153,41 @@ void main() {
       expect(host.count, 0);
     });
 
+    test('外部持有（ownedByHost=false）detached 超时不回收', () async {
+      // 真身在原生/单例的镜像条目：host 不拥有它的生死，
+      // 离开页面 15 分钟绝不构成替用户停 VPN / 杀下载的理由。
+      final host = DemoSessionHost(maintenance: false);
+      var disposed = 0;
+      host.attach(
+        'appgate',
+        Object.new,
+        onDispose: () async => disposed += 1,
+        ownedByHost: false,
+      );
+      host.detach('appgate', now: t0);
+      final reaped = await host.reapIdle(
+        timeout: const Duration(minutes: 15),
+        now: t0.add(const Duration(hours: 24)),
+      );
+      expect(reaped, isEmpty, reason: '外部持有条目不参与空闲回收');
+      expect(disposed, 0);
+      expect(host.count, 1, reason: '镜像条目保留，监视面板持续可见');
+    });
+
+    test('外部持有条目显式 drop 仍真销毁（调 onDispose）', () async {
+      final host = DemoSessionHost(maintenance: false);
+      var disposed = 0;
+      host.attach(
+        'api-test',
+        Object.new,
+        onDispose: () async => disposed += 1,
+        ownedByHost: false,
+      );
+      await host.drop('api-test');
+      expect(disposed, 1, reason: 'drop 是唯一真销毁入口（停 VPN / 取消下载）');
+      expect(host.count, 0);
+    });
+
     test('回收后可重新 attach 全新对象', () async {
       final host = DemoSessionHost(maintenance: false);
       final first = host.attach('rt', Object.new, onDispose: () async {});

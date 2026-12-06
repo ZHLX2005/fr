@@ -34,6 +34,7 @@ class HostedSession {
     required this.onDispose,
     this.onAppBackground,
     this.onAppForeground,
+    this.ownedByHost = true,
   });
 
   /// 稳定身份 = demo slug：一个 demo 至多一条活动会话。同 demo 的多个入口
@@ -54,6 +55,16 @@ class HostedSession {
   /// 可选钩子：app 回到前台（resumed）。连接型会话在此做健康检查 + 自动重连
   /// （remotetype 的 `keepTypingUi` 重连就是这里该调的东西）。
   Future<void> Function()? onAppForeground;
+
+  /// 会话真身是否由 host 拥有。默认 true（连接 / 房间 / 计时器，页面 pop 后
+  /// 只有 host 知道它存在，没人认领就回收）。
+  ///
+  /// false = 真身在 host 之外（原生前台服务、全局单例、后台 isolate）：
+  /// 这里的条目只是**镜像**，让监视面板可见、可 drop 真销毁。这类条目
+  /// **不参与空闲回收**——host 不拥有它的生死，离开页面 15 分钟绝不构成
+  /// 替用户停 VPN / 杀下载的理由；真销毁只走显式 drop（面板按钮）或
+  /// 真身自己状态结束后的同步摘除。
+  final bool ownedByHost;
 
   /// 非 null = 页面已退出、暂无人认领（attach 会清零）。空闲回收从此刻起算。
   DateTime? detachedAt;
@@ -166,6 +177,7 @@ class DemoSessionHost {
     required Future<void> Function() onDispose,
     Future<void> Function()? onAppBackground,
     Future<void> Function()? onAppForeground,
+    bool ownedByHost = true,
   }) {
     _ensureForegroundLink();
     _ensureReapTimer();
@@ -197,6 +209,7 @@ class DemoSessionHost {
       onDispose: onDispose,
       onAppBackground: onAppBackground,
       onAppForeground: onAppForeground,
+      ownedByHost: ownedByHost,
     );
     return state;
   }
@@ -218,6 +231,9 @@ class DemoSessionHost {
 
   /// 空闲回收：detached 超过 [timeout] 的会话逐个销毁（attached 的永不动）。
   ///
+  /// 真身在 host 外的条目（[HostedSession.ownedByHost] == false）不回收——
+  /// 条目只是镜像，host 回收它改变不了真身状态，白摘。
+  ///
   /// 单个 onDispose 抛错不影响其余回收——回收路径上没有可恢复动作，
   /// 死连接销毁失败也无妨，故错误被吞。返回被回收的 slug 列表（日志/测试用）。
   /// 维护协程按 [kSessionReapCheckInterval] 周期调它；测试可传 now 钉时钟。
@@ -228,7 +244,10 @@ class DemoSessionHost {
     final deadline = (now ?? DateTime.now()).subtract(timeout);
     final stale = [
       for (final hs in _sessions.values)
-        if (hs.detachedAt != null && hs.detachedAt!.isBefore(deadline)) hs,
+        if (hs.ownedByHost &&
+            hs.detachedAt != null &&
+            hs.detachedAt!.isBefore(deadline))
+          hs,
     ];
     for (final hs in stale) {
       _sessions.remove(hs.slug);

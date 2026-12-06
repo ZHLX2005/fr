@@ -21,10 +21,18 @@ class ApiTestDemo extends DemoPage {
   /// slug 保持 `api-test`：导航钉选、图标表（`core/ui/lab/icons` 的
   /// `'api-test': '19-api-test'`）都按它认，改名等于让已钉的入口失效。
   @override
-  String get slug => 'api-test';
+  String get slug => kApkDownloadDemoSlug;
 
   @override
   String get description => '检查并下载 FR 最新版 APK（内部下载 / 浏览器下载 / 自动更新）';
+
+  /// 运行时归属：下载由全局单例 [ApkDownloadManager] + 后台 isolate
+  /// （Android 前台服务）承担，页面 pop 后下载继续、重进可看进度，
+  /// 判据 =「离开页面时预期下载还在跑」→ session。
+  /// 真身在 Flutter 单例层，由 manager 把下载态镜像进 DemoSessionHost
+  /// （ownedByHost=false，不参与空闲回收）：监视面板可见、drop 即取消下载。
+  @override
+  DemoScope get scope => DemoScope.session;
 
   @override
   Widget buildPage(BuildContext context) {
