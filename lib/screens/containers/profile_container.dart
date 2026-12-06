@@ -9,7 +9,7 @@ import '../profile/banner_crop_page.dart';
 import 'theme_container.dart';
 import '../../core/ui/global/renderers/main.dart';
 import '../../core/ui/global/nav/main.dart';
-import '../profile/easter_egg_menu_sheet.dart';
+import '../profile/easter_egg_modal.dart';
 import '../../core/ui/global/notification/main.dart';
 
 /// App 级 banner 路径缓存。
@@ -81,10 +81,10 @@ class _ProfilePageState extends State<ProfilePage> {
   }
   // ---------- /底部小字连点彩蛋 ----------
 
-  /// 彩蛋入口与设置页页头共用同一张 FR 风格菜单（见 easter_egg_menu_sheet）。
+  /// 彩蛋入口与设置页页头共用同一个 FR 风格弹窗（见 easter_egg_modal）。
   void _showEasterEggMenu() {
     HapticFeedback.mediumImpact();
-    showEasterEggMenuSheet(context);
+    showEasterEggModal(context);
   }
 
   @override

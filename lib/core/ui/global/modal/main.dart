@@ -1,46 +1,86 @@
-// Layer 4: Q 弹菜单浮卡 —— 在 BaseSheetScaffold 之上的入场 / 按压弹簧。
+// Layer 4: Q 弹居中弹窗 —— 居中 modal 面板与三段弹簧。
 //
-// 三段动效（全部只跑 transform / opacity，不重建子树）：
-//   1. 整卡入场：0.97 → 1.00 缩放 + 14dp 上浮，easeOutBack 过冲 ~10%；
-//   2. 子项错峰：品牌头 / 标题 / 分隔 / 菜单项 / 脚注按 55ms 间隔依次入场，
-//      子项自身再做 0.96 → 1.00 缩放与 14dp 上浮；
-//   3. 菜单行按压：按下 0.97、松手 easeOutBack 回弹。
+// 与底部抽屉区分：这里走 showGeneralDialog 的居中弹窗路由（PopupRoute），
+// 不是 showModalBottomSheet；弹窗从屏幕中心放大弹出，背景遮罩淡入。
 //
-// 路由用 showSpringSheet：复用全局底部弹层骨架，只把进出时长拉长到 420ms，
-// 让面板弹簧在路由滑入后还有收尾空间。MediaQuery.disableAnimations 时直接
-// 落到终态，不做动效。
+// 动效分层（全部只跑 transform / opacity，不重建子树）：
+//   1. 路由：整卡 0.84 → 1.00 缩放 + 轻微上浮，easeOutBack 过冲后回落；
+//   2. 内容：品牌头 / 标题 / 分隔 / 菜单项 / 脚注按 55ms 错峰入场；
+//   3. 菜单行：按下 0.97、松手 easeOutBack 回弹。
+//
+// MediaQuery.disableAnimations 时直接落到终态，不做内容动效。
 
 import 'package:flutter/material.dart';
 
 import '../../../../design_tokens/radius.dart';
 import '../../../../design_tokens/spacing.dart';
-import 'base_sheet.dart';
 
-/// 打开 Q 弹菜单浮卡（底部弹层 + 面板弹簧）。
-Future<T?> showSpringSheet<T>({
+/// 居中弹窗关闭按钮的定位 key（widget 测试 / 探针用）。
+const Key kSpringModalCloseKey = Key('spring-modal-close');
+
+/// 打开 Q 弹居中弹窗。
+///
+/// [barrierAlpha] 默认 0.38（居中 modal 比底部抽屉更聚焦）；
+/// [barrierDismissible] 为 true 时点击遮罩关闭。
+Future<T?> showSpringModal<T>({
   required BuildContext context,
   required WidgetBuilder builder,
-  double barrierAlpha = 0.28,
-  bool isDismissible = true,
+  double barrierAlpha = 0.38,
+  bool barrierDismissible = true,
+  Duration duration = const Duration(milliseconds: 380),
 }) {
-  return showBaseSheet<T>(
+  final reduceMotion = MediaQuery.disableAnimationsOf(context);
+  return showGeneralDialog<T>(
     context: context,
-    builder: builder,
-    barrierAlpha: barrierAlpha,
-    isDismissible: isDismissible,
-    animationStyle: const AnimationStyle(
-      duration: Duration(milliseconds: 420),
-      reverseDuration: Duration(milliseconds: 260),
-    ),
+    barrierDismissible: barrierDismissible,
+    barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
+    barrierColor: Colors.black.withValues(alpha: barrierAlpha),
+    transitionDuration: reduceMotion ? Duration.zero : duration,
+    pageBuilder: (context, animation, secondaryAnimation) {
+      return SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.lg,
+              vertical: AppSpacing.lg,
+            ),
+            child: builder(context),
+          ),
+        ),
+      );
+    },
+    transitionBuilder: (context, animation, secondaryAnimation, child) {
+      return AnimatedBuilder(
+        animation: animation,
+        child: child,
+        builder: (context, child) {
+          final t = animation.value;
+          final reversing = animation.status == AnimationStatus.reverse;
+          final spring = reversing
+              ? Curves.easeInCubic.transform(t)
+              : Curves.easeOutBack.transform(t);
+          final fade = reversing
+              ? Curves.easeIn.transform(t)
+              : Curves.easeOut.transform(t);
+          return Opacity(
+            opacity: fade,
+            child: Transform.translate(
+              offset: Offset(0, 24 * (1 - spring)),
+              child: Transform.scale(scale: 0.84 + 0.16 * spring, child: child),
+            ),
+          );
+        },
+      );
+    },
   );
 }
 
-/// Q 弹菜单面板：品牌头 / 标题 / 副标题 / 分隔 / 菜单项 / 脚注。
+/// Q 弹居中弹窗面板：品牌头 / 标题 / 副标题 / 分隔 / 菜单项 / 脚注。
 ///
-/// 面板高度随内容自适应（BaseSheetScaffold.shrinkToContent），适合菜单类
-/// 短内容；需要滚动内容时把长列表放进 [items] 并在业务侧自行约束高度。
-class SpringSheetPanel extends StatefulWidget {
-  const SpringSheetPanel({
+/// 宽度上限 [maxWidth]（默认 360），窄屏自动收缩到屏宽减两侧 24dp；
+/// 高度随内容，超高时由 showSpringModal 的滚动容器兜底。
+class SpringModalPanel extends StatefulWidget {
+  const SpringModalPanel({
     super.key,
     this.header,
     this.title,
@@ -51,66 +91,69 @@ class SpringSheetPanel extends StatefulWidget {
     this.itemSpacing = AppSpacing.sm,
     this.padding = const EdgeInsets.fromLTRB(
       AppSpacing.lg,
-      AppSpacing.xs,
       AppSpacing.lg,
       AppSpacing.lg,
+      AppSpacing.lg - 2,
     ),
-    this.radius,
+    this.maxWidth = 360,
+    this.radius = 28,
     this.surfaceColor,
-    this.borderColor,
+    this.showCloseButton = true,
+    this.closeTooltip = '关闭',
     this.enterDuration = const Duration(milliseconds: 620),
   });
 
   /// 品牌头 / 自绘 hero（可选）。
   final Widget? header;
 
-  /// 面板标题（居中、titleLarge w800）。
+  /// 弹窗标题（居中、titleLarge w800）。
   final String? title;
 
-  /// 面板副标题（居中、bodySmall onSurfaceVariant）。
+  /// 弹窗副标题（居中、bodySmall onSurfaceVariant）。
   final String? subtitle;
 
   /// 标题与菜单项之间的装饰分隔（可选）。
   final Widget? divider;
 
-  /// 菜单项（通常为 [SpringSheetItem]）。
+  /// 菜单项（通常为 [SpringModalItem]）。
   final List<Widget> items;
 
-  /// 面板脚注（可选，居中）。
+  /// 弹窗脚注（可选，居中）。
   final Widget? footer;
 
   /// 菜单项之间的间距；分隔之后的第一项用 AppSpacing.md。
   final double itemSpacing;
 
-  /// 面板内边距。
+  /// 弹窗内边距。
   final EdgeInsetsGeometry padding;
 
-  /// 面板圆角；null = BaseSheetScaffold 浮卡默认 28。
-  final double? radius;
+  /// 弹窗宽度上限。
+  final double maxWidth;
 
-  /// 面板底色；null = colorScheme.surface。
+  /// 弹窗圆角。
+  final double radius;
+
+  /// 弹窗底色；null = colorScheme.surface。
   final Color? surfaceColor;
 
-  /// 面板描边；null = 不描边。
-  final Color? borderColor;
+  /// 右上角关闭按钮；默认显示。
+  final bool showCloseButton;
 
-  /// 面板入场弹簧时长。
+  /// 关闭按钮 tooltip。
+  final String closeTooltip;
+
+  /// 内容错峰入场总时长。
   final Duration enterDuration;
 
   @override
-  State<SpringSheetPanel> createState() => _SpringSheetPanelState();
+  State<SpringModalPanel> createState() => _SpringModalPanelState();
 }
 
-class _SpringSheetPanelState extends State<SpringSheetPanel>
+class _SpringModalPanelState extends State<SpringModalPanel>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller = AnimationController(
     vsync: this,
     duration: widget.enterDuration,
-  );
-
-  late final CurvedAnimation _enter = CurvedAnimation(
-    parent: _controller,
-    curve: const Interval(0.0, 0.82, curve: Curves.easeOutBack),
   );
 
   bool _started = false;
@@ -129,7 +172,6 @@ class _SpringSheetPanelState extends State<SpringSheetPanel>
 
   @override
   void dispose() {
-    _enter.dispose();
     _controller.dispose();
     super.dispose();
   }
@@ -137,47 +179,67 @@ class _SpringSheetPanelState extends State<SpringSheetPanel>
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    return AnimatedBuilder(
-      animation: _enter,
-      // child 只构建一次：每个 tick 只套 Transform，不重建面板子树。
-      child: BaseSheetScaffold(
-        shrinkToContent: true,
-        radius: widget.radius,
-        surfaceColor: widget.surfaceColor ?? cs.surface,
-        borderColor: widget.borderColor,
-        child: Padding(padding: widget.padding, child: _buildContent()),
-      ),
-      builder: (context, child) {
-        final t = _enter.value;
-        return Transform.translate(
-          offset: Offset(0, 14 * (1 - t)),
-          child: Transform.scale(
-            scale: 0.97 + 0.03 * t,
-            alignment: Alignment.bottomCenter,
-            child: child,
+    final radius = BorderRadius.circular(widget.radius);
+    return ConstrainedBox(
+      constraints: BoxConstraints(maxWidth: widget.maxWidth),
+      child: Container(
+        decoration: BoxDecoration(
+          color: widget.surfaceColor ?? cs.surface,
+          borderRadius: radius,
+          border: Border.all(color: cs.outlineVariant.withValues(alpha: 0.55)),
+          boxShadow: [
+            BoxShadow(
+              color: cs.shadow.withValues(alpha: 0.20),
+              blurRadius: 40,
+              offset: const Offset(0, 16),
+            ),
+          ],
+        ),
+        child: ClipRRect(
+          borderRadius: radius,
+          child: Material(
+            type: MaterialType.transparency,
+            child: Stack(
+              children: [
+                Padding(padding: widget.padding, child: _buildContent()),
+                if (widget.showCloseButton)
+                  Positioned(
+                    top: AppSpacing.xxs,
+                    right: AppSpacing.xxs,
+                    child: IconButton(
+                      key: kSpringModalCloseKey,
+                      onPressed: () => Navigator.of(context).maybePop(),
+                      icon: const Icon(Icons.close_rounded, size: 18),
+                      color: cs.onSurfaceVariant,
+                      tooltip: widget.closeTooltip,
+                      visualDensity: VisualDensity.compact,
+                    ),
+                  ),
+              ],
+            ),
           ),
-        );
-      },
+        ),
+      ),
     );
   }
 
   Widget _buildContent() {
-    final entries = <_PanelEntry>[
-      if (widget.header != null) _PanelEntry(widget.header!, 0),
+    final entries = <_ModalEntry>[
+      if (widget.header != null) _ModalEntry(widget.header!, 0),
       if (widget.title != null || widget.subtitle != null)
-        _PanelEntry(
+        _ModalEntry(
           _TitleBlock(title: widget.title, subtitle: widget.subtitle),
           AppSpacing.md,
         ),
-      if (widget.divider != null) _PanelEntry(widget.divider!, AppSpacing.sm),
+      if (widget.divider != null) _ModalEntry(widget.divider!, AppSpacing.sm),
       for (var i = 0; i < widget.items.length; i++)
-        _PanelEntry(
+        _ModalEntry(
           widget.items[i],
           i == 0
               ? (widget.divider == null ? AppSpacing.sm : AppSpacing.md)
               : widget.itemSpacing,
         ),
-      if (widget.footer != null) _PanelEntry(widget.footer!, AppSpacing.md),
+      if (widget.footer != null) _ModalEntry(widget.footer!, AppSpacing.md),
     ];
 
     return Column(
@@ -197,8 +259,8 @@ class _SpringSheetPanelState extends State<SpringSheetPanel>
   }
 }
 
-class _PanelEntry {
-  const _PanelEntry(this.widget, this.gapBefore);
+class _ModalEntry {
+  const _ModalEntry(this.widget, this.gapBefore);
 
   final Widget widget;
   final double gapBefore;
@@ -277,8 +339,8 @@ class _StaggeredEntry extends StatelessWidget {
 ///
 /// 按下缩小到 0.97，松手 easeOutBack 回弹；底色 = 父级面板表面色，强调只由
 /// outlineVariant 描边承担（边框强调不叠 accent 浅底）。
-class SpringSheetItem extends StatefulWidget {
-  const SpringSheetItem({
+class SpringModalItem extends StatefulWidget {
+  const SpringModalItem({
     super.key,
     required this.title,
     this.subtitle,
@@ -303,10 +365,10 @@ class SpringSheetItem extends StatefulWidget {
   final VoidCallback? onTap;
 
   @override
-  State<SpringSheetItem> createState() => _SpringSheetItemState();
+  State<SpringModalItem> createState() => _SpringModalItemState();
 }
 
-class _SpringSheetItemState extends State<SpringSheetItem> {
+class _SpringModalItemState extends State<SpringModalItem> {
   bool _pressed = false;
 
   @override

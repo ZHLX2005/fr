@@ -18,7 +18,7 @@ import '../../core/ui/brand/fr_wordmark.dart';
 import '../../core/ui/brand/pea_pod_palette.dart';
 import '../../core/ui/global/nav/main.dart';
 import '../containers/theme_container.dart';
-import '../profile/easter_egg_menu_sheet.dart';
+import '../profile/easter_egg_modal.dart';
 import 'const_settings.dart';
 import 'pin_editor_sheet.dart';
 import 'pinned_grid.dart';
@@ -57,7 +57,7 @@ class _AppSettingsPageState extends ConsumerState<AppSettingsPage> {
       _brandTapCount = 0;
       _lastBrandTap = null;
       HapticFeedback.mediumImpact();
-      showEasterEggMenuSheet(context);
+      showEasterEggModal(context);
     }
   }
   // ---------- /页头品牌 lockup 连点彩蛋 ----------

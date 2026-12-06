@@ -1,11 +1,11 @@
-// 彩蛋菜单 —— 设置页页头 fr 品牌 lockup 连点 5 次唤起。
+// 彩蛋弹窗 —— 设置页页头 fr 品牌 lockup 连点 5 次唤起。
 //
-// 面板本体已抽到全局 Q 弹组件（core/ui/global/sheet/spring_sheet.dart）：
-// 整卡 easeOutBack 缩放上浮、品牌头 / 标题 / 豆点分隔 / 菜单行错峰入场、
-// 菜单行按下缩放松手回弹。本文件只负责彩蛋域内容与路由。
+// 面板本体已抽到全局 Q 弹 modal 组件（core/ui/global/modal/main.dart）：
+// 居中弹窗从屏幕中心 easeOutBack 放大弹出，品牌头 / 标题 / 豆点分隔 /
+// 菜单行错峰入场，菜单行按下缩放松手回弹。本文件只负责彩蛋域内容与路由。
 //
 // 旧版是 ProfilePage 底部的 AlertDialog：样式与 fr 品牌脱节。这里统一成
-// 同一种入口，并作为设置页彩蛋手势的唯一落点。
+// 同一种居中弹窗，并作为设置页彩蛋手势的唯一落点。
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -16,38 +16,38 @@ import '../../core/ui/brand/fr_brand_lockup.dart';
 import '../../core/ui/brand/fr_wordmark.dart';
 import '../../core/ui/brand/pea_pod_art.dart';
 import '../../core/ui/brand/pea_pod_palette.dart';
-import '../../core/ui/global/sheet/main.dart';
+import '../../core/ui/global/modal/main.dart';
 import '../../design_tokens/spacing.dart';
 import 'character_profile_page.dart';
 
-/// 彩蛋菜单弹层的定位 key（widget 测试 / 探针用）。
-const Key kEasterEggMenuSheetKey = Key('easter-egg-menu-sheet');
+/// 彩蛋居中弹窗的定位 key（widget 测试 / 探针用）。
+const Key kEasterEggModalKey = Key('easter-egg-modal');
 
 /// 「人物小谱」菜单行的定位 key。
-const Key kEasterEggProfileTileKey = Key('easter-egg-profile-tile');
+const Key kEasterEggProfileItemKey = Key('easter-egg-profile-item');
 
-/// 打开彩蛋菜单（FR 品牌风格 Q 弹浮卡）。
-Future<void> showEasterEggMenuSheet(BuildContext context) {
-  return showSpringSheet<void>(
+/// 打开彩蛋弹窗（FR 品牌风格 Q 弹居中 modal）。
+Future<void> showEasterEggModal(BuildContext context) {
+  return showSpringModal<void>(
     context: context,
-    builder: (_) => const EasterEggMenuSheet(),
+    builder: (_) => const EasterEggModal(),
   );
 }
 
-class EasterEggMenuSheet extends ConsumerStatefulWidget {
-  const EasterEggMenuSheet({super.key});
+class EasterEggModal extends ConsumerStatefulWidget {
+  const EasterEggModal({super.key});
 
   @override
-  ConsumerState<EasterEggMenuSheet> createState() => _EasterEggMenuSheetState();
+  ConsumerState<EasterEggModal> createState() => _EasterEggModalState();
 }
 
-class _EasterEggMenuSheetState extends ConsumerState<EasterEggMenuSheet> {
-  /// 第四颗豆的动画入口：点弹层里的豆荚 / 字标时同步跳出。
+class _EasterEggModalState extends ConsumerState<EasterEggModal> {
+  /// 第四颗豆的动画入口：点弹窗里的豆荚 / 字标时同步跳出。
   final GlobalKey<FrWordmarkState> _beanKey = GlobalKey();
 
   void _openCharacterProfile() {
     HapticFeedback.selectionClick();
-    // 先捕获 Navigator，再关弹层；pop 后 sheet 的 context 已出栈。
+    // 先捕获 Navigator，再关弹窗；pop 后 modal 的 context 已出栈。
     final navigator = Navigator.of(context);
     navigator.pop();
     navigator.push(
@@ -61,8 +61,8 @@ class _EasterEggMenuSheetState extends ConsumerState<EasterEggMenuSheet> {
     final palette = PeaPodPalette.of(themeMode);
     final cs = Theme.of(context).colorScheme;
 
-    return SpringSheetPanel(
-      key: kEasterEggMenuSheetKey,
+    return SpringModalPanel(
+      key: kEasterEggModalKey,
       header: Center(
         child: FrBrandLockup(
           palette: palette,
@@ -77,8 +77,8 @@ class _EasterEggMenuSheetState extends ConsumerState<EasterEggMenuSheet> {
       subtitle: 'fr 藏在这里的一点小东西',
       divider: _BeanTrail(colors: palette.dots),
       items: [
-        SpringSheetItem(
-          key: kEasterEggProfileTileKey,
+        SpringModalItem(
+          key: kEasterEggProfileItemKey,
           leading: IgnorePointer(
             child: SizedBox.square(
               dimension: 44,
