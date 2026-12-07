@@ -117,11 +117,6 @@ double _decorationRadiusX(Container container) {
   return radius.topLeft.x;
 }
 
-/// 月历整卡（周条+网格+抓手，22 圆角 surface 卡）定位器。
-Finder _monthCardFinder() => find.byWidgetPredicate(
-  (w) => w is Container && _decorationRadiusX(w) == 22,
-);
-
 void main() {
   testWidgets('月→年：ghost 与真实网格同参，源面板不硬切，交接连续', (
     tester,
@@ -230,6 +225,18 @@ void main() {
     await _pump(tester, initialTab: 0);
 
     // 年页此刻没有月网格；取真实 rowHeight 只能等月页布局后。
+    // 被点年卡矩形：expand ghost 在 t=0 被 transform 映射到起点年卡，
+    // 对齐目标是被点卡，不是落点月卡（getRect 返回 transform 后的全局框）。
+    final tappedMonth = DateTime.now().month;
+    final tappedCardRect = tester.getRect(
+      find.ancestor(
+        of: find.text('$tappedMonth月'),
+        matching: find.byWidgetPredicate(
+          (w) => w is Container && _decorationRadiusX(w) == 16,
+        ),
+      ).first,
+    );
+
     await tester.tap(
       find.descendant(
         of: find.byType(CalendarCapsuleNav),
@@ -282,19 +289,18 @@ void main() {
     expect(firstGhostRect, isNotNull, reason: '未定位到 ghost plate');
     await tester.pumpAndSettle();
 
-    // ghost 盒子 = 月历整卡矩形（落点与真卡重合）：与落定后的真实月卡对齐。
-    final realCardRect = tester.getRect(_monthCardFinder().first);
+    // ghost 起点必须与被点年卡重合（t=0 恒等映射到 startRect）。
     expect(
-      (firstGhostRect!.left - realCardRect.left).abs(),
+      (firstGhostRect!.left - tappedCardRect.left).abs(),
       lessThan(1.0),
-      reason: 'ghost 起点左边界 ${firstGhostRect.left} 与真实月卡 '
-          '${realCardRect.left} 不一致',
+      reason: 'ghost 起点左边界 ${firstGhostRect.left} 与被点年卡 '
+          '${tappedCardRect.left} 不一致',
     );
     expect(
-      (firstGhostRect.width - realCardRect.width).abs(),
+      (firstGhostRect.width - tappedCardRect.width).abs(),
       lessThan(1.0),
-      reason: 'ghost 起点宽度 ${firstGhostRect.width} 与真实月卡 '
-          '${realCardRect.width} 不一致',
+      reason: 'ghost 起点宽度 ${firstGhostRect.width} 与被点年卡 '
+          '${tappedCardRect.width} 不一致',
     );
   });
 }

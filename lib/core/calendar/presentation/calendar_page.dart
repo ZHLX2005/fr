@@ -780,6 +780,17 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
                               alpha: borderAlpha,
                             ),
                           ),
+                          // 月卡同款投影全程跟随（外层 Opacity 已随
+                          // plateOpacity 在尾段整体退场）：飞行体必须与
+                          // 白底卡片拉开层次，否则 plate 溶解后变「白板上
+                          // 白卡」，放大方向的容器生长肉眼不可见。
+                          boxShadow: [
+                            BoxShadow(
+                              color: palette.shadow,
+                              blurRadius: 44,
+                              offset: const Offset(0, 18),
+                            ),
+                          ],
                         ),
                         child: Stack(
                           children: [
