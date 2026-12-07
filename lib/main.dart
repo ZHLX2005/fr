@@ -1,7 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart'
-    show kIsWeb, debugPrint, defaultTargetPlatform, TargetPlatform;
+import 'package:flutter/foundation.dart' show debugPrint, kIsWeb;
 import 'package:flutter/material.dart' hide RichText;
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart' as classic_provider;
@@ -53,38 +52,15 @@ Future<dynamic> _handleRootMethodCall(MethodCall call) async {
   });
 }
 
-/// 打开 SQLite。Web 不启用，失败也不阻塞启动。
-///
-/// 桌面端（Windows/Linux）经 `sqflite_common_ffi` 走 FFI 实现（由
-/// [initSqliteDesktopFactory] 幂等初始化），原生 sqlite3 库由
-/// `sqlite3_flutter_libs` 打进构建产物；移动端沿用平台自带 SQLite。
-///
-/// 数据库生命周期由这里持有，再把 `SqliteStorage` 注入 Provider；
-/// feature 代码不允许自己打开数据库，只允许读 `sqliteStorageProvider`。
-Future<SqliteStorage?> _openSqliteStorageIfSupported() async {
-  if (kIsWeb) return null;
+/// 组合根预置启动期已打开的 SQLite 实例（打开失败 / 平台不支持时为 null，
+/// UI 侧可通过 notifier.retry() 惰性重试）。
+class _PreloadedSqliteStorage extends SqliteStorageNotifier {
+  _PreloadedSqliteStorage(this._initial);
 
-  initSqliteDesktopFactory();
+  final SqliteStorage? _initial;
 
-  final supported = defaultTargetPlatform == TargetPlatform.android ||
-      defaultTargetPlatform == TargetPlatform.iOS ||
-      defaultTargetPlatform == TargetPlatform.macOS ||
-      defaultTargetPlatform == TargetPlatform.windows ||
-      defaultTargetPlatform == TargetPlatform.linux;
-  if (!supported) {
-    debugPrint('[sqlite] 当前平台未启用 SQLite');
-    return null;
-  }
-
-  try {
-    final storage = await SqliteStorage.open();
-    debugPrint('[sqlite] 已初始化: ${storage.databasePath}');
-    return storage;
-  } catch (e, st) {
-    debugPrint('[sqlite] 初始化失败（不影响启动）: $e');
-    debugPrint('$st');
-    return null;
-  }
+  @override
+  SqliteStorage? build() => _initial;
 }
 
 void main() async {
@@ -168,8 +144,9 @@ void main() async {
     debugPrint('$st');
   }
 
-  // SQLite 结构化存储：打开失败只记录，不阻塞 App 启动；Provider 里为 null。
-  final sqliteStorage = await _openSqliteStorageIfSupported();
+  // SQLite 结构化存储：打开失败只记录，不阻塞 App 启动；Provider 里为 null，
+  // 失败原因注入 sqliteInitErrorProvider（存储分析页能看到真根因）。
+  final sqliteOutcome = await openSqliteStorageIfSupported();
 
   // 初始化消息策略
   registerMessageStrategies();
@@ -189,8 +166,10 @@ void main() async {
       TimetableStore.syncerProvider.overrideWithValue(
         const DefaultTimetableWidgetSyncer(),
       ),
-      if (sqliteStorage != null)
-        sqliteStorageProvider.overrideWithValue(sqliteStorage),
+      sqliteStorageProvider.overrideWith(() => _PreloadedSqliteStorage(
+        sqliteOutcome.storage,
+      )),
+      sqliteInitErrorProvider.overrideWithValue(sqliteOutcome.error),
     ],
   );
 

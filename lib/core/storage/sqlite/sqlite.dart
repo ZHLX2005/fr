@@ -8,6 +8,7 @@
 /// 这个约束由 `test/core/storage/sqlite/sqlite_access_guard_test.dart` 守门。
 library;
 
+export 'sqlite_bootstrap.dart';
 export 'sqlite_browser.dart';
 export 'sqlite_calendar_repository.dart';
 export 'sqlite_desktop_factory.dart';

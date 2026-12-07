@@ -34,6 +34,9 @@ class _StorageDbTabState extends ConsumerState<StorageDbTab> {
   bool _loadingPage = false;
   String? _error;
 
+  /// 惰性重试打开数据库的失败原因（与表读取错误分开显示）。
+  String? _retryError;
+
   int _pageSize = 20;
   int _offset = 0;
   int _loadToken = 0;
@@ -45,8 +48,11 @@ class _StorageDbTabState extends ConsumerState<StorageDbTab> {
   }
 
   Future<void> _bootstrap() async {
-    final browser = ref.read(sqliteBrowserProvider);
-    if (browser == null) {
+    final storage = ref.read(sqliteStorageProvider);
+    if (storage == null) {
+      // 数据库不可用：区分「平台未启用」与「打开失败（原因注入在
+      // sqliteInitErrorProvider）」，保留重试入口（notifier.retry 会
+      // 真正重跑 openDatabase，而不是重读一个恒 null 的值）。
       if (mounted) {
         setState(() {
           _browser = null;
@@ -55,8 +61,25 @@ class _StorageDbTabState extends ConsumerState<StorageDbTab> {
       }
       return;
     }
-    _browser = browser;
+    _browser = storage.browser;
     await _reloadTables();
+  }
+
+  /// 「重新检测」：惰性重试打开数据库（启动期失败后的第二条路）。
+  Future<void> _retryOpen() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    final reason = await ref.read(sqliteStorageProvider.notifier).retry();
+    final storage = ref.read(sqliteStorageProvider);
+    if (!mounted) return;
+    setState(() {
+      _browser = storage?.browser;
+      _retryError = reason;
+      _loading = false;
+    });
+    if (_browser != null) await _reloadTables();
   }
 
   Future<void> _reloadTables() async {
@@ -184,6 +207,11 @@ class _StorageDbTabState extends ConsumerState<StorageDbTab> {
   }
 
   Widget _buildUnavailable(ColorScheme scheme) {
+    // 根因显示：启动期记录的失败原因 > 惰性重试的失败原因 > 平台未启用。
+    final reason =
+        _retryError ??
+        ref.watch(sqliteInitErrorProvider) ??
+        '当前平台未启用 SQLite';
     return Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 420),
@@ -207,13 +235,24 @@ class _StorageDbTabState extends ConsumerState<StorageDbTab> {
               ),
               const SizedBox(height: AppSpacing.sm),
               Text(
-                '当前平台未启用 SQLite',
+                '数据库不可用',
                 style: Theme.of(context).textTheme.titleMedium,
               ),
               const SizedBox(height: AppSpacing.xs),
               Text(
-                'SQLite 仅在 Android / iOS / macOS 启用；'
-                'Web / Windows / Linux 使用 Hive 本地缓存。',
+                reason,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 12,
+                  height: 1.5,
+                  fontFamily: 'monospace',
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(height: AppSpacing.xs),
+              Text(
+                'Web / 不支持平台使用 Hive 本地缓存；'
+                '其余平台打开失败时会在上方显示原因。',
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   fontSize: 12,
@@ -223,7 +262,7 @@ class _StorageDbTabState extends ConsumerState<StorageDbTab> {
               ),
               const SizedBox(height: AppSpacing.md),
               OutlinedButton.icon(
-                onPressed: _bootstrap,
+                onPressed: _loading ? null : _retryOpen,
                 icon: const Icon(Icons.refresh, size: 18),
                 label: const Text('重新检测'),
               ),
