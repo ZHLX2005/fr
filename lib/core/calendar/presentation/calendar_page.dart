@@ -1,8 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart'
-    show kIsWeb, defaultTargetPlatform, TargetPlatform, ValueListenable;
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -196,12 +195,6 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
     _yearStagger.dispose();
     super.dispose();
   }
-
-  bool get _isMobilePlatform =>
-      !kIsWeb &&
-      (defaultTargetPlatform == TargetPlatform.android ||
-          defaultTargetPlatform == TargetPlatform.iOS ||
-          defaultTargetPlatform == TargetPlatform.macOS);
 
   bool get _reduceMotion => MediaQuery.of(context).disableAnimations;
 
@@ -473,7 +466,10 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
     // 量终态矩形并插入 ghost；源面板淡出与 ghost 插入必须同帧。
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_morphing) return;
-      final box = _monthGridAreaKey.currentContext?.findRenderObject();
+      // ghost 盒子 = 整张月历卡（原型量的是 .mleft）：容器从年卡「长成」
+      // 整张月卡，落点与真卡重合后由真卡接管——只长成网格区会让周条/
+      // 抓手区在换手帧凭空出现。
+      final box = _monthCardKey.currentContext?.findRenderObject();
       if (box is! RenderBox || !box.hasSize) {
         setState(() {
           _morphing = false;
@@ -486,14 +482,13 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
       }
       final monthRect = box.localToGlobal(Offset.zero) & box.size;
       final palette = CalendarPalette.of(context);
-      // 源面板不在这里硬切：它由 curve 驱动在转场前 45% 淡出（见
+      // 源面板不在这里硬切：它由 curve 驱动按原型 backK 同步淡出（见
       // _startMorphGhost 的 listener）。此处置 0 会让卡片外观/周条/抓手/
       // 日面板在同一帧全部消失，只剩 ghost 的裸网格。
       _startMorphGhost(
         finalRect: monthRect,
         startRect: cardRect,
         expand: true,
-        monthContent: _ghostMonthContent(palette),
         startContent: CalendarMiniMonthCard(
           month: monthFirst,
           today: _today,
@@ -519,10 +514,10 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
     _morphToMonth(key!.currentContext!, _visibleMonth);
   }
 
-  /// 月 → 年：ghost 月历缩回目标卡片位，年页网格 FLIP 汇聚 + 卡片错峰浮现。
+  /// 月 → 年：ghost 月历卡缩回目标卡片位，年页网格 FLIP 汇聚 + 卡片错峰浮现。
   void _morphToYear() {
     if (_morphing) return;
-    // 原型顺序：先量月历区矩形（月页尚在视口内），后 tabInstant。
+    // 原型顺序：先量月历卡与网格区矩形（月页尚在视口内），后 tabInstant。
     // 瞬跳后月页即被平移出屏，届时再量就拿到错误矩形了。
     final monthBox = _monthGridAreaKey.currentContext?.findRenderObject();
     if (monthBox is! RenderBox || !monthBox.hasSize) {
@@ -530,6 +525,15 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
       return;
     }
     final monthRect = monthBox.localToGlobal(Offset.zero) & monthBox.size;
+    // ghost 盒子升级成整卡（原型 .mleft）：只拿网格区当盒子，周条/抓手会
+    // 在 ghost 起飞帧原地凭空消失——整卡起飞，整卡一起缩。
+    final monthCardBox = _monthCardKey.currentContext?.findRenderObject();
+    if (monthCardBox is! RenderBox || !monthCardBox.hasSize) {
+      _setTab(0);
+      return;
+    }
+    final monthCardRect =
+        monthCardBox.localToGlobal(Offset.zero) & monthCardBox.size;
     // 一段做完：锁住源面板（月页）+ tab 瞬跳 + 目标面板隐形。源面板被
     // _morphKeepPane 钉在活动位，本帧外观与点击前完全一致；年页同帧完成
     // 布局（opacity=0 不绘制），post-frame 就能量到卡片矩形。
@@ -567,57 +571,101 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
       final palette = CalendarPalette.of(context);
       // 同 _morphToMonth：源面板交给 curve 淡出，不在此处硬切。
       _startMorphGhost(
-        finalRect: monthRect,
+        finalRect: monthCardRect,
         startRect: cardRect,
+        // 年网格 FLIP 汇聚仍按「网格区 → 目标卡」算：ghost 盒子升级成
+        // 整卡后，汇聚比例不能跟着整卡走，否则年网格起步就比月网格大。
+        flipFromRect: monthRect,
         expand: false,
-        monthContent: _ghostMonthContent(palette),
-        startContent: CalendarMiniMonthCard(
-          month: _visibleMonth,
-          today: _today,
-          markedDates: _yearMarkedDates,
-          mondayFirst: _mondayFirst,
-          palette: palette,
-          isCurrentMonth:
-              _visibleMonth.year == _today.year &&
-              _visibleMonth.month == _today.month,
-        ),
+        startContent: _ghostMonthCardContent(palette),
       );
     });
   }
 
-  Widget _ghostMonthContent(CalendarPalette palette) {
-    // 必须与真实月页同参，否则 ghost 到位那一帧会跳：
-    //  - rowHeight：真实月页传 calendarRowHeightFor(视口)，这里漏传会落到
-    //    默认的 kCalendarRowHeight(56)，窄屏真实是 52——网格行高差 4px，
-    //    OverflowBox 按 5×56=280 撑开，比 ghost 盒子（真实网格区高）高出
-    //    一截并溢出绘制，t=1 恒等时与真实网格对不上。
-    //  - 底色：真实网格区在卡片内（_cardDecoration 的 surface），不是
-    //    palette.background。
-    return Container(
-      color: palette.surface,
-      child: CalendarMonthGridContent(
-        month: _visibleMonth,
-        selectedDate: _selectedDate,
-        today: _today,
-        // ghost 可能被拉去放大任意月份（年卡点击），年集合是覆盖全年的
-        // 超集，任何月份都能拿到正确圆点。
-        markedDates: _yearMarkedDates,
-        mondayFirst: _mondayFirst,
-        palette: palette,
-        rowHeight: calendarRowHeightFor(MediaQuery.sizeOf(context)),
-        collapse: _collapse.value,
+  /// 月历卡内容克隆（原型 flyPlate 的 `src.cloneNode`）：
+  /// 周条 + 网格 + 抓手，装进 ghost 的纯色面板里随形变溶解。
+  ///
+  /// 必须与真实月卡同参，否则 ghost 起飞帧就会跳：
+  ///  - rowHeight：真实月页传 calendarRowHeightFor(视口)，这里漏传会落到
+  ///    默认的 kCalendarRowHeight(56)，窄屏真实是 52——网格行高差 4px，
+  ///    OverflowBox 按 5×56=280 撑开，比 ghost 盒子（真实卡高）高出一截。
+  ///  - 周条文案/间距、抓手图标：与 _buildGridCard 逐项对齐，只差装饰层
+  ///    （底色/边框/圆角由 ghost 的 plate 出，克隆保持透明）。
+  Widget _ghostMonthCardContent(CalendarPalette palette) {
+    const weekdays = ['一', '二', '三', '四', '五', '六', '日'];
+    final header = _mondayFirst ? weekdays : ['日', ...weekdays.sublist(0, 6)];
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 4),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(0, 2, 0, 6),
+            child: Row(
+              children: [
+                for (final w in header)
+                  Expanded(
+                    child: Center(
+                      child: Text(
+                        w,
+                        style: TextStyle(
+                          fontSize: 11,
+                          letterSpacing: 0.5,
+                          color: palette.textSecondary.withValues(alpha: 0.72),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: CalendarMonthGridContent(
+              month: _visibleMonth,
+              selectedDate: _selectedDate,
+              today: _today,
+              // ghost 可能被拉去放大任意月份（年卡点击），年集合是覆盖全年的
+              // 超集，任何月份都能拿到正确圆点。
+              markedDates: _yearMarkedDates,
+              mondayFirst: _mondayFirst,
+              palette: palette,
+              rowHeight: calendarRowHeightFor(MediaQuery.sizeOf(context)),
+              collapse: _collapse.value,
+            ),
+          ),
+          SizedBox(
+            height: 30,
+            child: Center(
+              child: Icon(
+                Icons.keyboard_arrow_down,
+                size: 22,
+                color: palette.textSecondary,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
 
-  /// ghost：铺在 [finalRect] 上，transform 在「映射到 [startRect]」与
-  /// 恒等之间插值；expand=true 卡片放大成月历，false 月历缩回卡片。
+  /// ghost：一块纯色面板铺在 [finalRect]（源卡矩形，t=0 原位覆盖真卡）上，
+  /// transform 在「映射到 [startRect]（目标卡矩形）」与恒等之间插值；
+  /// expand=true 年卡放大成月卡，false 月卡缩回年卡。
+  ///
+  /// 三个透明度通道（对齐原型 flyPlate，透明度必须随形变变化——恒 1 的
+  /// 硬块飞完再瞬间消失就是「突兀」的来源）：
+  ///  - plate：源卡底色保持不透明到最后 16% 才让位给真卡（node opacity）；
+  ///  - startContent：源内容克隆随形变溶解（ghostK）；
+  ///  - 源/目标面板：整页残影按 backK 同步淡出、目标页延迟淡入（paneD/L）。
+  ///
+  /// [flipFromRect]：月→年时年网格 FLIP 汇聚的源矩形（网格区，非整卡）。
   void _startMorphGhost({
     required Rect finalRect,
     required Rect startRect,
     required bool expand,
-    required Widget monthContent,
     required Widget startContent,
+    Rect? flipFromRect,
   }) {
     final overlay = Overlay.of(context);
     final overlayBox = overlay.context.findRenderObject() as RenderBox;
@@ -627,6 +675,21 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
     final dy = targetOrigin.dy - finalOrigin.dy;
     final scaleX = startRect.width / math.max(1.0, finalRect.width);
     final scaleY = startRect.height / math.max(1.0, finalRect.height);
+    // 年网格汇聚按「网格区 → 目标卡」单独算：ghost 盒子升级成整卡后，
+    // 汇聚比例不能跟着整卡走，否则年网格起步就比月网格大。
+    double flipDx = dx;
+    double flipDy = dy;
+    double flipSx = scaleX;
+    double flipSy = scaleY;
+    final flipFrom = flipFromRect;
+    if (flipFrom != null) {
+      final flipOrigin = overlayBox.globalToLocal(flipFrom.topLeft);
+      flipDx = targetOrigin.dx - flipOrigin.dx;
+      flipDy = targetOrigin.dy - flipOrigin.dy;
+      flipSx = startRect.width / math.max(1.0, flipFrom.width);
+      flipSy = startRect.height / math.max(1.0, flipFrom.height);
+    }
+    final palette = CalendarPalette.of(context);
 
     final controller = AnimationController(
       vsync: this,
@@ -639,27 +702,26 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
     _morphController = controller;
 
     // 目标面板淡入 + 源面板淡出 + 年网格汇聚：与 ghost 共用同一控制器
-    // （原型里 paneM/paneY opacity、.year-grid FLIP 与 ghost 同周期播放）。
+    // （原型里 paneM/paneY opacity、back 残影与 ghost 同周期播放）。
     curve.addListener(() {
       final t = curve.value;
+      // 目标页延迟淡入（原型 paneD/paneL）：放大 .56 起 .32 长；
+      // 缩小 .44 起 .34 长——先让源页/残影退干净，新页再进场。
       final targetIn = expand
-          ? ((t - 0.32) / 0.5).clamp(0.0, 1.0) // 原型 paneM：0.5 起淡入
-          : (t / 0.45).clamp(0.0, 1.0); // 原型 paneY：0.45 内淡入
+          ? ((t - 0.56) / 0.32).clamp(0.0, 1.0)
+          : ((t - 0.44) / 0.34).clamp(0.0, 1.0);
       _paneFade.value = targetIn;
-      // 源面板保持不透明，直到目标面板完全盖住它。旧实现让源/目标同时
-      // 做 1→0 与 0→1 的交叉淡变：全屏面板各留一半透明度时背景会从
-      // 中间透出来，整屏先暗后亮——这正是「年月切换闪一下」的来源。
-      // 现在目标面板被排到最上层且不透明，源面板在目标到达 1 的那一帧
-      // 直接撤掉（被完全遮住，视觉无变化）。
-      _morphKeepFade.value = targetIn >= 0.999 ? 0.0 : 1.0;
+      // 源面板整页残影随形变同步淡出（原型 backK），不再「保持 1 到
+      // 目标盖满再硬切」——周条/日面板/页头原地消失就是「不同步」。
+      _morphKeepFade.value = _backFadeOpacity(t, expand: expand);
       if (!expand) {
         // 网格汇聚与 expand 同形：起点变换 → 80% 过冲 → 恒等。
         _yearGridXform.value = _morphMatrix(
           t,
-          dx,
-          dy,
-          scaleX,
-          scaleY,
+          flipDx,
+          flipDy,
+          flipSx,
+          flipSy,
           expand: true,
         );
         _yearStagger.value = t;
@@ -672,14 +734,20 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
           animation: curve,
           builder: (context, _) {
             final t = curve.value;
-            final monthOpacity = expand
-                ? ((t - 0.42) / 0.58).clamp(0.0, 1.0)
-                : (t < 0.8 ? 1.0 : (1 - t) / 0.2);
-            final startOpacity = _cardFadeOpacity(t);
-            // 收缩方向 ghost 整体淡出（原型 gh opacity 1→.9→0）。
-            final ghostOpacity = expand
-                ? 1.0
-                : (t < 0.8 ? 1.0 - 0.1 * (t / 0.8) : (1 - t) / 0.2 * 0.9);
+            // plate 透明度：保持到最后 16% 才让位（原型 node 1@.84 → 0@1）。
+            // 落点即真卡（同底色+圆角收敛），淡出等于「真卡浮现」，无接缝。
+            final plateOpacity = t < 0.84 ? 1.0 : (1 - t) / 0.16;
+            // 源内容克隆随形变溶解（原型 ghostK）。
+            final startOpacity = _ghostContentOpacity(t, expand: expand);
+            // 圆角收敛：月卡 22 ↔ 年迷你卡 16（原型 borderRadius 过渡），
+            // 抵消换手帧的圆角跳变；底色两端都是 surface，无需颜色过渡。
+            final radius =
+                _kMorphRadiusMonth +
+                (_kMorphRadiusMini - _kMorphRadiusMonth) * (expand ? t : 1 - t);
+            // 边框向目标卡收敛：月卡有 1px 边、迷你卡没有。
+            final borderAlpha = expand
+                ? (t / 0.7).clamp(0.0, 1.0)
+                : 1 - (t / 0.7).clamp(0.0, 1.0);
             return Positioned(
               left: finalOrigin.dx,
               top: finalOrigin.dy,
@@ -691,7 +759,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
                 child: Material(
                   type: MaterialType.transparency,
                   child: Opacity(
-                    opacity: ghostOpacity.clamp(0.0, 1.0),
+                    opacity: plateOpacity.clamp(0.0, 1.0),
                     child: Transform(
                       alignment: Alignment.topLeft,
                       transform: _morphMatrix(
@@ -702,28 +770,31 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
                         scaleY,
                         expand: expand,
                       ),
-                      child: Stack(
-                        children: [
-                          // RepaintBoundary 必须在 Transform 内部：ghost 内容
-                          // 只光栅化一次，逐帧缩放只改合成矩阵。缺了它，42 个
-                          // 格子的文字会在每个新缩放下重新光栅化并重新对齐
-                          // 像素网格——就是转场里的「文字游动 / 闪烁」。
-                          Positioned.fill(
-                            child: Opacity(
-                              opacity: monthOpacity,
-                              child: RepaintBoundary(child: monthContent),
+                      child: Container(
+                        clipBehavior: Clip.antiAlias,
+                        decoration: BoxDecoration(
+                          color: palette.surface,
+                          borderRadius: BorderRadius.circular(radius),
+                          border: Border.all(
+                            color: palette.divider.withValues(
+                              alpha: borderAlpha,
                             ),
                           ),
-                          // 原型收缩方向 ghost 只装月历克隆；起点卡片
-                          // 克隆（cc）仅在放大方向存在。
-                          if (expand)
+                        ),
+                        child: Stack(
+                          children: [
+                            // RepaintBoundary 必须在 Transform 内部：ghost 内容
+                            // 只光栅化一次，逐帧缩放只改合成矩阵。缺了它，42 个
+                            // 格子的文字会在每个新缩放下重新光栅化并重新对齐
+                            // 像素网格——就是转场里的「文字游动 / 闪烁」。
                             Positioned.fill(
                               child: Opacity(
                                 opacity: startOpacity,
                                 child: RepaintBoundary(child: startContent),
                               ),
                             ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
                   ),
@@ -797,14 +868,46 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
     for (var i = 0; i < 4; i++) a[i] + (b[i] - a[i]) * p,
   ];
 
-  /// 起点卡片淡出：原型 cc {1} → {.5@.28} → {0@.55}。
-  double _cardFadeOpacity(double t) {
-    if (t < 0.28) return 1.0 - 0.5 * (t / 0.28);
-    if (t < 0.55) return 0.5 * (1.0 - (t - 0.28) / 0.27);
+  // morph plate 的两端圆角：月卡 22（_cardDecoration）、年迷你卡 16。
+  static const double _kMorphRadiusMonth = 22;
+  static const double _kMorphRadiusMini = 16;
+
+  /// 源面板整页残影淡出（原型 flyPlate 的 backK 关键帧，逐段线性）：
+  ///  - 放大（年→月）默认帧：1 → .94@.16 → .46@.38 → 0@.58；
+  ///  - 缩小（月→年）：1 → .78@.14 → .28@.28 → 0@.40（旧页先退干净，
+  ///    避免「整页残影 + 缩小卡片」两影相叠）。
+  double _backFadeOpacity(double t, {required bool expand}) {
+    if (expand) {
+      if (t <= 0.16) return 1.0 - 0.06 * (t / 0.16);
+      if (t <= 0.38) return 0.94 - 0.48 * ((t - 0.16) / 0.22);
+      if (t <= 0.58) return 0.46 * (1.0 - (t - 0.38) / 0.20);
+      return 0.0;
+    }
+    if (t <= 0.14) return 1.0 - 0.22 * (t / 0.14);
+    if (t <= 0.28) return 0.78 - 0.50 * ((t - 0.14) / 0.14);
+    if (t <= 0.40) return 0.28 * (1.0 - (t - 0.28) / 0.12);
     return 0.0;
   }
 
+  /// ghost 内源内容克隆的溶解曲线（原型 ghostK 关键帧）：
+  ///  - 放大：13% 内溶掉——别让卡片内容被拉到 3 倍发虚；
+  ///  - 缩小：26% 前保持、66% 溶完——内容还清晰时是主角，收拢后段只剩
+  ///    纯色面板滑进卡片位。
+  double _ghostContentOpacity(double t, {required bool expand}) {
+    if (expand) {
+      if (t <= 0.03) return 1.0;
+      if (t >= 0.13) return 0.0;
+      return 1.0 - (t - 0.03) / 0.10;
+    }
+    if (t <= 0.26) return 1.0;
+    if (t >= 0.66) return 0.0;
+    return 1.0 - (t - 0.26) / 0.40;
+  }
+
   final GlobalKey _monthGridAreaKey = GlobalKey();
+  // 月历**整卡**（周条+网格+抓手，原型 .mleft）外框 key：月→年 ghost 从
+  // 整卡矩形起飞（只从网格区起飞 = 只有网格在缩，周条/抓手原地硬切）。
+  final GlobalKey _monthCardKey = GlobalKey();
   // 整个月面板（含周条/任务面板），仅用于树位置保持；morph 矩形测量
   // 用 _monthGridAreaKey（对应原型的 #mArea——仅月历网格区）。
   final GlobalKey _monthPaneKey = GlobalKey();
@@ -1401,6 +1504,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
               storageMessage: _storageError,
               onRetryStorage: _retryStorage,
               gridAreaKey: _monthGridAreaKey,
+              cardKey: _monthCardKey,
               onCollapseDrive: _onCollapseDrive,
               onCollapseSettle: _onCollapseSettle,
               onFlipCommit: _flipMonth,

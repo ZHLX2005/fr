@@ -37,6 +37,7 @@ class CalendarMonthPane extends StatefulWidget {
     required this.onQuickAdd,
     this.onRetryStorage,
     this.gridAreaKey,
+    this.cardKey,
     this.rowHeight = kCalendarRowHeight,
   });
 
@@ -73,6 +74,13 @@ class CalendarMonthPane extends StatefulWidget {
   /// 月历网格区（weekday 表头之下、抓手之上）的 key，供容器变换
   /// 测量终态矩形——对应原型的 #mArea，不含周条/任务面板。
   final GlobalKey? gridAreaKey;
+
+  /// 月历**整卡**（周条+网格+抓手，原型 `.mleft`）外框的 key。
+  ///
+  /// 月→年 morph 的 ghost 从整卡矩形起飞（原型量的是 `.mleft` 而非
+  /// `#mArea`）——只从网格区起飞会让缩小的只有网格，周条/抓手原地
+  /// 硬切，整页看起来不同步。
+  final GlobalKey? cardKey;
 
   /// 单行行高（原型 `--row-h`：窄屏 52，宽屏按视口高 58/62/68/76）。
   final double rowHeight;
@@ -438,6 +446,7 @@ class _CalendarMonthPaneState extends State<CalendarMonthPane>
       },
     );
     return Container(
+      key: widget.cardKey,
       decoration: _cardDecoration(),
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 4),
       child: Column(

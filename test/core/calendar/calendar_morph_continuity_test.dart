@@ -100,6 +100,28 @@ double _effectiveOpacity(WidgetTester tester, Finder target) {
   return opacity;
 }
 
+/// ghost plate 定位器：overlay 里的纯色面板（antiAlias 裁剪 + 16/22 圆角），
+/// 页面内的真实卡片都不带 clipBehavior，不会误匹配。
+Finder _plateFinder() => find.byWidgetPredicate((w) {
+  if (w is! Container || w.clipBehavior != Clip.antiAlias) return false;
+  return _decorationRadiusX(w) == 22 || _decorationRadiusX(w) == 16;
+});
+
+/// 取 Container 装饰的圆角 x 值（无装饰/非圆角装饰返回 0）。
+/// 注意 BorderRadius 没有值语义的 ==，必须比较分量。
+double _decorationRadiusX(Container container) {
+  final decoration = container.decoration;
+  if (decoration is! BoxDecoration) return 0;
+  final radius = decoration.borderRadius;
+  if (radius is! BorderRadius) return 0;
+  return radius.topLeft.x;
+}
+
+/// 月历整卡（周条+网格+抓手，22 圆角 surface 卡）定位器。
+Finder _monthCardFinder() => find.byWidgetPredicate(
+  (w) => w is Container && _decorationRadiusX(w) == 22,
+);
+
 void main() {
   testWidgets('月→年：ghost 与真实网格同参，源面板不硬切，交接连续', (
     tester,
@@ -111,9 +133,6 @@ void main() {
           find.byType(CalendarMonthGridContent).first,
         );
     final realRowHeight = real.rowHeight;
-    final realRect = tester.getRect(
-      find.byType(CalendarMonthGridContent).first,
-    );
 
     await tester.tap(
       find.descendant(
@@ -122,13 +141,24 @@ void main() {
       ),
     );
 
+    // 真实月历整卡矩形（ghost 盒子 t=0 的对齐目标）。
+    final realCardRect = tester.getRect(
+      find.ancestor(
+        of: find.byKey(kCalendarMonthHandleKey),
+        matching: find.byWidgetPredicate(
+          (w) => w is Container && _decorationRadiusX(w) == 22,
+        ),
+      ).first,
+    );
+
     var sawGhost = false;
-    var firstGhostRect = Rect.zero;
+    Rect? firstGhostRect;
     for (var i = 0; i < 50; i++) {
       await tester.pump(const Duration(milliseconds: 16));
       final grids = find.byType(CalendarMonthGridContent);
       final year = _effectiveOpacity(tester, find.byType(CalendarYearPane));
       final month = _effectiveOpacity(tester, find.byType(CalendarMonthPane));
+      final ghostVisible = grids.evaluate().length >= 2;
 
       // 源面板不得在 ghost 插入的那一帧被硬切。
       if (i == 1) {
@@ -140,14 +170,18 @@ void main() {
         );
       }
 
-      // 交叉淡变：两面板不透明度之和不得塌到接近 0。
-      expect(
-        year + month,
-        greaterThan(0.5),
-        reason: '第 $i 帧两面板同时过淡（year=$year month=$month）',
-      );
+      // 原型式「经背景过渡」：源/目标面板允许同时淡（backK→0 与 paneD 起
+      // 淡入之间有窗口），但这个窗口里 ghost 必须在场——屏幕不能只剩背景。
+      if (year + month < 0.5) {
+        expect(
+          ghostVisible,
+          isTrue,
+          reason: '第 $i 帧两面板同时过淡（year=$year month=$month）'
+              '且 ghost 缺席——全屏只剩背景',
+        );
+      }
 
-      if (grids.evaluate().length >= 2) {
+      if (ghostVisible) {
         final ghost = tester.widget<CalendarMonthGridContent>(grids.last);
         expect(
           ghost.rowHeight,
@@ -155,26 +189,38 @@ void main() {
           reason: 'ghost rowHeight=${ghost.rowHeight} 与真实 $realRowHeight '
               '不一致，交接必跳',
         );
-        // 月→年：ghost 起点（t=0 恒等态）必须就是真实网格区矩形，
-        // 终点才是卡片矩形——方向别弄反。
-        if (!sawGhost) firstGhostRect = tester.getRect(grids.last);
+        // 月→年：ghost 整卡盒子起点（t=0 恒等态）必须就是真实月卡矩形，
+        // 终点才是年卡矩形——方向别弄反。
+        if (!sawGhost) {
+          final plate = _plateFinder();
+          if (plate.evaluate().isNotEmpty) {
+            firstGhostRect = tester.getRect(plate.first);
+          }
+        }
         sawGhost = true;
       }
     }
     expect(sawGhost, isTrue, reason: '全程未观察到 ghost');
+    expect(firstGhostRect, isNotNull, reason: '未定位到 ghost plate');
     await tester.pumpAndSettle();
 
     expect(
-      (firstGhostRect.left - realRect.left).abs(),
+      (firstGhostRect!.left - realCardRect.left).abs(),
       lessThan(1.0),
-      reason: 'ghost 起点左边界 ${firstGhostRect.left} 与真实网格 '
-          '${realRect.left} 不一致——量错了矩形',
+      reason: 'ghost 起点左边界 ${firstGhostRect.left} 与真实月卡 '
+          '${realCardRect.left} 不一致——量错了矩形',
     );
     expect(
-      (firstGhostRect.height - realRect.height).abs(),
+      (firstGhostRect.top - realCardRect.top).abs(),
       lessThan(1.0),
-      reason: 'ghost 起点高度 ${firstGhostRect.height} 与真实网格 '
-          '${realRect.height} 不一致',
+      reason: 'ghost 起点上边界 ${firstGhostRect.top} 与真实月卡 '
+          '${realCardRect.top} 不一致',
+    );
+    expect(
+      (firstGhostRect.height - realCardRect.height).abs(),
+      lessThan(1.0),
+      reason: 'ghost 起点高度 ${firstGhostRect.height} 与真实月卡 '
+          '${realCardRect.height} 不一致',
     );
   });
 
@@ -192,10 +238,9 @@ void main() {
     );
 
     var sawGhost = false;
-    var ghostRowHeight = -1.0;
+    Rect? firstGhostRect;
     for (var i = 0; i < 50; i++) {
       await tester.pump(const Duration(milliseconds: 16));
-      final grids = find.byType(CalendarMonthGridContent);
       final year = _effectiveOpacity(tester, find.byType(CalendarYearPane));
       final month = _effectiveOpacity(tester, find.byType(CalendarMonthPane));
 
@@ -208,31 +253,48 @@ void main() {
         );
       }
 
-      expect(
-        year + month,
-        greaterThan(0.1),
-        reason: '第 $i 帧两面板同时过淡（year=$year month=$month）',
-      );
+      // 原型式「经背景过渡」：两面板允许同时淡，但该窗口里 ghost（年页
+      // 12 卡 + ghost 克隆 = 13 张迷你卡）必须在场。
+      if (year + month < 0.5) {
+        final miniCards =
+            find.byType(CalendarMiniMonthCard).evaluate().length;
+        expect(
+          miniCards,
+          greaterThanOrEqualTo(13),
+          reason: '第 $i 帧两面板同时过淡（year=$year month=$month）'
+              '且 ghost 缺席（迷你卡 $miniCards 张）——全屏只剩背景',
+        );
+      }
 
-      if (grids.evaluate().length >= 2) {
-        sawGhost = true;
-        ghostRowHeight = tester
-            .widget<CalendarMonthGridContent>(grids.last)
-            .rowHeight;
+      if (!sawGhost) {
+        final miniCards =
+            find.byType(CalendarMiniMonthCard).evaluate().length;
+        if (miniCards >= 13) {
+          final plate = _plateFinder();
+          if (plate.evaluate().isNotEmpty) {
+            firstGhostRect = tester.getRect(plate.first);
+          }
+          sawGhost = true;
+        }
       }
     }
     expect(sawGhost, isTrue, reason: '全程未观察到 ghost');
+    expect(firstGhostRect, isNotNull, reason: '未定位到 ghost plate');
     await tester.pumpAndSettle();
 
-    // 转场结束后真实月页已可见：其 rowHeight 必须与 ghost 一致。
-    final real = tester.widget<CalendarMonthGridContent>(
-      find.byType(CalendarMonthGridContent).first,
+    // ghost 盒子 = 月历整卡矩形（落点与真卡重合）：与落定后的真实月卡对齐。
+    final realCardRect = tester.getRect(_monthCardFinder().first);
+    expect(
+      (firstGhostRect!.left - realCardRect.left).abs(),
+      lessThan(1.0),
+      reason: 'ghost 起点左边界 ${firstGhostRect.left} 与真实月卡 '
+          '${realCardRect.left} 不一致',
     );
     expect(
-      ghostRowHeight,
-      real.rowHeight,
-      reason: 'ghost rowHeight=$ghostRowHeight 与真实 ${real.rowHeight} '
-          '不一致，交接必跳',
+      (firstGhostRect.width - realCardRect.width).abs(),
+      lessThan(1.0),
+      reason: 'ghost 起点宽度 ${firstGhostRect.width} 与真实月卡 '
+          '${realCardRect.width} 不一致',
     );
   });
 }
