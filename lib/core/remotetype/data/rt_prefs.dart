@@ -814,7 +814,10 @@ class RtCanvasLayout {
     'buttons': {for (final e in buttons.entries) e.key: e.value.toJson()},
     if (vpad.isNotEmpty)
       'vk': {for (final e in vpad.entries) e.key: e.value.toJson()},
-    if (vpadOn) 'vo': true,
+    // vk 在场时 vo 必须显式落盘（含 false）：读侧对「vk 有、vo 缺」按旧
+    // 语义兜底为开，off 不落盘就活不过重进（整区每次重进都会重新显示）。
+    // vk 空时不写——无手柄布局维持旧形状（缺字段 = 缺省关）。
+    if (vpadOn || vpad.isNotEmpty) 'vo': vpadOn,
     if (hideShortcuts) 'hs': true,
   };
 
@@ -848,7 +851,10 @@ class RtCanvasLayout {
     var vpadOn = j['vo'] == true;
     final rawVk = j['vk'];
     if (rawVk is Map) {
-      vpadOn = true;
+      // 「vk 有、vo 缺」= 键级编排旧数据（旧版本写键即置开、从不落「关」
+      // 态）→ 区块兜底为开；显式 vo:false 是区块开关语义，信任它不强制翻
+      // （否则「编辑过键再收起整区」活不过重进——收起每次重进都被翻回）。
+      if (!j.containsKey('vo')) vpadOn = true;
       for (final e in rawVk.entries) {
         if (e.value is! Map) continue;
         vpad[e.key.toString()] = RtVpadKeyState.fromJson(

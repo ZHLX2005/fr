@@ -1229,6 +1229,27 @@ void main() {
       expect(RtCanvasLayout.fromJson(plain.toJson()).vpadOn, isFalse);
     });
 
+    test('编辑过键再收起整区：vo:false 显式落盘，重进不复活（持久化回归）', () {
+      // 复现路径：写键（vk 落条目）→ withVpadOn(false) 收起 → 存盘重读。
+      const base = RtCanvasLayout();
+      final keyed = base.withVpadKey('a', const RtVpadKeyState(x: 0.7, y: 0.6));
+      final collapsed = keyed.withVpadOn(false);
+      expect(collapsed.vpadOn, isFalse);
+      expect(collapsed.vpad, isNotEmpty);
+      final json = collapsed.toJson();
+      expect(json['vo'], isFalse, reason: 'vk 在场时 off 必须显式落盘');
+      final restored = RtCanvasLayout.fromJson(json);
+      expect(restored.vpadOn, isFalse, reason: '收起须活过重进（整区不复活）');
+      expect(restored.vpad['a']?.x, 0.7, reason: '键级编排保留（重开恢复原样）');
+      // 旧数据兼容：「vk 有、vo 缺」仍按区块在场的旧语义兜底为开。
+      final legacy = RtCanvasLayout.fromJson(const {
+        'vk': {
+          'a': {'x': 0.7, 'y': 0.6},
+        },
+      });
+      expect(legacy.vpadOn, isTrue);
+    });
+
     test('copyWith 三态语义：不给 = 保留，显式给 null = 清位（仅迁移用）', () {
       const s = RtVpadKeyState(x: 0.8, y: 0.5, s: 1.4);
       expect(s.copyWith(v: false).x, 0.8, reason: '不给 x = 保留');
