@@ -86,7 +86,13 @@ class AppGateLocalProxy(
         val input = PushbackInputStream(client.getInputStream(), AppGateTlsPeek.MAX_PEEK_BYTES)
         val output = client.getOutputStream()
         if (target.port == 80) {
-            plaintextHttp(input, output, target.host, target.port, target.key)
+            // 明文 HTTP 解析同样只在开关开启时进行：关闭解密后代理可能因懒启动
+            // 仍在运行，不能继续替用户解析全部应用的明文流量。
+            if (config.enabled) {
+                plaintextHttp(input, output, target.host, target.port, target.key)
+            } else {
+                relay(input, output, target)
+            }
             return
         }
         val packageName = appOfKey(target.key)
@@ -120,9 +126,9 @@ class AppGateLocalProxy(
 
             // JSSE 只提供基于 Socket 的服务端 TLS：用回环 socket 承载已窥探的字节，
             // 避免 ClientHello 在流与 socket 之间丢失。
-            val serverBytesSent = AtomicBoolean(false)
+            val handshakeBytesSent = AtomicBoolean(false)
             val tlsBridge = try {
-                serveTls(input, output, host, target.port, serverBytesSent)
+                serveTls(input, output, host, target.port, handshakeBytesSent)
             } catch (e: Exception) {
                 // 客户端拒绝自签证书（SSL Pinning / 未信任用户 CA）：本条连接必然失败，
                 // 记录失败键让同「应用 + 主机」的后续连接直接透传，避免应用持续断网。
@@ -131,7 +137,7 @@ class AppGateLocalProxy(
                 // 此时连接被拒几乎必然与证书有关；未发出任何字节就断开视为客户端
                 // 正常取消，不标记（否则正常取消会误伤可解密主机）。
                 val rejected = e is javax.net.ssl.SSLException ||
-                    (e is java.io.IOException && serverBytesSent.get())
+                    (e is java.io.IOException && handshakeBytesSent.get())
                 if (rejected && failureKey != null) {
                     failures.markFailed(failureKey)
                     onMitmFailure(host, packageName, target.key)
@@ -142,6 +148,13 @@ class AppGateLocalProxy(
             val clientTls = tlsBridge.tls
             val serverTls = runCatching { ca.sslSocketOver(upstream, host) }.getOrElse {
                 tlsBridge.close()
+                // 上游腿握手失败（真实服务器证书不可信：自签名端点 / 私有 CA /
+                // captive portal）：与客户端腿同构——部分应用自带自定义信任库，
+                // 直连本可成功，不能替它持续失败。标记失败键回退透传。
+                if (it is javax.net.ssl.SSLException && failureKey != null) {
+                    failures.markFailed(failureKey)
+                    onMitmFailure(host, packageName, target.key)
+                }
                 throw it
             }
             serverTls.soTimeout = 0
@@ -201,7 +214,7 @@ class AppGateLocalProxy(
      * 以服务端身份终结 TLS：把 [input]（含已窥探回推的 ClientHello）灌入回环 socket，
      * 再把 SSLSocket 产出的密文写回 [output]。两条泵线程随连接关闭自然结束。
      *
-     * [serverBytesSent] 在 egress 泵首次向客户端写出 TLS 记录时置位：握手失败时
+     * [handshakeBytesSent] 在 egress 泵首次向客户端写出 TLS 记录时置位：握手失败时
      * 调用方据此区分「客户端看到了我们的证书才拒绝」（应记失败键）与
      * 「客户端未收到任何握手消息就断开」（正常取消，不记）。
      */
@@ -210,7 +223,7 @@ class AppGateLocalProxy(
         output: java.io.OutputStream,
         host: String,
         port: Int,
-        serverBytesSent: AtomicBoolean,
+        handshakeBytesSent: AtomicBoolean,
     ): TlsBridge {
         val listener = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
         var engine: Socket? = null
@@ -234,7 +247,7 @@ class AppGateLocalProxy(
             val egress = pump
             Thread({
                 try {
-                    // 逐块写出并置位 serverBytesSent：握手失败发生在传输中途，
+                    // 逐块写出并置位 handshakeBytesSent：握手失败发生在传输中途，
                     // 不能等流结束（copyTo 返回）才标记，否则标志永远来不及置位。
                     val buf = ByteArray(8192)
                     val source = egress.getInputStream()
@@ -242,7 +255,7 @@ class AppGateLocalProxy(
                         val n = source.read(buf)
                         if (n < 0) break
                         output.write(buf, 0, n)
-                        serverBytesSent.set(true)
+                        handshakeBytesSent.set(true)
                     }
                     output.flush()
                 } catch (_: Exception) {

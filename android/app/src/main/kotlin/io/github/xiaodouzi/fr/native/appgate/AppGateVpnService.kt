@@ -327,7 +327,7 @@ class AppGateVpnService : VpnService() {
                 appName = appName.ifEmpty { "未知应用" },
                 bytes = 0,
                 flags = 0,
-                summary = "TLS 握手被客户端拒绝（证书固定或未信任用户 CA），该应用+主机后续连接已回退透传",
+                summary = "TLS 握手被拒绝（客户端固定证书/未信任 CA，或上游服务器证书不可信），该应用+主机后续连接已回退透传",
                 rawHex = "",
                 blocked = false,
             ),
