@@ -157,7 +157,7 @@ class AppGateVpnService : VpnService() {
                 runCatching { protect(socket) }.getOrDefault(false)
             }
             forwarder?.appOfKey = { key -> apps.uidToPackage(AppGateBus.getUid(key)) }
-            forwarder?.onMitmFailure = { host, pkg, key -> emitMitmFailure(host, pkg, key) }
+            forwarder?.onMitmFailure = { host, pkg, key, port -> emitMitmFailure(host, pkg, key, port) }
             if (mitmConfig.enabled) {
                 val proxyPort = forwarder?.startLocalProxy()
                 if (proxyPort == null) mitmDegraded = true
@@ -312,7 +312,7 @@ class AppGateVpnService : VpnService() {
      * MITM 握手被客户端拒绝（SSL Pinning / 未信任用户 CA）时上报一条抓包记录，
      * 让「按应用解密后 App 断连」可解释：该应用的失败主机已自动回退透传。
      */
-    private fun emitMitmFailure(host: String, packageName: String?, key: String) {
+    private fun emitMitmFailure(host: String, packageName: String?, key: String, port: Int) {
         val uid = AppGateBus.getUid(key)
         val appName = packageName?.let { apps.uidToAppName(uid) } ?: ""
         AppGateBus.emit(
@@ -321,7 +321,7 @@ class AppGateVpnService : VpnService() {
                 tsMillis = System.currentTimeMillis(),
                 protocol = "TLS",
                 srcIp = "local", dstIp = host,
-                srcPort = 0, dstPort = 443,
+                srcPort = 0, dstPort = port,
                 uid = uid,
                 packageName = packageName ?: "",
                 appName = appName.ifEmpty { "未知应用" },

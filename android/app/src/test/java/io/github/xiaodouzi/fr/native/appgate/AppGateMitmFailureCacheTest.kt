@@ -77,6 +77,16 @@ class AppGateMitmFailureCacheTest {
                 serverHandshakeSent = true,
             ),
         )
+        // 刻意的宽语义：协议版本 / cipher 不匹配的 alert 也以 SSLException 形态到达
+        // （此时可能尚未发出我方任何字节）。这类主机同样无法被终结，按拒绝回退
+        // 透传方向安全（应用不断网），故不区分 serverHandshakeSent——此测试锁住
+        // 该边界，改动前请三思回退语义。
+        assertTrue(
+            AppGateMitmFailureCache.isRejection(
+                javax.net.ssl.SSLException("Received fatal alert: protocol_version"),
+                serverHandshakeSent = false,
+            ),
+        )
     }
 
     @Test

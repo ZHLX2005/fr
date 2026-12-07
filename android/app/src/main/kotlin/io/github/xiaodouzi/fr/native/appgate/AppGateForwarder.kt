@@ -96,9 +96,9 @@ class AppGateForwarder(
     @Volatile
     var appOfKey: (String) -> String? = { null }
 
-    /** 客户端拒绝自签证书回调（主机, 包名, key）。 */
+    /** 客户端拒绝自签证书回调（主机, 包名, key, 目标端口）。 */
     @Volatile
-    var onMitmFailure: (String, String?, String) -> Unit = { _, _, _ -> }
+    var onMitmFailure: (String, String?, String, Int) -> Unit = { _, _, _, _ -> }
 
     /** HTTPS 解密本地代理；null 表示完全直连。 */
     @Volatile

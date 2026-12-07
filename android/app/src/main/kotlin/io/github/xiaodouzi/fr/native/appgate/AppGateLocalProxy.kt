@@ -27,8 +27,8 @@ class AppGateLocalProxy(
     private val onMessage: (AppGateDecryptedMessage, String) -> Unit,
     /** 连接 5 元组 key -> 归属应用包名（uid 解析失败返回 null）；用于按应用解密。 */
     private val appOfKey: (String) -> String? = { null },
-    /** 客户端拒绝自签证书时回调（主机, 包名, key），供上层上报一条抓包记录。 */
-    private val onMitmFailure: (String, String?, String) -> Unit = { _, _, _ -> },
+    /** 客户端拒绝自签证书时回调（主机, 包名, key, 目标端口），供上层上报一条抓包记录。 */
+    private val onMitmFailure: (String, String?, String, Int) -> Unit = { _, _, _, _ -> },
 ) : Closeable {
     private val running = AtomicBoolean(false)
     private val sockets = CopyOnWriteArrayList<Socket>()
@@ -141,7 +141,7 @@ class AppGateLocalProxy(
                     failureKey != null
                 ) {
                     failures.markFailed(failureKey)
-                    onMitmFailure(host, packageName, target.key)
+                    onMitmFailure(host, packageName, target.key, target.port)
                 }
                 throw e
             }
@@ -154,7 +154,7 @@ class AppGateLocalProxy(
                 // 直连本可成功，不能替它持续失败。标记失败键回退透传。
                 if (it is javax.net.ssl.SSLException && failureKey != null) {
                     failures.markFailed(failureKey)
-                    onMitmFailure(host, packageName, target.key)
+                    onMitmFailure(host, packageName, target.key, target.port)
                 }
                 throw it
             }

@@ -106,7 +106,7 @@ class _AppGateMitmAppsPageState extends State<AppGateMitmAppsPage> {
                   label: const Text('含系统'),
                   selected: _includeSystem,
                   onSelected: (v) {
-                    _includeSystem = v;
+                    setState(() => _includeSystem = v); // 立即高亮，不等列表重载
                     _load();
                   },
                 ),
