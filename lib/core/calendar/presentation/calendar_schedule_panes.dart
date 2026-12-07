@@ -370,6 +370,7 @@ class CalendarTimeline extends StatelessWidget {
     required this.showNowLine,
     required this.palette,
     required this.onToggle,
+    this.onEdit,
     this.dayDates = const [],
     this.onCreateAt,
     this.onResize,
@@ -385,6 +386,10 @@ class CalendarTimeline extends StatelessWidget {
   final bool showNowLine;
   final CalendarPalette palette;
   final ValueChanged<CalendarTask> onToggle;
+
+  /// 点任务块：打开编辑表单（对齐原型 openSheet({task})——点行编辑，
+  /// 勾完成只由日程/日面板的勾选圆点承担）。
+  final ValueChanged<CalendarTask>? onEdit;
 
   /// 点按空白：返回四舍五入到 30 分钟的起始时刻。
   final ValueChanged<DateTime>? onCreateAt;
@@ -446,7 +451,14 @@ class CalendarTimeline extends StatelessWidget {
                   dense: cols > 1,
                   palette: palette,
                   color: calendarTaskColor(task.colorValue, task.id),
-                  onTap: () => onToggle(task),
+                  onTap: () {
+                    final edit = onEdit;
+                    if (edit != null) {
+                      edit(task);
+                    } else {
+                      onToggle(task);
+                    }
+                  },
                   onResize: onResize,
                 ),
               );
@@ -978,6 +990,7 @@ class CalendarAgendaPane extends StatelessWidget {
     this.storageMessage,
     this.onRetry,
     required this.onToggle,
+    required this.onEdit,
     required this.onDelete,
   });
 
@@ -989,6 +1002,7 @@ class CalendarAgendaPane extends StatelessWidget {
   final String? storageMessage;
   final VoidCallback? onRetry;
   final ValueChanged<CalendarTask> onToggle;
+  final ValueChanged<CalendarTask> onEdit;
   final ValueChanged<CalendarTask> onDelete;
 
   @override
@@ -1096,6 +1110,7 @@ class CalendarAgendaPane extends StatelessWidget {
                 task: task,
                 palette: palette,
                 onToggle: () => onToggle(task),
+                onEdit: () => onEdit(task),
                 onDelete: () => onDelete(task),
               ),
           ],
@@ -1110,12 +1125,14 @@ class _AgendaRow extends StatelessWidget {
     required this.task,
     required this.palette,
     required this.onToggle,
+    required this.onEdit,
     required this.onDelete,
   });
 
   final CalendarTask task;
   final CalendarPalette palette;
   final VoidCallback onToggle;
+  final VoidCallback onEdit;
   final VoidCallback onDelete;
 
   @override
@@ -1129,6 +1146,9 @@ class _AgendaRow extends StatelessWidget {
               '${(task.end ?? task.start).minute.toString().padLeft(2, '0')}';
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
+      // 点卡 = 打开编辑（原型：日程点卡 → selectDate + openSheet({task})）；
+      // 勾完成只由左侧圆点承担。
+      onTap: onEdit,
       onLongPress: onDelete,
       child: Container(
         margin: const EdgeInsets.only(top: 6),

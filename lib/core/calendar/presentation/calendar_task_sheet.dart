@@ -7,96 +7,86 @@ import 'calendar_controls.dart';
 import 'calendar_palette.dart';
 import 'calendar_pickers.dart';
 
-/// 添加任务底部表单。返回 null 表示取消。
 Future<CalendarTaskDraft?> showCalendarTaskSheet(
   BuildContext context, {
   required CalendarPalette palette,
   required DateTime initialDate,
   TimeOfDay? initialTime,
+  CalendarTask? initialTask,
 }) {
   return showBaseSheet<CalendarTaskDraft>(
     context: context,
     barrierAlpha: 0.18,
-    builder: (_) => _CalendarTaskSheet(
-      palette: palette,
-      initialDate: initialDate,
-      initialTime: initialTime,
-    ),
+    builder: (sheetContext) {
+      return _TaskSheetForm(
+        palette: palette,
+        sheetContext: sheetContext,
+        initialDate: initialDate,
+        initialTime: initialTime,
+        initialTask: initialTask,
+      );
+    },
   );
 }
 
-/// 表单本体做成 StatefulWidget：控制器随子树一起 dispose。
-///
-/// 旧实现把 TextEditingController 建在函数里、`await showBaseSheet` 返回后
-/// 立即 dispose；而弹层的退场动画还没播完，TextField 仍在重建，debug 下会
-/// 触发「A TextEditingController was used after being disposed」——表现就是
-/// 提交后表单闪一下/报错。交给 State.dispose 在元素真正卸载时释放。
-class _CalendarTaskSheet extends StatefulWidget {
-  const _CalendarTaskSheet({
+/// 表单主体。TextEditingController 的生命周期绑定在 State 上——
+/// 之前放在 `showCalendarTaskSheet` 的 finally 里 dispose，
+/// 但 `showBaseSheet` 的 Future 在退出动画结束前就完成，
+/// 动画期间 TextField 重建会引用已 dispose 的 controller（debug 断言崩溃）。
+class _TaskSheetForm extends StatefulWidget {
+  const _TaskSheetForm({
     required this.palette,
+    required this.sheetContext,
     required this.initialDate,
     this.initialTime,
+    this.initialTask,
   });
 
   final CalendarPalette palette;
+  final BuildContext sheetContext;
   final DateTime initialDate;
   final TimeOfDay? initialTime;
+  final CalendarTask? initialTask;
 
   @override
-  State<_CalendarTaskSheet> createState() => _CalendarTaskSheetState();
+  State<_TaskSheetForm> createState() => _TaskSheetFormState();
 }
 
-class _CalendarTaskSheetState extends State<_CalendarTaskSheet> {
-  final TextEditingController _title = TextEditingController();
-  final TextEditingController _notes = TextEditingController();
+class _TaskSheetFormState extends State<_TaskSheetForm> {
+  late final TextEditingController _titleController;
+  late final TextEditingController _notesController;
+  late bool _allDay;
+  late DateTime _date;
+  late TimeOfDay _time;
 
-  late DateTime _date = calendarDateOnly(widget.initialDate);
-  late TimeOfDay _time = widget.initialTime ?? TimeOfDay.now();
-  bool _allDay = false;
+  bool get _editing => widget.initialTask != null;
 
   @override
   void initState() {
     super.initState();
-    _title.addListener(_onTitleChanged);
+    _titleController = TextEditingController(text: widget.initialTask?.title);
+    _notesController = TextEditingController(text: widget.initialTask?.notes);
+    _allDay = widget.initialTask?.allDay ?? false;
+    _date = calendarDateOnly(widget.initialTask?.start ?? widget.initialDate);
+    _time =
+        widget.initialTime ??
+        (widget.initialTask == null || widget.initialTask!.allDay
+            ? TimeOfDay.now()
+            : TimeOfDay.fromDateTime(widget.initialTask!.start));
   }
-
-  void _onTitleChanged() => setState(() {});
 
   @override
   void dispose() {
-    _title.removeListener(_onTitleChanged);
-    _title.dispose();
-    _notes.dispose();
+    _titleController.dispose();
+    _notesController.dispose();
     super.dispose();
-  }
-
-  void _submit(BuildContext sheetContext) {
-    final start = _allDay
-        ? calendarDayStart(_date)
-        : DateTime(
-            _date.year,
-            _date.month,
-            _date.day,
-            _time.hour,
-            _time.minute,
-          );
-    Navigator.of(sheetContext).pop(
-      CalendarTaskDraft(
-        title: _title.text.trim(),
-        notes: _notes.text,
-        start: start,
-        end: _allDay
-            ? start.add(const Duration(days: 1))
-            : start.add(const Duration(hours: 1)),
-        allDay: _allDay,
-      ),
-    );
   }
 
   @override
   Widget build(BuildContext context) {
     final palette = widget.palette;
-    final canSave = _title.text.trim().isNotEmpty;
+    final canSave = _titleController.text.trim().isNotEmpty;
+
     return BaseSheetScaffold.fullWidth(
       surfaceColor: palette.overlay,
       handleColor: palette.divider,
@@ -114,7 +104,7 @@ class _CalendarTaskSheetState extends State<_CalendarTaskSheet> {
             children: [
               const SizedBox(height: 16),
               TextField(
-                controller: _title,
+                controller: _titleController,
                 autofocus: true,
                 onChanged: (_) => setState(() {}),
                 textInputAction: TextInputAction.next,
@@ -186,19 +176,24 @@ class _CalendarTaskSheetState extends State<_CalendarTaskSheet> {
                   const SizedBox(width: 10),
                   Text(
                     '全天任务',
-                    style: TextStyle(fontSize: 14, color: palette.textPrimary),
+                    style: TextStyle(
+                      fontSize: 14,
+                      color: palette.textPrimary,
+                    ),
                   ),
                   const Spacer(),
                   CalendarSwitch(
                     value: _allDay,
                     palette: palette,
-                    onChanged: (value) => setState(() => _allDay = value),
+                    onChanged: (value) {
+                      setState(() => _allDay = value);
+                    },
                   ),
                 ],
               ),
               const SizedBox(height: 4),
               TextField(
-                controller: _notes,
+                controller: _notesController,
                 minLines: 1,
                 maxLines: 3,
                 decoration: InputDecoration(
@@ -208,18 +203,23 @@ class _CalendarTaskSheetState extends State<_CalendarTaskSheet> {
                     fontSize: 14,
                   ),
                   border: InputBorder.none,
-                  contentPadding: const EdgeInsets.symmetric(vertical: 10),
+                  contentPadding: const EdgeInsets.symmetric(
+                    vertical: 10,
+                  ),
                 ),
-                style: TextStyle(fontSize: 14, color: palette.textPrimary),
+                style: TextStyle(
+                  fontSize: 14,
+                  color: palette.textPrimary,
+                ),
                 cursorColor: palette.accent,
               ),
               const SizedBox(height: 12),
               SizedBox(
                 width: double.infinity,
                 child: CalendarActionButton(
-                  label: '添加任务',
+                  label: _editing ? '保存修改' : '添加任务',
                   palette: palette,
-                  onTap: canSave ? () => _submit(context) : null,
+                  onTap: canSave ? () => _save() : null,
                 ),
               ),
             ],
@@ -228,6 +228,37 @@ class _CalendarTaskSheetState extends State<_CalendarTaskSheet> {
       ),
     );
   }
+
+  void _save() {
+    final start = _allDay
+        ? calendarDayStart(_date)
+        : DateTime(_date.year, _date.month, _date.day, _time.hour, _time.minute);
+    final source = widget.initialTask;
+    final end = _allDay
+        ? start.add(const Duration(days: 1))
+        : (source != null && source.end != null
+            ? _shiftEndPreserveDuration(source, start)
+            : start.add(const Duration(hours: 1)));
+    Navigator.of(widget.sheetContext).pop(
+      CalendarTaskDraft(
+        title: _titleController.text.trim(),
+        notes: _notesController.text,
+        start: start,
+        end: end,
+        allDay: _allDay,
+        priority: source?.priority ?? 0,
+        colorValue: source?.colorValue,
+      ),
+    );
+  }
+}
+
+/// 编辑改开始时刻时保持原时长：end = 新 start + 原(end - start)。
+/// 结束时间为空的单点任务沿用「+1 小时」。
+DateTime _shiftEndPreserveDuration(CalendarTask task, DateTime newStart) {
+  final oldEnd = task.end;
+  if (oldEnd == null) return newStart.add(const Duration(hours: 1));
+  return newStart.add(oldEnd.difference(task.start));
 }
 
 class _MetaChip extends StatelessWidget {

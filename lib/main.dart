@@ -53,16 +53,24 @@ Future<dynamic> _handleRootMethodCall(MethodCall call) async {
   });
 }
 
-/// 打开 SQLite。Web / Windows / Linux 暂不启用，失败也不阻塞启动。
+/// 打开 SQLite。Web 不启用，失败也不阻塞启动。
+///
+/// 桌面端（Windows/Linux）经 `sqflite_common_ffi` 走 FFI 实现（由
+/// [initSqliteDesktopFactory] 幂等初始化），原生 sqlite3 库由
+/// `sqlite3_flutter_libs` 打进构建产物；移动端沿用平台自带 SQLite。
 ///
 /// 数据库生命周期由这里持有，再把 `SqliteStorage` 注入 Provider；
 /// feature 代码不允许自己打开数据库，只允许读 `sqliteStorageProvider`。
 Future<SqliteStorage?> _openSqliteStorageIfSupported() async {
   if (kIsWeb) return null;
 
+  initSqliteDesktopFactory();
+
   final supported = defaultTargetPlatform == TargetPlatform.android ||
       defaultTargetPlatform == TargetPlatform.iOS ||
-      defaultTargetPlatform == TargetPlatform.macOS;
+      defaultTargetPlatform == TargetPlatform.macOS ||
+      defaultTargetPlatform == TargetPlatform.windows ||
+      defaultTargetPlatform == TargetPlatform.linux;
   if (!supported) {
     debugPrint('[sqlite] 当前平台未启用 SQLite');
     return null;

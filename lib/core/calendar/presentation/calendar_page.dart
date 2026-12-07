@@ -220,42 +220,30 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
   }
 
   Future<void> _openOwnedStorage() async {
-    if (_isMobilePlatform) {
-      try {
-        final storage = await SqliteStorage.open();
-        _repo = storage.calendar;
-        _settings = storage.settings;
-        _storageError = null;
-      } catch (error, stack) {
-        debugPrint('[calendar] SQLite 打开失败: $error');
-        debugPrint('$stack');
-        try {
-          final storage = await HiveCalendarStore.open();
-          _repo = storage.calendar;
-          _settings = storage.settings;
-          _storageError = null;
-          debugPrint('[calendar] 已切换到 Hive 本地缓存');
-        } catch (fallbackError, fallbackStack) {
-          _repo = null;
-          _settings = null;
-          _storageError = '$error';
-          debugPrint('[calendar] Hive 兜底也失败: $fallbackError');
-          debugPrint('$fallbackStack');
-        }
-      }
-      return;
-    }
     try {
-      final storage = await HiveCalendarStore.open();
+      // 桌面端（Windows/Linux）sqflite 无平台实现，先切 FFI 工厂；幂等，
+      // 组合根已初始化过则直接返回。移动端沿用平台自带 SQLite。
+      initSqliteDesktopFactory();
+      final storage = await SqliteStorage.open();
       _repo = storage.calendar;
       _settings = storage.settings;
       _storageError = null;
     } catch (error, stack) {
-      _repo = null;
-      _settings = null;
-      _storageError = '$error';
-      debugPrint('[calendar] 本地缓存打开失败: $error');
+      debugPrint('[calendar] SQLite 打开失败，切到 Hive 本地缓存: $error');
       debugPrint('$stack');
+      try {
+        final storage = await HiveCalendarStore.open();
+        _repo = storage.calendar;
+        _settings = storage.settings;
+        _storageError = null;
+        debugPrint('[calendar] 已切换到 Hive 本地缓存');
+      } catch (fallbackError, fallbackStack) {
+        _repo = null;
+        _settings = null;
+        _storageError = '$error';
+        debugPrint('[calendar] Hive 兜底也失败: $fallbackError');
+        debugPrint('$fallbackStack');
+      }
     }
   }
 
@@ -1011,6 +999,42 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
     }
   }
 
+  /// 点击任务卡打开编辑表单（对齐原型 openSheet({task})：点行编辑，
+  /// 勾完成只由勾选圆点承担——旧行为「点行即勾完成」配合「隐藏已完成」
+  /// 会表现为任务一点就消失）。
+  Future<void> _editTask(CalendarTask task) async {
+    final repo = _repo;
+    if (repo == null || !mounted) return;
+    final draft = await showCalendarTaskSheet(
+      context,
+      palette: CalendarPalette.of(context),
+      initialDate: task.start,
+      initialTask: task,
+    );
+    if (draft == null || !mounted) return;
+    try {
+      await repo.update(
+        task.copyWith(
+          title: draft.title,
+          notes: draft.notes,
+          start: draft.start,
+          end: draft.end,
+          allDay: draft.allDay,
+          priority: draft.priority,
+          colorValue: draft.colorValue,
+        ),
+      );
+      await _reload();
+    } catch (error) {
+      if (!mounted) return;
+      CalendarToast.show(
+        context,
+        '保存修改失败: $error',
+        CalendarPalette.of(context),
+      );
+    }
+  }
+
   /// 时间轴任务块上下拖拽改时长后回写。
   Future<void> _resizeTask(
     CalendarTask task,
@@ -1382,6 +1406,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
               onFlipCommit: _flipMonth,
               onSelect: _selectDate,
               onToggleTask: _toggleTask,
+              onEditTask: _editTask,
               onDeleteTask: _deleteTask,
               onAddTask: _addTask,
               onQuickAdd: _quickAddTask,
@@ -1439,6 +1464,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
                   showNowLine: false,
                   palette: palette,
                   onToggle: _toggleTask,
+                  onEdit: _editTask,
                   onCreateAt: _addTaskAt,
                   onResize: _resizeTask,
                 ),
@@ -1489,6 +1515,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
                   showNowLine: _selectedDate == _today,
                   palette: palette,
                   onToggle: _toggleTask,
+                  onEdit: _editTask,
                   onCreateAt: _addTaskAt,
                   onResize: _resizeTask,
                 ),
@@ -1510,6 +1537,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
             storageMessage: _storageError,
             onRetry: _retryStorage,
             onToggle: _toggleTask,
+            onEdit: _editTask,
             onDelete: _deleteTask,
           ),
         );

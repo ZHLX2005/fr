@@ -9,6 +9,7 @@ list(APPEND FLUTTER_PLUGIN_LIST
   rive_native
   screen_brightness_windows
   share_plus
+  sqlite3_flutter_libs
   url_launcher_windows
 )
 

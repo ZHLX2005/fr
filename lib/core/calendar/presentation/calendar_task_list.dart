@@ -11,6 +11,7 @@ class CalendarTaskList extends StatelessWidget {
     required this.loading,
     required this.palette,
     required this.onToggle,
+    required this.onEdit,
     required this.onDelete,
     this.storageAvailable = true,
     this.storageMessage,
@@ -21,6 +22,10 @@ class CalendarTaskList extends StatelessWidget {
   final bool loading;
   final CalendarPalette palette;
   final ValueChanged<CalendarTask> onToggle;
+
+  /// 点任务行：打开编辑表单（对齐原型 openSheet({task})——点行编辑，
+  /// 勾完成只由左侧圆点承担）。
+  final ValueChanged<CalendarTask> onEdit;
   final ValueChanged<CalendarTask> onDelete;
   final bool storageAvailable;
   final String? storageMessage;
@@ -69,6 +74,7 @@ class CalendarTaskList extends StatelessWidget {
               palette: palette,
               showConnector: i != tasks.length - 1,
               onToggle: () => onToggle(tasks[i]),
+              onEdit: () => onEdit(tasks[i]),
               onDelete: () => onDelete(tasks[i]),
             ),
           ],
@@ -84,6 +90,7 @@ class _TaskRow extends StatelessWidget {
     required this.palette,
     required this.showConnector,
     required this.onToggle,
+    required this.onEdit,
     required this.onDelete,
   });
 
@@ -91,6 +98,7 @@ class _TaskRow extends StatelessWidget {
   final CalendarPalette palette;
   final bool showConnector;
   final VoidCallback onToggle;
+  final VoidCallback onEdit;
   final VoidCallback onDelete;
 
   String get _timeLabel {
@@ -127,13 +135,19 @@ class _TaskRow extends StatelessWidget {
             child: Stack(
               clipBehavior: Clip.none,
               children: [
+                // 勾选圆点：唯一承担「切换完成态」的热区（原型 .chk）。
                 Positioned(
                   left: 3,
                   top: 14,
-                  child: _TaskGlyph(
-                    color: color,
-                    completed: task.completed,
-                    palette: palette,
+                  child: GestureDetector(
+                    key: ValueKey('task-chk-${task.id}'),
+                    behavior: HitTestBehavior.opaque,
+                    onTap: onToggle,
+                    child: _TaskGlyph(
+                      color: color,
+                      completed: task.completed,
+                      palette: palette,
+                    ),
                   ),
                 ),
                 // 无封面图的卡片：图标下留一条极浅横线，替代边框做视觉隔离。
@@ -163,7 +177,10 @@ class _TaskRow extends StatelessWidget {
           Expanded(
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
-              onTap: onToggle,
+              // 点行 = 打开编辑（原型 openSheet({task})）；勾完成只由左侧
+              // 圆点承担。旧行为点行即勾完成，配合「隐藏已完成」设置就是
+              // 「任务一点就消失」的根因。
+              onTap: onEdit,
               onLongPress: onDelete,
               child: Container(
                 constraints: const BoxConstraints(minHeight: 60),

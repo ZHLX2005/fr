@@ -1,5 +1,6 @@
 import 'sqlite_browser.dart';
 import 'sqlite_calendar_repository.dart';
+import 'sqlite_migrations.dart';
 import 'sqlite_settings_repository.dart';
 import 'sqlite_store.dart';
 
@@ -35,4 +36,41 @@ class SqliteStorage {
   }
 
   Future<void> close() => _store.close();
+
+  /// 全库概览统计（存储分析面板用）：各表行数与任务完成数。
+  Future<SqliteStorageStats> stats() async {
+    final taskRows = await _store.query(
+      SqliteMigrations.calendarTasksTable,
+      columns: const ['id', 'completed_at'],
+    );
+    final settingsRows = await _store.query(
+      SqliteMigrations.appSettingsTable,
+      columns: const ['key'],
+    );
+    return SqliteStorageStats(
+      databasePath: _store.databasePath,
+      calendarTaskCount: taskRows.length,
+      completedTaskCount: taskRows
+          .where((row) => row['completed_at'] != null)
+          .length,
+      settingsCount: settingsRows.length,
+    );
+  }
+}
+
+/// SQLite 概览统计（只读快照）。
+class SqliteStorageStats {
+  const SqliteStorageStats({
+    required this.databasePath,
+    required this.calendarTaskCount,
+    required this.completedTaskCount,
+    required this.settingsCount,
+  });
+
+  final String databasePath;
+  final int calendarTaskCount;
+  final int completedTaskCount;
+  final int settingsCount;
+
+  int get totalRows => calendarTaskCount + settingsCount;
 }

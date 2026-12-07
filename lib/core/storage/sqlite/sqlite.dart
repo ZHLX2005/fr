@@ -10,6 +10,7 @@ library;
 
 export 'sqlite_browser.dart';
 export 'sqlite_calendar_repository.dart';
+export 'sqlite_desktop_factory.dart';
 export 'sqlite_providers.dart';
 export 'sqlite_settings_repository.dart';
 export 'sqlite_storage.dart';

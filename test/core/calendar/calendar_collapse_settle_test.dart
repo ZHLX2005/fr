@@ -74,6 +74,7 @@ class _HostState extends State<_Host> with TickerProviderStateMixin {
       onFlipCommit: (_) {},
       onSelect: (_) {},
       onToggleTask: (_) {},
+      onEditTask: (_) {},
       onDeleteTask: (_) {},
       onAddTask: () {},
       onQuickAdd: (_) {},

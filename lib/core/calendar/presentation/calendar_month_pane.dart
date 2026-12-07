@@ -31,6 +31,7 @@ class CalendarMonthPane extends StatefulWidget {
     required this.onFlipCommit,
     required this.onSelect,
     required this.onToggleTask,
+    required this.onEditTask,
     required this.onDeleteTask,
     required this.onAddTask,
     required this.onQuickAdd,
@@ -58,6 +59,7 @@ class CalendarMonthPane extends StatefulWidget {
   final ValueChanged<DateTime> onFlipCommit;
   final ValueChanged<DateTime> onSelect;
   final ValueChanged<CalendarTask> onToggleTask;
+  final ValueChanged<CalendarTask> onEditTask;
   final ValueChanged<CalendarTask> onDeleteTask;
 
   /// 打开完整新建表单（标题 / 日期 / 时间 / 全天 / 备注）。
@@ -607,6 +609,7 @@ class _CalendarMonthPaneState extends State<CalendarMonthPane>
                   storageMessage: widget.storageMessage,
                   onRetry: widget.onRetryStorage,
                   onToggle: widget.onToggleTask,
+                  onEdit: widget.onEditTask,
                   onDelete: widget.onDeleteTask,
                 ),
               ),

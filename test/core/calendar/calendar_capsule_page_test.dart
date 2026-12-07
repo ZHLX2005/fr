@@ -511,7 +511,7 @@ void main() {
     );
   });
 
-  testWidgets('任务勾选：完成态切换并回写仓储', (tester) async {
+  testWidgets('任务勾选：点圆点切换完成态并回写仓储（点行开编辑）', (tester) async {
     tester.view.physicalSize = const Size(800, 1400);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
@@ -527,11 +527,10 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    // 勾选只由左侧圆点承担；点行应开编辑表单而不是勾完成。
     await tester.tap(
-      find.descendant(
-        of: find.byType(CalendarMonthPane),
-        matching: find.text('晨会'),
-      ),
+      find.byKey(const ValueKey('task-chk-1')),
+      warnIfMissed: false,
     );
     await tester.pumpAndSettle();
 

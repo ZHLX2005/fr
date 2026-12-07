@@ -51,6 +51,10 @@ dependencies:
   hive_flutter: ^1.1.0
   # SQLite：结构化/事务型存储。sqflite 走平台自带 SQLite，不额外打包 libsqlite3.so。
   sqflite: ^2.4.2+1
+  # 桌面端（Windows/Linux）SQLite：sqflite 走 FFI 实现；sqlite3_flutter_libs
+  # 负责把 sqlite3 原生库打进桌面构建产物。
+  sqflite_common_ffi: ^2.3.4
+  sqlite3_flutter_libs: ^0.5.26
 
   # Data Models
   json_annotation: ^4.9.0
