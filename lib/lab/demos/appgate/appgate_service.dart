@@ -137,4 +137,45 @@ class AppGateService {
     if (result == null) return [];
     return result.whereType<Map>().map((e) => CaptureRecord.fromMap(e)).toList();
   }
+
+  /// HTTPS 解密状态：enabled + 目标域名列表。
+  Future<Map<String, dynamic>> mitmStatus() async {
+    if (!isSupported) return const {'enabled': false, 'hosts': <String>[]};
+    final raw = await _method.invokeMethod('getMitmStatus') as Map? ?? {};
+    return {
+      'enabled': raw['enabled'] == true,
+      'hosts': (raw['hosts'] as List?)?.whereType<String>().toList() ?? const <String>[],
+    };
+  }
+
+  Future<void> setMitmEnabled(bool value) async {
+    if (!isSupported) return;
+    await _method.invokeMethod('setMitmEnabled', {'value': value});
+  }
+
+  Future<List<String>> setMitmHosts(List<String> hosts) async {
+    if (!isSupported) return hosts;
+    final result = await _method.invokeMethod('setMitmHosts', {'hosts': hosts}) as List?;
+    return result?.whereType<String>().toList() ?? hosts;
+  }
+
+  /// Root CA PEM + SHA-256 指纹（用于核对系统证书页显示的指纹）。
+  Future<Map<String, String>> certificate() async {
+    if (!isSupported) return const {};
+    final raw = await _method.invokeMethod('getCaFingerprint') as Map? ?? {};
+    return {
+      'pem': raw['pem']?.toString() ?? '',
+      'fingerprint': raw['fingerprint']?.toString() ?? '',
+    };
+  }
+
+  /// 导出 PEM 并调用系统证书安装/打开入口。
+  Future<Map<String, String>> exportCertificate() async {
+    if (!isSupported) return const {};
+    final raw = await _method.invokeMethod('exportCa') as Map? ?? {};
+    return {
+      'path': raw['path']?.toString() ?? '',
+      'fingerprint': raw['fingerprint']?.toString() ?? '',
+    };
+  }
 }

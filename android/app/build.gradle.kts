@@ -95,6 +95,11 @@ android {
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
+            // BouncyCastle 各 jar 携带同名 OSGi 清单，重复会导致 mergeDebugJavaResource 失败。
+            excludes += "META-INF/versions/9/OSGI-INF/MANIFEST.MF"
+            excludes += "META-INF/DEPENDENCIES"
+            excludes += "META-INF/LICENSE*"
+            excludes += "META-INF/NOTICE*"
         }
     }
 
@@ -127,4 +132,11 @@ dependencies {
 
     // Oboe: 节拍器 C++ 实时音频
     implementation("com.google.oboe:oboe:1.10.0")
+
+    // APPGate HTTPS 解密：本地 CA 与叶子证书签发（PEM 导出在 bcpkix）
+    implementation("org.bouncycastle:bcprov-jdk18on:1.78.1")
+    implementation("org.bouncycastle:bcpkix-jdk18on:1.78.1")
+
+    // APPGate 协议解析单元测试
+    testImplementation("junit:junit:4.13.2")
 }

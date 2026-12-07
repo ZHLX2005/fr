@@ -9,6 +9,11 @@
 
 ## 2026-12-07
 
+### Lab（lab）
+
+- **feat** APPGate 新增 **HTTPS 明文抓包**（默认关闭）：对白名单域名的 TLS 连接做进程内终结，把解密后的请求行、头部与正文片段展示到「抓包」页签；未命中的域名、非 TLS 流量仍走原始隧道透传。新增进程内 Root CA（私钥仅存应用私有目录）、按 SNI 动态签发叶子证书、TLS ClientHello 窥探、HTTP/1.x 流式转发（Content-Length / chunked / HEAD / 204 / 304）。「网关」页签提供开关、域名白名单与 CA 导出（`docs/appgate-https-mitm.md`）。
+- **chore** 新增 APPGate 协议解析单测（`AppGateTlsPeekTest` / `AppGateHttpStreamTest`），并显式声明 BouncyCastle、JUnit 依赖。
+
 ### 界面 / 设置（ui / settings）
 
 - **feat** 设置页新增彩蛋入口：连点页头 fr 品牌图标（豆荚 + 字标）5 次唤起**彩蛋弹窗**。弹窗为 FR 品牌风格居中 modal——豆荚 lockup + 三颗豆分隔 + 「人物小谱」菜单行，点行直达角色彩蛋页；原先 Profile 页底部小字弹出的通用 AlertDialog 一并收编为同一个居中弹窗，两处入口视觉与行为一致。

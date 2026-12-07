@@ -42,6 +42,8 @@ class AppGateVpnService : VpnService() {
 
     private lateinit var store: AppGateStore
     private lateinit var apps: AppGateApps
+    private lateinit var mitmConfig: AppGateMitmConfig
+    private lateinit var ca: AppGateCertificateAuthority
 
     companion object {
         const val ACTION_START = "io.github.xiaodouzi.fr.appgate.START"
@@ -73,6 +75,8 @@ class AppGateVpnService : VpnService() {
         super.onCreate()
         store = AppGateStore(this)
         apps = AppGateApps(this)
+        mitmConfig = AppGateMitmConfig(this)
+        ca = AppGateCertificateAuthority.get(this)
         createChannel()
     }
 
@@ -106,6 +110,7 @@ class AppGateVpnService : VpnService() {
             return
         }
         AppGateBus.setState(VpnState.STARTING)
+        var mitmDegraded = false
         try {
             // 防止自身流量回环：把自己排除在 VPN 之外
             val builder = Builder()
@@ -142,13 +147,25 @@ class AppGateVpnService : VpnService() {
                 onBlocked = { p, uid -> emitCapture(p, uid, blocked = true) }
             }
 
+            // HTTPS 明文解密：默认关闭；开启时仅拦截配置的域名，其余连接原样透传。
+            forwarder?.onDecrypted = { message, key -> emitDecrypted(key, message) }
+            if (mitmConfig.enabled) {
+                val proxyPort = forwarder?.startLocalProxy(mitmConfig, ca) { socket ->
+                    runCatching { protect(socket) }.getOrDefault(false)
+                }
+                if (proxyPort == null) mitmDegraded = true
+            }
+
             // 网络类型实时跟踪：默认 NetworkRequest 天然排除 VPN（含 NOT_VPN
             // capability），WiFi/蜂窝切换时更新 currentNetwork。
             registerNetworkTracking()
 
             promoteForeground()
             running = true
-            AppGateBus.setState(VpnState.RUNNING)
+            AppGateBus.setState(
+                VpnState.RUNNING,
+                if (mitmDegraded) "HTTPS 解密代理启动失败，已降级为原始抓包" else "",
+            )
 
             ioThread = Thread({ packetLoop() }, "appgate-tun-read").apply { start() }
         } catch (e: Exception) {
@@ -250,6 +267,36 @@ class AppGateVpnService : VpnService() {
             summary = summary,
             rawHex = if (AppGateBus.recordRaw) AppGateInspector.toHex(p.raw) else "",
             blocked = blocked,
+        )
+        AppGateBus.emit(event)
+    }
+
+    /** 把本地 TLS 终结得到的明文 HTTP 消息转成抓包记录。 */
+    private fun emitDecrypted(key: String, m: AppGateDecryptedMessage) {
+        val uid = AppGateBus.getUid(key)
+        val pkg = apps.uidToPackage(uid)
+        val appName = apps.uidToAppName(uid) ?: "未知应用($uid)"
+        val scheme = if (m.port == 443) "https" else "http"
+        val summary = if (m.request) {
+            "HTTP REQ ${m.method} $scheme://${m.host}${m.path}"
+        } else {
+            "HTTP RESP ${m.statusCode} $scheme://${m.host}"
+        }
+        val body = if (m.body.isBlank()) "" else "\n${m.body.take(4096)}"
+        val event = CaptureEvent(
+            id = System.currentTimeMillis(),
+            tsMillis = System.currentTimeMillis(),
+            protocol = if (m.port == 443) "HTTPS" else "HTTP",
+            srcIp = "local", dstIp = m.host,
+            srcPort = 0, dstPort = m.port,
+            uid = uid,
+            packageName = pkg ?: "",
+            appName = appName,
+            bytes = m.bytes,
+            flags = 0,
+            summary = summary + body,
+            rawHex = "",
+            blocked = false,
         )
         AppGateBus.emit(event)
     }

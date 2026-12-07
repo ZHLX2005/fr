@@ -77,6 +77,28 @@ class AppGateForwarder(
     @Volatile
     var onBlocked: (AppGatePacket, Int) -> Unit = { _, _ -> }
 
+    /** 解密事件回调：明文 HTTP 消息 + 连接 5 元组 key（与本地代理回调顺序一致）。 */
+    @Volatile
+    var onDecrypted: (AppGateDecryptedMessage, String) -> Unit = { _, _ -> }
+
+    /** HTTPS 解密本地代理；null 表示完全直连。 */
+    @Volatile
+    var localProxy: AppGateLocalProxy? = null
+
+    /** 启动回环代理，返回端口；失败返回 null 并保持直连。 */
+    fun startLocalProxy(
+        config: AppGateMitmConfig,
+        ca: AppGateCertificateAuthority,
+        protect: (Socket) -> Boolean,
+    ): Int? = try {
+        val proxy = localProxy ?: AppGateLocalProxy(config, ca, protect, onDecrypted)
+        localProxy = proxy
+        proxy.start()
+    } catch (_: Exception) {
+        localProxy = null
+        null
+    }
+
     /** 轮询取下一个真实 DNS（对虚拟 DNS 的查询转发到这里）。 */
     private fun nextDnsServer(): InetSocketAddress? {
         val fallback = listOf("223.5.5.5", "119.29.29.29", "8.8.8.8")
@@ -179,9 +201,28 @@ class AppGateForwarder(
             pool.execute {
                 try {
                     val s = Socket()
-                    vpn.protect(s) // 关键：排除 VPN 路由，防止回环
-                    s.tcpNoDelay = true
-                    s.connect(InetSocketAddress(targetIp, targetPort), 8000)
+                    val proxy = localProxy
+                    val viaLocalProxy = proxy != null && (targetPort == 443 || targetPort == 80)
+                    if (viaLocalProxy) {
+                        // 本地代理自己会保护真实上游 socket；这里连接回环即可。
+                        s.tcpNoDelay = true
+                        s.connect(InetSocketAddress(java.net.InetAddress.getLoopbackAddress(), proxy!!.port), 8000)
+                        s.getOutputStream().apply {
+                            val address = java.net.InetAddress.getByName(targetIp).address
+                            write(address.size)
+                            write(address)
+                            write((targetPort shr 8) and 0xFF)
+                            write(targetPort and 0xFF)
+                            val keyBytes = first.key.toByteArray(Charsets.US_ASCII)
+                            write(keyBytes.size)
+                            write(keyBytes)
+                            flush()
+                        }
+                    } else {
+                        vpn.protect(s) // 关键：排除 VPN 路由，防止回环
+                        s.tcpNoDelay = true
+                        s.connect(InetSocketAddress(targetIp, targetPort), 8000)
+                    }
                     socket = s
                     synchronized(segLock) {
                         // 伪造服务端 ISN（发给客户端用它做 ack 基准）
@@ -386,6 +427,8 @@ class AppGateForwarder(
         tcpConns.clear()
         udpConns.values.forEach { runCatching { it.close() } }
         udpConns.clear()
+        localProxy?.close()
+        localProxy = null
         pool.shutdownNow()
     }
 }

@@ -26,6 +26,91 @@ class AppGateGatewayTab extends StatefulWidget {
 class _AppGateGatewayTabState extends State<AppGateGatewayTab> {
   final _svc = AppGateService.instance;
   bool _busy = false;
+  bool _mitmEnabled = false;
+  List<String> _mitmHosts = const [];
+  bool _mitmLoading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadMitm();
+  }
+
+  Future<void> _loadMitm() async {
+    final status = await _svc.mitmStatus();
+    if (!mounted) return;
+    setState(() {
+      _mitmEnabled = status['enabled'] == true;
+      _mitmHosts = (status['hosts'] as List?)?.whereType<String>().toList() ?? const [];
+      _mitmLoading = false;
+    });
+  }
+
+  Future<void> _toggleMitm(bool value) async {
+    setState(() => _mitmEnabled = value);
+    try {
+      await _svc.setMitmEnabled(value);
+      if (mounted) {
+        AppNotification.show(
+          context,
+          value ? '已开启 HTTPS 解密（重启网关后生效）' : '已关闭 HTTPS 解密（重启网关后生效）',
+          type: AppNotificationType.info,
+        );
+      }
+    } catch (e) {
+      setState(() => _mitmEnabled = !value);
+      if (mounted) {
+        AppNotification.show(context, '设置失败: $e', type: AppNotificationType.error);
+      }
+    }
+  }
+
+  Future<void> _editHosts() async {
+    final controller = TextEditingController(text: _mitmHosts.join(', '));
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('解密目标域名'),
+        content: TextField(
+          controller: controller,
+          decoration: const InputDecoration(
+            hintText: 'example.com, *.example.com',
+            helperText: '逗号分隔；不匹配的域名始终透传',
+          ),
+          maxLines: 3,
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('取消')),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('保存')),
+        ],
+      ),
+    );
+    if (saved != true) return;
+    final hosts = controller.text
+        .split(RegExp(r'[,;\s]+'))
+        .where((e) => e.trim().isNotEmpty)
+        .map((e) => e.trim())
+        .toList();
+    final normalized = await _svc.setMitmHosts(hosts);
+    setState(() => _mitmHosts = normalized);
+  }
+
+  Future<void> _exportCa() async {
+    try {
+      final result = await _svc.exportCertificate();
+      if (!mounted) return;
+      final fingerprint = result['fingerprint'] ?? '';
+      AppNotification.show(
+        context,
+        fingerprint.isEmpty ? '已导出 CA 证书' : '已导出 CA，指纹 $fingerprint',
+        type: AppNotificationType.info,
+      );
+    } catch (e) {
+      if (mounted) {
+        AppNotification.show(context, '导出失败: $e', type: AppNotificationType.error);
+      }
+    }
+  }
 
   /// 活动中（含启动中/停止中）：这些状态下主按钮都是「停止」——
   /// STARTING 时按钮若仍显示「启动网关」，重复点击无反馈，用户
@@ -77,6 +162,8 @@ class _AppGateGatewayTabState extends State<AppGateGatewayTab> {
         _buildHero(context, c),
         const SizedBox(height: 20),
         _buildStats(context, c),
+        const SizedBox(height: 20),
+        _buildMitm(context, c),
         const SizedBox(height: 20),
         _buildGuide(context, c),
       ],
@@ -190,6 +277,66 @@ class _AppGateGatewayTabState extends State<AppGateGatewayTab> {
       _statTile(context, c, '已捕获', '$captured 个包', Icons.data_object),
       _statTile(context, c, '已拦截', '$blocked 个包', Icons.block),
       _statTile(context, c, '总流量', _formatBytes(bytes), Icons.data_usage),
+    ]);
+  }
+
+  Widget _buildMitm(BuildContext context, dynamic c) {
+    if (_mitmLoading || !_svc.isSupported) return const SizedBox.shrink();
+    return _card(context, c, title: 'HTTPS 明文解密', children: [
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        child: Row(
+          children: [
+            const Icon(Icons.enhanced_encryption_outlined, size: 20, color: Colors.teal),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                _mitmEnabled ? '已开启（仅拦截目标域名）' : '关闭（原始抓包）',
+                style: TextStyle(color: c.text, fontSize: 13),
+              ),
+            ),
+            Switch(value: _mitmEnabled, onChanged: _toggleMitm),
+          ],
+        ),
+      ),
+      InkWell(
+        onTap: _editHosts,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  _mitmHosts.isEmpty ? '目标域名：未设置' : '目标域名：${_mitmHosts.take(3).join('，')}${_mitmHosts.length > 3 ? ' 等 ${_mitmHosts.length} 个' : ''}',
+                  style: TextStyle(color: c.textMuted, fontSize: 12),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              TextButton(onPressed: _editHosts, child: const Text('编辑')),
+            ],
+          ),
+        ),
+      ),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                '需将 Root CA 安装到用户证书；Android 7+ 默认仅本 App 与信任用户证书的应用可见，SSL Pinning 无法解密。',
+                style: TextStyle(color: c.textMuted, fontSize: 11, height: 1.45),
+              ),
+            ),
+            const SizedBox(width: 10),
+            OutlinedButton.icon(
+              onPressed: _exportCa,
+              icon: const Icon(Icons.download_outlined, size: 16),
+              label: const Text('导出 CA'),
+            ),
+          ],
+        ),
+      ),
     ]);
   }
 

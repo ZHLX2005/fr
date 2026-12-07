@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  仅 debug 构建信任用户安装的 CA：用于验证 APPGate 自签 Root CA 的明文解密链路。
+  release 构建不含此配置——保持 Android 默认信任策略，不弱化线上应用安全。
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="user" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

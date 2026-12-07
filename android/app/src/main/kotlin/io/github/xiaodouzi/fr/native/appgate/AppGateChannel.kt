@@ -158,6 +158,38 @@ class AppGateChannel(
                 AppGateBus.recordRaw = call.argument<Boolean>("value") ?: true
                 result.success(true)
             }
+            "getMitmStatus" -> {
+                val config = AppGateMitmConfig(activity)
+                result.success(
+                    mapOf(
+                        "enabled" to config.enabled,
+                        "hosts" to config.hosts.toList().sorted(),
+                    ),
+                )
+            }
+            "setMitmEnabled" -> {
+                AppGateMitmConfig(activity).enabled = call.argument<Boolean>("value") ?: false
+                result.success(true)
+            }
+            "setMitmHosts" -> {
+                val raw = call.argument<List<*>>("hosts") ?: emptyList<Any>()
+                val hosts = raw.mapNotNull { item -> item?.toString() }
+                AppGateMitmConfig(activity).hosts = hosts.toSet()
+                result.success(AppGateMitmConfig(activity).hosts.toList().sorted())
+            }
+            "getCaFingerprint" -> {
+                val ca = AppGateCertificateAuthority.get(activity)
+                ca.ensureCreated()
+                result.success(
+                    mapOf(
+                        "pem" to ca.rootPem(),
+                        "fingerprint" to ca.fingerprintSha256(),
+                    ),
+                )
+            }
+            "exportCa" -> {
+                result.success(exportCa())
+            }
             "recentCaptures" -> {
                 val limit = call.argument<Int>("limit") ?: 100
                 result.success(AppGateBus.recent(limit).map { it.toMap() })
@@ -178,6 +210,42 @@ class AppGateChannel(
             }
             else -> result.notImplemented()
         }
+    }
+
+    /** 导出 Root CA PEM，并通过系统安装/分享入口交给用户。 */
+    private fun exportCa(): Map<String, Any> {
+        val ca = AppGateCertificateAuthority.get(activity)
+        ca.ensureCreated()
+        val file = java.io.File(activity.filesDir, "appgate_root_ca.pem")
+        file.writeText(ca.rootPem())
+        val uri = androidx.core.content.FileProvider.getUriForFile(
+            activity,
+            "${activity.packageName}.fileprovider",
+            file,
+        )
+        val flags = android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+        // 部分 ROM 没有直接处理 x509 的入口，按 VIEW → SEND 降级；都失败时仅返回路径。
+        val launched = runCatching {
+            activity.startActivity(
+                android.content.Intent(android.content.Intent.ACTION_VIEW).apply {
+                    setDataAndType(uri, "application/x-x509-ca-cert")
+                    addFlags(flags)
+                },
+            )
+        }.isSuccess || runCatching {
+            activity.startActivity(
+                android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                    type = "application/x-x509-ca-cert"
+                    putExtra(android.content.Intent.EXTRA_STREAM, uri)
+                    addFlags(flags)
+                },
+            )
+        }.isSuccess
+        return mapOf(
+            "path" to file.absolutePath,
+            "fingerprint" to ca.fingerprintSha256(),
+            "launched" to launched,
+        )
     }
 
     /** Activity 收到 VPN 授权结果后调用。 */
