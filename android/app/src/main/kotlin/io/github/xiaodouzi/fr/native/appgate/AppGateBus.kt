@@ -7,9 +7,12 @@ import java.util.concurrent.CopyOnWriteArrayList
 /**
  * 抓包事件：Kotlin 侧 <-> Flutter EventChannel 之间传递的单条记录。
  *
- * 保留两态：
+ * 保留三态：
  * - rawHex：原始报文十六进制（满足「显示原生二进制」需求）
  * - summary：协议解析摘要（DNS 查询名 / HTTP 方法+URL / TLS SNI 等）
+ * - plaintext：TLS 终结后的完整明文块（请求/状态行 + 头部 + 正文，见
+ *   [AppGateHttpStream.toPlainText]）；非空即「已解密记录」，与 rawHex 记录
+ *   在 UI 上明确区分。空 = 原始记录（未解密 / 无明文）。
  */
 data class CaptureEvent(
     val id: Long,
@@ -27,6 +30,7 @@ data class CaptureEvent(
     val summary: String,
     val rawHex: String,
     val blocked: Boolean,
+    val plaintext: String = "",
 ) {
     fun toMap(): Map<String, Any> = mapOf(
         "id" to id,
@@ -44,6 +48,7 @@ data class CaptureEvent(
         "summary" to summary,
         "rawHex" to rawHex,
         "blocked" to blocked,
+        "plaintext" to plaintext,
     )
 }
 

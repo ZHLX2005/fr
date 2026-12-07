@@ -83,6 +83,16 @@ JSSE 的服务端 TLS 只能基于 `Socket` 建立（`SSLSocketFactory.createSoc
 
 > 若某连接的握手被客户端拒绝（证书固定 / 未信任用户 CA），会写入一条 `TLS` 抓包记录说明原因；同「应用 + 主机」的后续连接自动回退透传。安装 CA 或修改配置后失败缓存自动复位。
 
+### 3.2 明文查看入口与明文 / 密文区分（反馈第 3 轮）
+
+解密成功的请求 / 响应各自成为一条「明文记录」，与原始记录在抓包列表和详情页都有明确区分：
+
+- **列表行**：明文记录 = 绿色系协议芯片 + 行尾「明文」徽章 + 行底色微着色；原始记录维持协议本色（TCP accent / UDP teal / HTTPS indigo…），一眼可分辨；
+- **详情页**：点击任意记录打开底部详情，明文记录默认落在「明文」视图，与原始记录的「Hex」视图用分段控件切换（复制按钮跟随当前视图）；
+- **明文视图**分区展示：请求 / 状态行（accent 色）→ 头部（键值对，顺序保留）→ 正文；正文是 JSON 时自动格式化，疑似二进制（图片 / 压缩流）时给出提示；超出上限的内容标注截断。
+
+明文块由 Kotlin `AppGateHttpStream.toPlainText` 组装（请求行 + 头部 + 空行 + 正文，正文捕获上限 64 KiB、导出上限 32K 字符，超限带尾部标记），Flutter `AppGatePlaintext.parse` 按同约定分区解析（两侧都有单测）。注意：明文记录不保存原始密文，「Hex」视图下会提示；反之原始记录（密文）没有明文视图。
+
 ### 3.1 目标应用必须信任该 CA
 
 Android 7（API 24）起，应用默认**不再信任用户安装的 CA**，只信任系统 CA。要让某个应用被解密，需要满足其一：
@@ -102,7 +112,7 @@ Android 7（API 24）起，应用默认**不再信任用户安装的 CA**，只�
    客户端未收到任何握手消息就断开视为正常取消，不计失败；连接停滞超时（`SocketTimeoutException`）同样不误标——保守不误伤可解密主机，真实拒绝总会以 alert / 断连形态再现。两类判定的分界由 `AppGateMitmFailureCache.isRejection` 纯函数承担（有单测覆盖），客户端腿与上游腿共用。失败形态会写入一条 `TLS` 抓包记录说明原因。
 2. **非 HTTP/1.1 流量**：WebSocket（`Upgrade: websocket`，101 响应后转为双向帧）、gRPC、QUIC 等无法按 HTTP/1.x 解析。当前实现对这类升级连接会在 101 之后解析失败并中断，因此**建议把这类域名排除在白名单外**（保持原始透传）。后续若要支持，需要在收到 101 后切换为纯字节中继。
 3. **HTTP/2 客户端**：若客户端在 ClientHello 中只提供 h2 且不接受回退，会因为服务端未选 h2 而失败；主流客户端都保留 http/1.1，实际影响有限。
-4. **正文截取上限**：单条消息最多保留 64 KiB 用于展示，超出部分标记 `truncated`，但转发不受影响。
+4. **正文截取上限**：单条消息最多保留 64 KiB 用于展示，超出部分标记 `truncated`，但转发不受影响；明文块导出到 UI 再限 32K 字符（列表补发 recent(100) 时的首帧性能保护），两处超限都以尾部标记说明。
 5. **名单容量**：域名白名单上限 64 条、目标应用上限 128 个（`AppGateMitmConfig` 写入时静默截断），超出部分不生效。
 6. **旧版导出路径**：API < 29 无 MediaStore.Downloads——有存储权限时写公共 `Download/APPGate/`，无权限时退到应用外部专属目录（`Android/data/<pkg>/files/Download/APPGate/`，文件管理器可访问但位置较深）。
 7. **明文内容的敏感性**：解密后的头部与正文进入内存与抓包列表，仅建议在调试场景开启，用完即关。
@@ -112,9 +122,10 @@ Android 7（API 24）起，应用默认**不再信任用户安装的 CA**，只�
 
 - 单元测试：`android/app/src/test/java/io/github/xiaodouzi/fr/native/appgate/`
   - `AppGateTlsPeekTest`：单 record / 分片 record 的 SNI 解析、非 TLS 与截断报文的回推不变量、主机名校验；
-  - `AppGateHttpStreamTest`：请求转发、chunked 响应、重复 Content-Length 拒绝、204 + close 结束；
+  - `AppGateHttpStreamTest`：请求转发、chunked 响应、重复 Content-Length 拒绝、204 + close 结束、明文块组装 `toPlainText`（分区结构 / 正文截断标记 / 导出限长标记）；
   - `AppGateMitmConfigTest`：命中判定（禁用 / 精确与通配域名 / 无 SNI 按应用命中 / 未知应用透传）与包名规范化；
   - `AppGateMitmFailureCacheTest`：失败键标记与按应用隔离、主机大小写归一、容量淘汰与 LRU 刷新、复位；拒绝判定纯函数 `isRejection`（SSL alert 恒拒绝 / 不回 alert 的 IOException 仅在服务端已发出握手消息后拒绝 / 未发字节的取消与停滞超时不误标 / 无关异常永不拒绝）。
+- Dart 侧（`flutter test test/lab/appgate_plaintext_test.dart`）：明文块分区解析、CRLF 归一、两类截断标记剥离、残缺行跳过、JSON 美化与失败兜底、二进制正文识别。
 - 运行方式（本机需 JDK 21）：
 
 ```bash

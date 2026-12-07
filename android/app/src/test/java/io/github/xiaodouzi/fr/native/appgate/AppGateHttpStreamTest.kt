@@ -66,4 +66,46 @@ class AppGateHttpStreamTest {
         assertTrue(messages[0].body.isEmpty())
         assertTrue(!keepAlive)
     }
+
+    // ---------------- toPlainText（反馈第 3 轮：明文查看入口） ----------------
+
+    private fun message(
+        request: Boolean = true,
+        startLine: String = "POST /api HTTP/1.1",
+        headers: Map<String, String> = linkedMapOf("host" to "example.com", "content-type" to "application/json"),
+        body: String = "{\"ok\":true}",
+        truncated: Boolean = false,
+    ) = AppGateDecryptedMessage(
+        host = "example.com", port = 443, request = request,
+        startLine = startLine, method = if (request) "POST" else "", path = if (request) "/api" else "",
+        statusCode = if (request) 0 else 200,
+        headers = headers, body = body, bytes = body.length, truncated = truncated,
+    )
+
+    @Test
+    fun `plaintext keeps start line headers and body in sections`() {
+        val text = AppGateHttpStream.toPlainText(message())
+        val lines = text.split("\n")
+        assertEquals("POST /api HTTP/1.1", lines[0])
+        assertEquals("host: example.com", lines[1])
+        assertEquals("content-type: application/json", lines[2])
+        // 空行分隔头部与正文，正文保持原样
+        assertEquals("", lines[3])
+        assertEquals("{\"ok\":true}", lines[4])
+        assertTrue(!text.contains(AppGateHttpStream.TRUNCATED_BODY_MARKER))
+    }
+
+    @Test
+    fun `truncated body appends visible marker`() {
+        val text = AppGateHttpStream.toPlainText(message(truncated = true))
+        assertTrue(text.endsWith(AppGateHttpStream.TRUNCATED_BODY_MARKER.trimStart()))
+    }
+
+    @Test
+    fun `oversized plaintext export is capped with marker`() {
+        val big = "x".repeat(AppGateHttpStream.MAX_PLAINTEXT_CHARS + 100)
+        val text = AppGateHttpStream.toPlainText(message(body = big))
+        assertTrue(text.length <= AppGateHttpStream.MAX_PLAINTEXT_CHARS + AppGateHttpStream.TRUNCATED_EXPORT_MARKER.length)
+        assertTrue(text.endsWith(AppGateHttpStream.TRUNCATED_EXPORT_MARKER.trimStart()))
+    }
 }

@@ -278,18 +278,19 @@ class AppGateVpnService : VpnService() {
         AppGateBus.emit(event)
     }
 
-    /** 把本地 TLS 终结得到的明文 HTTP 消息转成抓包记录。 */
+    /** 把本地 TLS 终结得到的明文 HTTP 消息转成抓包记录（含完整明文块）。 */
     private fun emitDecrypted(key: String, m: AppGateDecryptedMessage) {
         val uid = AppGateBus.getUid(key)
         val pkg = apps.uidToPackage(uid)
         val appName = apps.uidToAppName(uid) ?: "未知应用($uid)"
         val scheme = if (m.port == 443) "https" else "http"
+        // 反馈第 3 轮：正文不再塞进 summary（列表行只留一行 URL，正文进 plaintext
+        // 由详情页的「明文」视图承载，与 Hex 视图明确区分）。
         val summary = if (m.request) {
             "HTTP REQ ${m.method} $scheme://${m.host}${m.path}"
         } else {
             "HTTP RESP ${m.statusCode} $scheme://${m.host}"
         }
-        val body = if (m.body.isBlank()) "" else "\n${m.body.take(4096)}"
         val event = CaptureEvent(
             id = System.currentTimeMillis(),
             tsMillis = System.currentTimeMillis(),
@@ -301,9 +302,10 @@ class AppGateVpnService : VpnService() {
             appName = appName,
             bytes = m.bytes,
             flags = 0,
-            summary = summary + body,
+            summary = summary,
             rawHex = "",
             blocked = false,
+            plaintext = AppGateHttpStream.toPlainText(m),
         )
         AppGateBus.emit(event)
     }

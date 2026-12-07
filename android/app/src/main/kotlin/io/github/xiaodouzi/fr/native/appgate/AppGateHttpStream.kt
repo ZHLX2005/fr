@@ -30,6 +30,37 @@ object AppGateHttpStream {
     private const val MAX_HEADER_BYTES = 64 * 1024
     private const val COPY_BUFFER = 8192
 
+    /**
+     * 明文导出上限（字符）。EventChannel 订阅时会补发 recent(100)，不设上限时
+     * 最坏情况一次推百条 ×128KB，首帧明显卡顿；32K 字符足够完整展示典型 JSON。
+     */
+    const val MAX_PLAINTEXT_CHARS = 32 * 1024
+
+    /** 正文在捕获阶段被截断时的尾部标记（与 Flutter 侧解析约定一致）。 */
+    const val TRUNCATED_BODY_MARKER = "\n…（正文超过 64KB 已截断）"
+
+    /** 导出超长时追加的标记。 */
+    const val TRUNCATED_EXPORT_MARKER = "\n…（超出部分已截断）"
+
+    /**
+     * 把解密消息组装成可读明文块：请求/状态行 + 头部 + 空行 + 正文。
+     *
+     * 纯函数（无 Android 依赖）以便单测；Flutter 侧按同约定解析分区展示。
+     * 头部键已由 [parseHeaders] 小写化，此处保持原样不再加工。
+     */
+    fun toPlainText(m: AppGateDecryptedMessage): String {
+        val sb = StringBuilder(m.startLine)
+        for ((k, v) in m.headers) sb.append("\n").append(k).append(": ").append(v)
+        sb.append("\n\n")
+        sb.append(m.body)
+        if (m.truncated) sb.append(TRUNCATED_BODY_MARKER)
+        if (sb.length > MAX_PLAINTEXT_CHARS) {
+            sb.setLength(MAX_PLAINTEXT_CHARS)
+            sb.append(TRUNCATED_EXPORT_MARKER)
+        }
+        return sb.toString()
+    }
+
     fun exchange(
         input: InputStream,
         output: OutputStream,

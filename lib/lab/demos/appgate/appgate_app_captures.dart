@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../../core/theme/context/colors.dart';
 import '../../../design_tokens/radius.dart';
 import 'appgate_capture_detail.dart';
+import 'appgate_capture_tile.dart';
 import 'appgate_models.dart';
 import 'appgate_service.dart';
 
@@ -157,85 +158,12 @@ class _AppGateAppCapturesPageState extends State<AppGateAppCapturesPage> {
   }
 
   Widget _buildRow(BuildContext context, CaptureRecord r) {
-    final c = context.colors;
-    final protoColor = switch (r.protocol) {
-      'TCP' => c.accent,
-      'UDP' => Colors.teal,
-      'ICMP' => Colors.orange,
-      'TLS' => Colors.deepPurple,
-      'HTTPS' => Colors.indigo,
-      _ => c.textMuted,
-    };
-    return InkWell(
+    return AppGateCaptureTile(
+      record: r,
       onTap: () => showModalBottomSheet(
         context: context,
         isScrollControlled: true,
         builder: (_) => AppGateCaptureDetailSheet(record: r),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-        child: Row(
-          children: [
-            Container(
-              width: 44,
-              padding: const EdgeInsets.symmetric(vertical: 3),
-              decoration: BoxDecoration(
-                color: protoColor.withValues(alpha: .14),
-                borderRadius: BorderRadius.circular(AppRadius.xs),
-              ),
-              child: Text(
-                r.protocol,
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  color: protoColor,
-                  fontSize: 11,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      if (r.blocked)
-                        Padding(
-                          padding: const EdgeInsets.only(right: 6),
-                          child: Icon(Icons.block, size: 14, color: c.danger),
-                        ),
-                      Expanded(
-                        child: Text(
-                          r.summary,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(color: c.text, fontSize: 13),
-                        ),
-                      ),
-                      Text(
-                        r.timeLabel,
-                        style: TextStyle(color: c.textMuted, fontSize: 11),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 3),
-                  Text(
-                    '${r.endpoint} · ${r.bytes}B',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: c.textMuted.withValues(alpha: .8),
-                      fontSize: 10,
-                      fontFamily: 'monospace',
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const Icon(Icons.chevron_right, size: 18),
-          ],
-        ),
       ),
     );
   }

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../../core/theme/context/colors.dart';
 import '../../../design_tokens/radius.dart';
 import 'appgate_capture_detail.dart';
+import 'appgate_capture_tile.dart';
 import 'appgate_models.dart';
 
 /// 抓包 Tab：实时连接流 + 原始 hex / 解析摘要双视图。
@@ -75,7 +76,10 @@ class _AppGateCaptureTabState extends State<AppGateCaptureTab> {
                     indent: 16,
                     color: c.scheme.outlineVariant.withValues(alpha: .5),
                   ),
-                  itemBuilder: (_, i) => _buildRow(context, _visible[i]),
+                  itemBuilder: (_, i) => AppGateCaptureTile(
+                    record: _visible[i],
+                    onTap: () => _openDetail(_visible[i]),
+                  ),
                 ),
         ),
       ],
@@ -141,98 +145,6 @@ class _AppGateCaptureTabState extends State<AppGateCaptureTab> {
               textAlign: TextAlign.center,
               style: TextStyle(color: c.textMuted, fontSize: 12),
             ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildRow(BuildContext context, CaptureRecord r) {
-    final c = context.colors;
-    final protoColor = switch (r.protocol) {
-      'TCP' => c.accent,
-      'UDP' => Colors.teal,
-      'ICMP' => Colors.orange,
-      // MITM 握手失败记录：与解密卡片同色系，一眼区分「回退说明」与普通流量
-      'TLS' => Colors.deepPurple,
-      'HTTPS' => Colors.indigo,
-      _ => c.textMuted,
-    };
-    return InkWell(
-      onTap: () => _openDetail(r),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-        child: Row(
-          children: [
-            Container(
-              width: 44,
-              padding: const EdgeInsets.symmetric(vertical: 3),
-              decoration: BoxDecoration(
-                color: protoColor.withValues(alpha: .14),
-                borderRadius: BorderRadius.circular(AppRadius.xs),
-              ),
-              child: Text(
-                r.protocol,
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  color: protoColor,
-                  fontSize: 11,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      if (r.blocked)
-                        Padding(
-                          padding: const EdgeInsets.only(right: 6),
-                          child: Icon(Icons.block, size: 14, color: c.danger),
-                        ),
-                      Expanded(
-                        child: Text(
-                          r.appName,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: c.text,
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                      Text(
-                        r.timeLabel,
-                        style: TextStyle(color: c.textMuted, fontSize: 11),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 3),
-                  Text(
-                    r.summary,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(color: c.textMuted, fontSize: 12),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    '${r.endpoint} · ${r.bytes}B',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: c.textMuted.withValues(alpha: .75),
-                      fontSize: 10,
-                      fontFamily: 'monospace',
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const Icon(Icons.chevron_right, size: 18),
           ],
         ),
       ),

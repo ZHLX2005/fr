@@ -18,6 +18,10 @@ class CaptureRecord {
   final String rawHex;
   final bool blocked;
 
+  /// TLS 终结后的完整明文块（请求/状态行 + 头部 + 正文）。
+  /// 非空即「已解密记录」；空 = 原始记录（密文，只有 Hex 可看）。
+  final String plaintext;
+
   const CaptureRecord({
     required this.id,
     required this.tsMillis,
@@ -34,6 +38,7 @@ class CaptureRecord {
     required this.summary,
     required this.rawHex,
     required this.blocked,
+    this.plaintext = '',
   });
 
   factory CaptureRecord.fromMap(Map<dynamic, dynamic> m) {
@@ -53,10 +58,14 @@ class CaptureRecord {
       summary: m['summary']?.toString() ?? '',
       rawHex: m['rawHex']?.toString() ?? '',
       blocked: m['blocked'] as bool? ?? false,
+      plaintext: m['plaintext']?.toString() ?? '',
     );
   }
 
   String get endpoint => '$srcIp:$srcPort → $dstIp:$dstPort';
+
+  /// 明文记录（MITM 解密成功，详情页有「明文」视图）。
+  bool get hasPlaintext => plaintext.isNotEmpty;
 
   String get timeLabel {
     final dt = DateTime.fromMillisecondsSinceEpoch(tsMillis);
