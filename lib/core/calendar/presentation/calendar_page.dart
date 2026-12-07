@@ -10,11 +10,11 @@ import '../../storage/calendar_store.dart';
 import '../../storage/hive/hive_calendar_store.dart';
 import '../../storage/sqlite/sqlite.dart';
 import '../../ui/global/nav/quick_nav_bottom_bar.dart';
+import '../../ui/global/notification/main.dart';
 import '../domain/calendar_date_utils.dart';
 import '../domain/calendar_lunar.dart';
 import '../domain/calendar_task.dart';
 import 'calendar_capsule_nav.dart';
-import 'calendar_controls.dart';
 import 'calendar_dialogs.dart';
 import 'calendar_motion.dart';
 import 'calendar_month_pane.dart';
@@ -780,17 +780,10 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
                               alpha: borderAlpha,
                             ),
                           ),
-                          // 月卡同款投影全程跟随（外层 Opacity 已随
-                          // plateOpacity 在尾段整体退场）：飞行体必须与
-                          // 白底卡片拉开层次，否则 plate 溶解后变「白板上
-                          // 白卡」，放大方向的容器生长肉眼不可见。
-                          boxShadow: [
-                            BoxShadow(
-                              color: palette.shadow,
-                              blurRadius: 44,
-                              offset: const Offset(0, 18),
-                            ),
-                          ],
+                          // 反馈：月面板不要阴影。月卡已平贴（无投影），
+                          // ghost 作为月卡的飞行体不再带同款投影，否则
+                          // 溶解落位瞬间会凭空出现阴影消失的跳变。
+                          // 层次靠 1px 描边 + 不透明 surface 底拉开。
                         ),
                         child: Stack(
                           children: [
@@ -988,7 +981,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
     HapticFeedback.selectionClick();
     _selectDate(_today);
     _collapseSpring.to(1);
-    CalendarToast.show(context, '已回到今天', CalendarPalette.of(context));
+    AppNotification.show(context, '已回到今天');
   }
 
   /* ═══════════ 任务操作 ═══════════ */
@@ -1003,10 +996,10 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
   Future<void> _quickAddTask(String title) async {
     final repo = _repo;
     if (repo == null) {
-      CalendarToast.show(
+      AppNotification.show(
         context,
         _storageError ?? '本地数据库未就绪，请先重试',
-        CalendarPalette.of(context),
+        type: AppNotificationType.error,
       );
       return;
     }
@@ -1039,17 +1032,17 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
       if (!mounted) return;
       final hh = start.hour.toString().padLeft(2, '0');
       final mm = start.minute.toString().padLeft(2, '0');
-      CalendarToast.show(
+      AppNotification.show(
         context,
         '已添加 · ${start.month}月${start.day}日 $hh:$mm',
-        CalendarPalette.of(context),
+        type: AppNotificationType.success,
       );
     } catch (error) {
       if (!mounted) return;
-      CalendarToast.show(
+      AppNotification.show(
         context,
         '添加任务失败: $error',
-        CalendarPalette.of(context),
+        type: AppNotificationType.error,
       );
     }
   }
@@ -1067,10 +1060,10 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
 
   Future<void> _createTask(DateTime date, {TimeOfDay? initialTime}) async {
     if (_repo == null) {
-      CalendarToast.show(
+      AppNotification.show(
         context,
         _storageError ?? '本地数据库未就绪，请先重试',
-        CalendarPalette.of(context),
+        type: AppNotificationType.error,
       );
       return;
     }
@@ -1096,19 +1089,19 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
       if (!mounted) return;
       final hh = draft.start.hour.toString().padLeft(2, '0');
       final mm = draft.start.minute.toString().padLeft(2, '0');
-      CalendarToast.show(
+      AppNotification.show(
         context,
         draft.allDay
             ? '已添加 · ${day.month}月${day.day}日 全天'
             : '已添加 · ${day.month}月${day.day}日 $hh:$mm',
-        CalendarPalette.of(context),
+        type: AppNotificationType.success,
       );
     } catch (error) {
       if (!mounted) return;
-      CalendarToast.show(
+      AppNotification.show(
         context,
         '添加任务失败: $error',
-        CalendarPalette.of(context),
+        type: AppNotificationType.error,
       );
     }
   }
@@ -1141,10 +1134,10 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
       await _reload();
     } catch (error) {
       if (!mounted) return;
-      CalendarToast.show(
+      AppNotification.show(
         context,
         '保存修改失败: $error',
-        CalendarPalette.of(context),
+        type: AppNotificationType.error,
       );
     }
   }
@@ -1163,10 +1156,10 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
       await _reload();
     } catch (error) {
       if (!mounted) return;
-      CalendarToast.show(
+      AppNotification.show(
         context,
         '调整时间失败: $error',
-        CalendarPalette.of(context),
+        type: AppNotificationType.error,
       );
     }
   }
@@ -1179,10 +1172,10 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
       await _reload();
     } catch (error) {
       if (!mounted) return;
-      CalendarToast.show(
+      AppNotification.show(
         context,
         '更新任务失败: $error',
-        CalendarPalette.of(context),
+        type: AppNotificationType.error,
       );
     }
   }
@@ -1202,10 +1195,10 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
       await _reload();
     } catch (error) {
       if (!mounted) return;
-      CalendarToast.show(
+      AppNotification.show(
         context,
         '删除任务失败: $error',
-        CalendarPalette.of(context),
+        type: AppNotificationType.error,
       );
     }
   }

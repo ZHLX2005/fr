@@ -25,7 +25,12 @@ class SqliteStore {
       version: SqliteMigrations.version,
       onConfigure: (db) async {
         await db.execute('PRAGMA foreign_keys = ON');
-        await db.execute('PRAGMA busy_timeout = 5000');
+        // busy_timeout 这条 PRAGMA 会回一行当前值：安卓原生 sqflite 的
+        // execute 走 SQLiteDatabase.execSQL，只允许无行语句，带行语句直接
+        // 抛「SQLITE_OK: Queries can be performed using ... rawQuery methods
+        // only」（真机日志实测），整条开库链路跟着失败。改走 rawQuery，
+        // 原生/FFI 两端都兼容；foreign_keys = ON 无返回行，保持 execute。
+        await db.rawQuery('PRAGMA busy_timeout = 5000');
       },
       onCreate: SqliteMigrations.onCreate,
       onUpgrade: SqliteMigrations.onUpgrade,

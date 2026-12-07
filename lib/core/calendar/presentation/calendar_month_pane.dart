@@ -319,7 +319,7 @@ class _CalendarMonthPaneState extends State<CalendarMonthPane>
     return LayoutBuilder(
       builder: (context, constraints) {
         final wide = constraints.maxWidth >= 861;
-        // 月历卡片自带 RepaintBoundary（含 44px 模糊投影）：收展/翻月逐帧
+        // 月历卡片自带 RepaintBoundary：收展/翻月逐帧
         // 只重绘这一块，不会连带整页重录。
         final card = RepaintBoundary(child: _buildGridCard(header));
         // 日面板自带 RepaintBoundary：月历收展/翻月逐帧重绘不会带着
@@ -367,18 +367,13 @@ class _CalendarMonthPaneState extends State<CalendarMonthPane>
     );
   }
 
-  /// 卡片外观（原型 `.card`）：surface 底 + 1px line 边 + 22 圆角 + 大投影。
+  /// 卡片外观（原型 `.card`）：surface 底 + 1px line 边 + 22 圆角。
+  /// 反馈明确「月面板不要阴影」：44px 投影整体去掉（morph ghost 的
+  /// 同款投影已同步移除），层次只靠 1px 描边。
   BoxDecoration _cardDecoration() => BoxDecoration(
     color: widget.palette.surface,
     borderRadius: BorderRadius.circular(22),
     border: Border.all(color: widget.palette.divider),
-    boxShadow: [
-      BoxShadow(
-        color: widget.palette.shadow,
-        blurRadius: 44,
-        offset: const Offset(0, 18),
-      ),
-    ],
   );
 
   /// 月历卡片（原型 `.mleft`）：周条 + 网格 + 抓手。

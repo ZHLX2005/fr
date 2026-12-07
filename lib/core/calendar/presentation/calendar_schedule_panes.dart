@@ -842,11 +842,10 @@ class _TimelineEventState extends State<_TimelineEvent> {
                   vertical: widget.dense ? 3 : 4,
                 ),
                 decoration: BoxDecoration(
+                  // 反馈：左侧 3px 彩色竖条太「AI 味」，任务块只留任务色
+                  // 浅底（与全天 chip 同口径），不再叠加边缘高亮。
                   color: widget.color.withValues(alpha: 0.14),
                   borderRadius: BorderRadius.circular(10),
-                  border: Border(
-                    left: BorderSide(color: widget.color, width: 3),
-                  ),
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
