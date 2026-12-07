@@ -1,0 +1,157 @@
+// APPGate 抓包 UI 契约测试（反馈第 3 轮）：
+// - 明文记录详情落「明文」视图，原始记录落「Hex」视图，两态互斥且无切换控件；
+// - 列表行明文记录带「明文」徽章，原始记录不带。
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:xiaodouzi_fr/lab/demos/appgate/appgate_capture_detail.dart';
+import 'package:xiaodouzi_fr/lab/demos/appgate/appgate_capture_tile.dart';
+import 'package:xiaodouzi_fr/lab/demos/appgate/appgate_models.dart';
+
+CaptureRecord _rec({
+  String protocol = 'HTTPS',
+  String summary = 'HTTP RESP 200 https://api.example.com/v1/data',
+  String plaintext = '',
+  String rawHex = '',
+}) => CaptureRecord(
+  id: 1,
+  tsMillis: 1765149600000,
+  protocol: protocol,
+  srcIp: 'local',
+  dstIp: 'api.example.com',
+  srcPort: 0,
+  dstPort: 443,
+  uid: 10234,
+  packageName: 'com.example.app',
+  appName: '示例应用',
+  bytes: 2048,
+  flags: 0x18,
+  summary: summary,
+  rawHex: rawHex,
+  blocked: false,
+  plaintext: plaintext,
+);
+
+const _plainBody =
+    'HTTP/1.1 200 OK\n'
+    'content-type: application/json\n'
+    '\n'
+    '{"code":0,"data":{"total":42}}';
+
+Widget _host(Widget child) => MaterialApp(
+  debugShowCheckedModeBanner: false,
+  home: Scaffold(body: SizedBox(height: 1600, child: child)),
+);
+
+/// 详情页内部是 DraggableScrollableSheet（初始 72%）+ ListView（惰性构建）：
+/// 测试视口拉高到 1600px 让全部分区一次构建，断言不必滚动。
+Future<void> _pumpSheet(WidgetTester tester, Widget child) async {
+  tester.view.physicalSize = const Size(400, 1600);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+  await tester.pumpWidget(_host(child));
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  group('详情页形态', () {
+    testWidgets('明文记录：明文视图分区 + 无切换控件 + 无密文提示', (tester) async {
+      await _pumpSheet(
+        tester,
+        AppGateCaptureDetailSheet(record: _rec(plaintext: _plainBody)),
+      );
+
+      expect(find.text('明文 · 已解密（不含原始密文）'), findsOneWidget);
+      expect(find.text('请求 / 状态行'), findsOneWidget);
+      expect(find.text('HTTP/1.1 200 OK'), findsOneWidget);
+      expect(find.text('头部（1）'), findsOneWidget);
+      expect(find.text('content-type'), findsOneWidget);
+      // JSON 正文自动格式化
+      expect(find.text('正文（JSON 已格式化）'), findsOneWidget);
+      expect(find.textContaining('"total": 42'), findsOneWidget);
+      // 不出现切换控件，也不出现 Hex 视图
+      expect(find.byType(SegmentedButton<Object>), findsNothing);
+      expect(find.text('原始二进制（Hex）'), findsNothing);
+    });
+
+    testWidgets('原始记录：Hex 视图 + 无明文视图', (tester) async {
+      await _pumpSheet(
+        tester,
+        AppGateCaptureDetailSheet(
+          record: _rec(
+            protocol: 'TCP',
+            summary: 'PSH ACK',
+            rawHex: '4500 009c 1c46',
+          ),
+        ),
+      );
+
+      expect(find.text('原始报文 · Hex（未解密）'), findsOneWidget);
+      expect(find.text('原始二进制（Hex）'), findsOneWidget);
+      expect(find.text('4500 009c 1c46'), findsOneWidget);
+      expect(find.text('请求 / 状态行'), findsNothing);
+      expect(find.byType(SegmentedButton<Object>), findsNothing);
+    });
+
+    testWidgets('无正文明文记录：显示占位', (tester) async {
+      await _pumpSheet(
+        tester,
+        AppGateCaptureDetailSheet(
+          record: _rec(plaintext: 'GET / HTTP/1.1\nhost: a.com\n\n'),
+        ),
+      );
+      expect(find.text('（无正文）'), findsOneWidget);
+    });
+
+    testWidgets('截断明文记录：给出截断说明', (tester) async {
+      await _pumpSheet(
+        tester,
+        AppGateCaptureDetailSheet(
+          record: _rec(
+            plaintext:
+                'GET / HTTP/1.1\nhost: a.com\n\nBIG'
+                '…（正文超过 64KB 已截断）',
+          ),
+        ),
+      );
+      expect(find.textContaining('内容过长，超出部分未捕获'), findsOneWidget);
+    });
+
+    testWidgets('记录原始 hex 关闭时：提示未记录', (tester) async {
+      await _pumpSheet(
+        tester,
+        AppGateCaptureDetailSheet(
+          record: _rec(protocol: 'TCP', summary: 'PSH ACK'),
+        ),
+      );
+      expect(find.text('未记录（当前已关闭 Hex 记录开关）'), findsOneWidget);
+    });
+  });
+
+  group('列表行区分', () {
+    testWidgets('明文行带徽章，原始行不带', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          debugShowCheckedModeBanner: false,
+          home: Scaffold(
+            body: Column(
+              children: [
+                AppGateCaptureTile(record: _rec(plaintext: _plainBody)),
+                AppGateCaptureTile(
+                  record: _rec(
+                    protocol: 'TCP',
+                    summary: 'PSH ACK',
+                    rawHex: '4500',
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('明文'), findsOneWidget);
+      expect(find.byIcon(Icons.chevron_right), findsNWidgets(2));
+    });
+  });
+}

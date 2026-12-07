@@ -90,11 +90,11 @@ class AppGateApp {
   });
 
   factory AppGateApp.fromMap(Map<dynamic, dynamic> m) => AppGateApp(
-        uid: (m['uid'] as num?)?.toInt() ?? -1,
-        packageName: m['packageName']?.toString() ?? '',
-        appName: m['appName']?.toString() ?? '',
-        system: m['system'] as bool? ?? false,
-      );
+    uid: (m['uid'] as num?)?.toInt() ?? -1,
+    packageName: m['packageName']?.toString() ?? '',
+    appName: m['appName']?.toString() ?? '',
+    system: m['system'] as bool? ?? false,
+  );
 }
 
 /// 网络类型。
@@ -109,9 +109,9 @@ extension GateNetworkX on GateNetwork {
 enum VpnStatus { idle, starting, running, stopping, error }
 
 VpnStatus vpnStatusFrom(String s) => switch (s) {
-      'STARTING' => VpnStatus.starting,
-      'RUNNING' => VpnStatus.running,
-      'STOPPING' => VpnStatus.stopping,
-      'ERROR' => VpnStatus.error,
-      _ => VpnStatus.idle,
-    };
+  'STARTING' => VpnStatus.starting,
+  'RUNNING' => VpnStatus.running,
+  'STOPPING' => VpnStatus.stopping,
+  'ERROR' => VpnStatus.error,
+  _ => VpnStatus.idle,
+};

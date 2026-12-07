@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../../core/theme/context/colors.dart';
 import '../../../design_tokens/radius.dart';
 import 'appgate_models.dart';
+import 'appgate_palette.dart';
 
 /// 抓包列表行（公共组件）：「抓包 Tab」与「应用入口 → 该应用抓包」共用，
 /// 保持明文 / 密文的区分逻辑单一来源（反馈第 3 轮）。
@@ -22,8 +23,9 @@ class AppGateCaptureTile extends StatelessWidget {
     final c = context.colors;
     final r = record;
     final isPlain = r.hasPlaintext;
+    final plainColor = appGatePlainColor(context);
     final protoColor = isPlain
-        ? Colors.green
+        ? plainColor
         : switch (r.protocol) {
             'TCP' => c.accent,
             'UDP' => Colors.teal,
@@ -34,8 +36,8 @@ class AppGateCaptureTile extends StatelessWidget {
             _ => c.textMuted,
           };
     return Container(
-      // 明文行整体微着色：与密文行拉开底色差（alpha 压到 .05 避免喧宾夺主）
-      color: isPlain ? Colors.green.withValues(alpha: .05) : null,
+      // 明文行整体微着色：与密文行拉开底色差（alpha 压到 .06 避免喧宾夺主）
+      color: isPlain ? plainColor.withValues(alpha: .06) : null,
       child: InkWell(
         onTap: onTap,
         child: Padding(
@@ -91,14 +93,13 @@ class AppGateCaptureTile extends StatelessWidget {
                               vertical: 1.5,
                             ),
                             decoration: BoxDecoration(
-                              color: Colors.green.withValues(alpha: .15),
+                              color: plainColor.withValues(alpha: .15),
                               borderRadius: BorderRadius.circular(AppRadius.xs),
                             ),
-                                            child: Text(
+                            child: Text(
                               '明文',
                               style: TextStyle(
-                                // 沿用本模块原生色约定（同 teal/indigo），明暗主题都可读
-                                color: Colors.green,
+                                color: plainColor,
                                 fontSize: 9,
                                 fontWeight: FontWeight.w700,
                               ),

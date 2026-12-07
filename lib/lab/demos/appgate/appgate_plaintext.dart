@@ -43,20 +43,22 @@ class AppGatePlaintext {
 
   /// 解析明文块。容忍格式残缺：解析不出头部时退化为「整块正文」。
   factory AppGatePlaintext.parse(String raw) {
-    final text = raw.replaceAll('\r\n', '\n');
-    final splitIdx = text.indexOf('\n\n');
-    final head = splitIdx >= 0 ? text.substring(0, splitIdx) : text;
-    var body = splitIdx >= 0 ? text.substring(splitIdx + 2) : '';
-
+    var text = raw.replaceAll('\r\n', '\n');
+    // 先在整块尾部剥离截断标记：导出截断可能落在头部区（超长头部 >32K 字符时
+    // `\n\n` 分隔符被切掉），此时不能依赖 split 后的 body 尾部去检测。
     var bodyTruncated = false;
     var exportTruncated = false;
-    if (body.endsWith(kTruncatedBodyMarker)) {
+    if (text.endsWith(kTruncatedBodyMarker)) {
       bodyTruncated = true;
-      body = body.substring(0, body.length - kTruncatedBodyMarker.length);
-    } else if (body.endsWith(kTruncatedExportMarker)) {
+      text = text.substring(0, text.length - kTruncatedBodyMarker.length);
+    } else if (text.endsWith(kTruncatedExportMarker)) {
       exportTruncated = true;
-      body = body.substring(0, body.length - kTruncatedExportMarker.length);
+      text = text.substring(0, text.length - kTruncatedExportMarker.length);
     }
+
+    final splitIdx = text.indexOf('\n\n');
+    final head = splitIdx >= 0 ? text.substring(0, splitIdx) : text;
+    final body = splitIdx >= 0 ? text.substring(splitIdx + 2) : '';
 
     final lines = head.split('\n');
     final startLine = lines.isEmpty ? '' : lines.first;
@@ -64,7 +66,9 @@ class AppGatePlaintext {
     for (final line in lines.skip(1)) {
       final colon = line.indexOf(': ');
       if (colon <= 0) continue; // 残缺行跳过，不猜
-      headers.add(MapEntry(line.substring(0, colon), line.substring(colon + 2)));
+      headers.add(
+        MapEntry(line.substring(0, colon), line.substring(colon + 2)),
+      );
     }
     return AppGatePlaintext(
       startLine: startLine,

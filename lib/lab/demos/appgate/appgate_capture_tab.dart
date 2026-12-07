@@ -55,7 +55,9 @@ class _AppGateCaptureTabState extends State<AppGateCaptureTab> {
       return r.appName.toLowerCase().contains(q) ||
           r.summary.toLowerCase().contains(q) ||
           r.dstIp.contains(q) ||
-          r.protocol.toLowerCase().contains(q);
+          r.protocol.toLowerCase().contains(q) ||
+          // 明文正文只进 plaintext（不再塞 summary），过滤必须覆盖否则正文搜不到
+          r.plaintext.toLowerCase().contains(q);
     }).toList();
   }
 

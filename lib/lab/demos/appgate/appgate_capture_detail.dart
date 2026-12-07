@@ -1,48 +1,30 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../../../core/theme/colors/strategy/color_strategy/color_strategy.dart'
-    show ColorStrategy;
 import '../../../core/theme/context/colors.dart';
 import '../../../design_tokens/radius.dart';
 import 'appgate_models.dart';
+import 'appgate_palette.dart';
 import 'appgate_plaintext.dart';
 
-/// 抓包详情：明文视图 / Hex 视图双形态。
+/// 抓包详情：明文记录看「明文」视图，原始记录看「Hex」视图。
 ///
 /// 反馈第 3 轮：解密记录新增「明文」入口（请求行 + 头部 + 正文分区展示），
-/// 与原始「Hex」视图用分段控件明确区分；原始记录保持仅 Hex。
+/// 与原始记录的 Hex 视图形态明确区分。两类记录互斥——明文记录不保存原始密文
+/// （Kotlin `emitDecrypted` 的 `rawHex` 恒空），因此不做视图切换控件，避免
+/// 出现永远不可达的分段分支；复制按钮跟随当前形态。
+///
 /// 从 capture_tab 提取为公共组件，供「抓包 Tab」与「应用入口 → 该应用抓包」
 /// 两处复用，保持展示逻辑单一来源。
-class AppGateCaptureDetailSheet extends StatefulWidget {
+class AppGateCaptureDetailSheet extends StatelessWidget {
   final CaptureRecord record;
   const AppGateCaptureDetailSheet({super.key, required this.record});
 
   @override
-  State<AppGateCaptureDetailSheet> createState() =>
-      _AppGateCaptureDetailSheetState();
-}
-
-enum _DetailView { plaintext, hex }
-
-class _AppGateCaptureDetailSheetState
-    extends State<AppGateCaptureDetailSheet> {
-  late _DetailView _view;
-
-  @override
-  void initState() {
-    super.initState();
-    // 有明文默认看明文；纯原始记录直接落在 Hex（原行为）
-    _view = widget.record.hasPlaintext ? _DetailView.plaintext : _DetailView.hex;
-  }
-
-  bool get _hasPlain => widget.record.hasPlaintext;
-  bool get _hasHex => widget.record.rawHex.isNotEmpty;
-
-  @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    final r = widget.record;
+    final r = record;
+    final plain = r.hasPlaintext;
     return DraggableScrollableSheet(
       expand: false,
       initialChildSize: .72,
@@ -54,14 +36,16 @@ class _AppGateCaptureDetailSheetState
             child: Row(
               children: [
                 Icon(
-                  _hasPlain ? Icons.lock_open : Icons.data_object,
-                  color: _hasPlain ? Colors.green : c.accent,
+                  plain ? Icons.lock_open : Icons.data_object,
+                  color: plain ? appGatePlainColor(context) : c.accent,
                   size: 20,
                 ),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(
                     '${r.protocol} · ${r.appName}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       color: c.text,
                       fontSize: 16,
@@ -69,11 +53,12 @@ class _AppGateCaptureDetailSheetState
                     ),
                   ),
                 ),
-                _buildKindBadge(c),
                 IconButton(
                   icon: const Icon(Icons.copy, size: 20),
-                  tooltip: _view == _DetailView.plaintext ? '复制明文' : '复制 Hex',
-                  onPressed: _copyCurrent,
+                  tooltip: plain ? '复制明文' : '复制 Hex',
+                  onPressed: plain || r.rawHex.isNotEmpty
+                      ? () => _copy(context)
+                      : null,
                 ),
                 IconButton(
                   icon: const Icon(Icons.close, size: 20),
@@ -82,45 +67,28 @@ class _AppGateCaptureDetailSheetState
               ],
             ),
           ),
-          if (_hasPlain && _hasHex) ...[
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
-              child: SegmentedButton<_DetailView>(
-                segments: const [
-                  ButtonSegment(
-                    value: _DetailView.plaintext,
-                    label: Text('明文'),
-                    icon: Icon(Icons.lock_open, size: 16),
+          // 形态标签：与列表行的明文 / 密文编码同源，一眼确认当前看的是哪种数据
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+            child: Row(
+              children: [
+                Icon(
+                  plain ? Icons.lock_open : Icons.data_object,
+                  size: 13,
+                  color: plain ? appGatePlainColor(context) : c.textMuted,
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  plain ? '明文 · 已解密（不含原始密文）' : '原始报文 · Hex（未解密）',
+                  style: TextStyle(
+                    color: plain ? appGatePlainColor(context) : c.textMuted,
+                    fontSize: 11,
+                    fontWeight: plain ? FontWeight.w700 : FontWeight.w400,
                   ),
-                  ButtonSegment(
-                    value: _DetailView.hex,
-                    label: Text('Hex'),
-                    icon: Icon(Icons.data_object, size: 16),
-                  ),
-                ],
-                selected: {_view},
-                onSelectionChanged: (s) => setState(() => _view = s.first),
-                showSelectedIcon: false,
-              ),
+                ),
+              ],
             ),
-          ] else
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
-              child: Row(
-                children: [
-                  Icon(
-                    _hasPlain ? Icons.lock_open : Icons.data_object,
-                    size: 13,
-                    color: c.textMuted,
-                  ),
-                  const SizedBox(width: 6),
-                  Text(
-                    _hasPlain ? '明文 · 已解密' : '原始报文 · Hex',
-                    style: TextStyle(color: c.textMuted, fontSize: 11),
-                  ),
-                ],
-              ),
-            ),
+          ),
           Divider(height: 1, color: c.scheme.outlineVariant),
           Expanded(
             child: ListView(
@@ -131,13 +99,18 @@ class _AppGateCaptureDetailSheetState
                 _kv(context, '源', r.endpoint.split('→').first.trim()),
                 _kv(context, '目的', r.endpoint.split('→').last.trim()),
                 _kv(context, '应用 / UID', '${r.packageName} (${r.uid})'),
-                _kv(context, '字节数 / 标志位', '${r.bytes}B / 0x${r.flags.toRadixString(16)}'),
-                _kv(context, '时间', DateTime.fromMillisecondsSinceEpoch(r.tsMillis).toString()),
+                _kv(
+                  context,
+                  '字节数 / 标志位',
+                  '${r.bytes}B / 0x${r.flags.toRadixString(16)}',
+                ),
+                _kv(
+                  context,
+                  '时间',
+                  DateTime.fromMillisecondsSinceEpoch(r.tsMillis).toString(),
+                ),
                 const SizedBox(height: 12),
-                if (_view == _DetailView.plaintext)
-                  _buildPlaintext(context)
-                else
-                  _buildHex(context),
+                if (plain) _buildPlaintext(context) else _buildHex(context),
               ],
             ),
           ),
@@ -146,44 +119,21 @@ class _AppGateCaptureDetailSheetState
     );
   }
 
-  /// 「明文 · 已解密」/「原始 · 密文」徽章：与列表行同编码。
-  Widget _buildKindBadge(ColorStrategy c) {
-    final plain = _hasPlain;
-    return Container(
-      margin: const EdgeInsets.only(right: 8),
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-      decoration: BoxDecoration(
-        color: (plain ? Colors.green : c.textMuted).withValues(alpha: .14),
-        borderRadius: BorderRadius.circular(AppRadius.xs),
-      ),
-      child: Text(
-        plain ? '明文' : '密文',
-        style: TextStyle(
-          color: plain ? Colors.green : c.textMuted,
-          fontSize: 10,
-          fontWeight: FontWeight.w700,
-        ),
-      ),
-    );
-  }
-
-  void _copyCurrent() {
-    final isPlain = _view == _DetailView.plaintext;
-    final text = isPlain
-        ? (_hasPlain ? widget.record.plaintext : '')
-        : widget.record.rawHex;
+  void _copy(BuildContext context) {
+    final plain = record.hasPlaintext;
+    final text = plain ? record.plaintext : record.rawHex;
     if (text.isEmpty) return;
     Clipboard.setData(ClipboardData(text: text));
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(isPlain ? '已复制明文' : '已复制原始 Hex')),
-    );
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(plain ? '已复制明文' : '已复制原始 Hex')));
   }
 
   // ---------------- 明文视图 ----------------
 
   Widget _buildPlaintext(BuildContext context) {
     final c = context.colors;
-    final p = AppGatePlaintext.parse(widget.record.plaintext);
+    final p = AppGatePlaintext.parse(record.plaintext);
     final pretty = p.prettyJsonBody();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -253,8 +203,11 @@ class _AppGateCaptureDetailSheetState
             ),
             child: Row(
               children: [
-                Icon(Icons.image_not_supported_outlined,
-                    size: 16, color: Colors.orange.shade700),
+                const Icon(
+                  Icons.image_not_supported_outlined,
+                  size: 16,
+                  color: Colors.orange,
+                ),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
@@ -288,7 +241,7 @@ class _AppGateCaptureDetailSheetState
     );
   }
 
-  // ---------------- Hex 视图（原行为） ----------------
+  // ---------------- Hex 视图（原始记录，原行为） ----------------
 
   Widget _buildHex(BuildContext context) {
     final c = context.colors;
@@ -297,11 +250,9 @@ class _AppGateCaptureDetailSheetState
       children: [
         _sectionTitle(context, Icons.data_object, '原始二进制（Hex）'),
         const SizedBox(height: 6),
-        if (!_hasHex)
+        if (record.rawHex.isEmpty)
           Text(
-            widget.record.hasPlaintext
-                ? '明文记录不保存原始密文（Hex 仅原始记录可用）'
-                : '未记录（当前已关闭 Hex 记录开关）',
+            '未记录（当前已关闭 Hex 记录开关）',
             style: TextStyle(color: c.textMuted, fontSize: 12),
           )
         else
@@ -312,7 +263,7 @@ class _AppGateCaptureDetailSheetState
               borderRadius: BorderRadius.circular(AppRadius.md),
             ),
             child: SelectableText(
-              widget.record.rawHex,
+              record.rawHex,
               style: const TextStyle(
                 fontFamily: 'monospace',
                 fontSize: 11,
@@ -377,7 +328,11 @@ class _AppGateCaptureDetailSheetState
           Expanded(
             child: Text(
               v,
-              style: TextStyle(color: c.text, fontSize: 12, fontFamily: 'monospace'),
+              style: TextStyle(
+                color: c.text,
+                fontSize: 12,
+                fontFamily: 'monospace',
+              ),
             ),
           ),
         ],

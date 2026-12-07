@@ -108,4 +108,23 @@ class AppGateHttpStreamTest {
         assertTrue(text.length <= AppGateHttpStream.MAX_PLAINTEXT_CHARS + AppGateHttpStream.TRUNCATED_EXPORT_MARKER.length)
         assertTrue(text.endsWith(AppGateHttpStream.TRUNCATED_EXPORT_MARKER.trimStart()))
     }
+
+    // ---------------- 跨端约定固化（防漂移） ----------------
+
+    @Test
+    fun `plaintext format matches flutter fixture literal`() {
+        // 字面量与 Flutter 侧 test/lab/appgate_plaintext_test.dart 的
+        // kotlinFixture 完全一致：任一侧单改格式，两侧测试各自失败而非静默漂移。
+        assertEquals(
+            "POST /api HTTP/1.1\nhost: example.com\ncontent-type: application/json\n\n{\"ok\":true}",
+            AppGateHttpStream.toPlainText(message()),
+        )
+    }
+
+    @Test
+    fun `marker strings match flutter contract literals`() {
+        // 用字面量锁死（不引用常量本身），Flutter 侧按去前导换行后的同一串匹配。
+        assertEquals("\n…（正文超过 64KB 已截断）", AppGateHttpStream.TRUNCATED_BODY_MARKER)
+        assertEquals("\n…（超出部分已截断）", AppGateHttpStream.TRUNCATED_EXPORT_MARKER)
+    }
 }
