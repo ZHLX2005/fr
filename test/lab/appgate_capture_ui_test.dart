@@ -69,8 +69,8 @@ void main() {
       // JSON 正文自动格式化
       expect(find.text('正文（JSON 已格式化）'), findsOneWidget);
       expect(find.textContaining('"total": 42'), findsOneWidget);
-      // 不出现切换控件，也不出现 Hex 视图
-      expect(find.byType(SegmentedButton<Object>), findsNothing);
+      // 不出现切换控件，也不出现 Hex 视图（按谓词匹配整个类，而非按类型参数的弱断言）
+      expect(find.byWidgetPredicate((w) => w is SegmentedButton), findsNothing);
       expect(find.text('原始二进制（Hex）'), findsNothing);
     });
 
@@ -90,7 +90,21 @@ void main() {
       expect(find.text('原始二进制（Hex）'), findsOneWidget);
       expect(find.text('4500 009c 1c46'), findsOneWidget);
       expect(find.text('请求 / 状态行'), findsNothing);
-      expect(find.byType(SegmentedButton<Object>), findsNothing);
+      expect(find.byWidgetPredicate((w) => w is SegmentedButton), findsNothing);
+    });
+
+    testWidgets('TLS 失败说明记录：空 Hex 提示不误导为开关问题', (tester) async {
+      await _pumpSheet(
+        tester,
+        AppGateCaptureDetailSheet(
+          record: _rec(
+            protocol: 'TLS',
+            summary: 'TLS 握手被拒绝（客户端固定证书/未信任 CA），已回退透传',
+          ),
+        ),
+      );
+      expect(find.text('TLS 失败说明记录不保存原始报文（该连接已回退透传）'), findsOneWidget);
+      expect(find.text('未记录（当前已关闭 Hex 记录开关）'), findsNothing);
     });
 
     testWidgets('无正文明文记录：显示占位', (tester) async {
@@ -121,7 +135,7 @@ void main() {
       await _pumpSheet(
         tester,
         AppGateCaptureDetailSheet(
-          record: _rec(protocol: 'TCP', summary: 'PSH ACK'),
+          record: _rec(protocol: 'UDP', summary: 'DNS 查询'),
         ),
       );
       expect(find.text('未记录（当前已关闭 Hex 记录开关）'), findsOneWidget);

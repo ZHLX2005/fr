@@ -252,7 +252,9 @@ class AppGateCaptureDetailSheet extends StatelessWidget {
         const SizedBox(height: 6),
         if (record.rawHex.isEmpty)
           Text(
-            '未记录（当前已关闭 Hex 记录开关）',
+            record.protocol == 'TLS'
+                ? 'TLS 失败说明记录不保存原始报文（该连接已回退透传）'
+                : '未记录（当前已关闭 Hex 记录开关）',
             style: TextStyle(color: c.textMuted, fontSize: 12),
           )
         else
