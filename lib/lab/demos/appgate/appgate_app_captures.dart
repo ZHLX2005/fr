@@ -162,6 +162,8 @@ class _AppGateAppCapturesPageState extends State<AppGateAppCapturesPage> {
       'TCP' => c.accent,
       'UDP' => Colors.teal,
       'ICMP' => Colors.orange,
+      'TLS' => Colors.deepPurple,
+      'HTTPS' => Colors.indigo,
       _ => c.textMuted,
     };
     return InkWell(

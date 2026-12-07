@@ -153,6 +153,9 @@ class _AppGateCaptureTabState extends State<AppGateCaptureTab> {
       'TCP' => c.accent,
       'UDP' => Colors.teal,
       'ICMP' => Colors.orange,
+      // MITM 握手失败记录：与解密卡片同色系，一眼区分「回退说明」与普通流量
+      'TLS' => Colors.deepPurple,
+      'HTTPS' => Colors.indigo,
       _ => c.textMuted,
     };
     return InkWell(

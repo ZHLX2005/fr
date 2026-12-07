@@ -132,13 +132,14 @@ class AppGateLocalProxy(
             } catch (e: Exception) {
                 // 客户端拒绝自签证书（SSL Pinning / 未信任用户 CA）：本条连接必然失败，
                 // 记录失败键让同「应用 + 主机」的后续连接直接透传，避免应用持续断网。
-                // 两种拒绝形态都覆盖：回 alert 的走 SSLException；不回 alert 直接断
-                // TCP 的（部分精简实现）在服务端已发出握手消息后表现为 IOException——
-                // 此时连接被拒几乎必然与证书有关；未发出任何字节就断开视为客户端
-                // 正常取消，不标记（否则正常取消会误伤可解密主机）。
-                val rejected = e is javax.net.ssl.SSLException ||
-                    (e is java.io.IOException && handshakeBytesSent.get())
-                if (rejected && failureKey != null) {
+                // 两种拒绝形态都覆盖（判定逻辑见 isRejection，纯函数可单测）：
+                // 回 alert 的走 SSLException；不回 alert 直接断 TCP 的（部分精简
+                // 实现）在服务端已发出握手消息后表现为 IOException——此时连接被拒
+                // 几乎必然与证书有关；未发出任何字节就断开视为客户端正常取消，
+                // 不标记（否则正常取消会误伤可解密主机）。
+                if (AppGateMitmFailureCache.isRejection(e, handshakeBytesSent.get()) &&
+                    failureKey != null
+                ) {
                     failures.markFailed(failureKey)
                     onMitmFailure(host, packageName, target.key)
                 }

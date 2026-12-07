@@ -60,4 +60,54 @@ class AppGateMitmFailureCacheTest {
         assertEquals(0, cache.size)
         assertFalse(cache.isFailed("k1"))
     }
+
+    // ---- isRejection：握手失败是否等于「对端拒绝我们的证书」 ----
+
+    @Test
+    fun `ssl exception is always a rejection`() {
+        assertTrue(
+            AppGateMitmFailureCache.isRejection(
+                javax.net.ssl.SSLHandshakeException("Received fatal alert: bad_certificate"),
+                serverHandshakeSent = false,
+            ),
+        )
+        assertTrue(
+            AppGateMitmFailureCache.isRejection(
+                javax.net.ssl.SSLException("connection closed during handshake"),
+                serverHandshakeSent = true,
+            ),
+        )
+    }
+
+    @Test
+    fun `io exception counts only after server bytes were sent`() {
+        // 客户端看到了证书才断 TCP：精简实现不回 alert 的拒绝形态
+        assertTrue(
+            AppGateMitmFailureCache.isRejection(
+                java.io.IOException("Connection reset by peer"),
+                serverHandshakeSent = true,
+            ),
+        )
+        // 一条字节都没发出去就断开：客户端正常取消，不能误标
+        assertFalse(
+            AppGateMitmFailureCache.isRejection(
+                java.io.IOException("Connection reset by peer"),
+                serverHandshakeSent = false,
+            ),
+        )
+        // 客户端连上后停滞超时：可能是慢/挂起，不标（保守不误伤可解密主机）
+        assertFalse(
+            AppGateMitmFailureCache.isRejection(
+                java.net.SocketTimeoutException("handshake timed out"),
+                serverHandshakeSent = true,
+            ),
+        )
+    }
+
+    @Test
+    fun `other exceptions are never rejections`() {
+        assertFalse(
+            AppGateMitmFailureCache.isRejection(IllegalStateException("无法保护上游连接"), true),
+        )
+    }
 }

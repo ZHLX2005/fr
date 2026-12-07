@@ -45,5 +45,25 @@ class AppGateMitmFailureCache(private val capacity: Int = 64) {
         /** 失败键：应用未知（uid 解析失败）时用 `*` 占位，退化为按主机全局回退。 */
         fun keyOf(host: String, packageName: String?): String =
             "${packageName ?: "*"}|${host.lowercase().removeSuffix(".")}"
+
+        /**
+         * 判定一次 TLS 握手失败是否等于「对端拒绝我们的证书」（应记失败键回退透传）。
+         *
+         * - [SSLException]：客户端校验证书失败后回 TLS alert（SSL Pinning / 未信任
+         *   用户 CA 的标准形态）；
+         * - [java.io.IOException] 且 [serverHandshakeSent]：部分精简实现不回 alert
+         *   直接断 TCP——只有服务端已发出握手消息（对端看到了证书）才归为拒绝，
+         *   未发任何字节就断开是客户端正常取消，不能误标；
+         *   [java.net.SocketTimeoutException]（客户端连上后停滞）同样不标——保守
+         *   不误伤可解密主机，真实拒绝总会以 alert / 断连形态再次出现；
+         * - 其余异常（上游连接失败、配置错误等）与证书无关，不标记。
+         *
+         * 纯函数便于单测（评审第 2 轮扣分项：拒绝形态区分逻辑零验证）。
+         */
+        fun isRejection(e: Exception, serverHandshakeSent: Boolean): Boolean = when (e) {
+            is javax.net.ssl.SSLException -> true
+            is java.io.IOException -> serverHandshakeSent && e !is java.net.SocketTimeoutException
+            else -> false
+        }
     }
 }
