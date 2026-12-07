@@ -98,4 +98,12 @@ class AppGateMitmConfigTest {
             AppGateMitmConfig.normalizePackages(setOf(" COM.a ", "com.b")),
         )
     }
+
+    @Test
+    fun `normalizePackages caps at 128 entries`() {
+        val oversized = (1..130).map { "com.test.app$it" }.toSet()
+        val normalized = AppGateMitmConfig.normalizePackages(oversized)
+        assertEquals(128, normalized.size)
+        assertTrue(normalized.all { it in oversized })
+    }
 }

@@ -99,7 +99,7 @@ Android 7（API 24）起，应用默认**不再信任用户安装的 CA**，只�
    - 客户端拒绝自签叶子证书并回 TLS alert（SSL Pinning / 未信任用户 CA）；
    - 客户端不回 alert 直接断 TCP（部分精简实现，服务端已发出握手消息时判定）；
    - **上游真实服务器**证书不可信（自签名 IoT 端点 / 私有 CA / captive portal）——部分应用自带自定义信任库，直连本可成功，回退透传后交由应用自身校验。
-   客户端未收到任何握手消息就断开视为正常取消，不计失败。失败形态会写入一条 `TLS` 抓包记录说明原因。
+   客户端未收到任何握手消息就断开视为正常取消，不计失败；连接停滞超时（`SocketTimeoutException`）同样不误标——保守不误伤可解密主机，真实拒绝总会以 alert / 断连形态再现。两类判定的分界由 `AppGateMitmFailureCache.isRejection` 纯函数承担（有单测覆盖），客户端腿与上游腿共用。失败形态会写入一条 `TLS` 抓包记录说明原因。
 2. **非 HTTP/1.1 流量**：WebSocket（`Upgrade: websocket`，101 响应后转为双向帧）、gRPC、QUIC 等无法按 HTTP/1.x 解析。当前实现对这类升级连接会在 101 之后解析失败并中断，因此**建议把这类域名排除在白名单外**（保持原始透传）。后续若要支持，需要在收到 101 后切换为纯字节中继。
 3. **HTTP/2 客户端**：若客户端在 ClientHello 中只提供 h2 且不接受回退，会因为服务端未选 h2 而失败；主流客户端都保留 http/1.1，实际影响有限。
 4. **正文截取上限**：单条消息最多保留 64 KiB 用于展示，超出部分标记 `truncated`，但转发不受影响。
@@ -114,7 +114,7 @@ Android 7（API 24）起，应用默认**不再信任用户安装的 CA**，只�
   - `AppGateTlsPeekTest`：单 record / 分片 record 的 SNI 解析、非 TLS 与截断报文的回推不变量、主机名校验；
   - `AppGateHttpStreamTest`：请求转发、chunked 响应、重复 Content-Length 拒绝、204 + close 结束；
   - `AppGateMitmConfigTest`：命中判定（禁用 / 精确与通配域名 / 无 SNI 按应用命中 / 未知应用透传）与包名规范化；
-  - `AppGateMitmFailureCacheTest`：失败键标记与按应用隔离、主机大小写归一、容量淘汰与 LRU 刷新、复位。
+  - `AppGateMitmFailureCacheTest`：失败键标记与按应用隔离、主机大小写归一、容量淘汰与 LRU 刷新、复位；拒绝判定纯函数 `isRejection`（SSL alert 恒拒绝 / 不回 alert 的 IOException 仅在服务端已发出握手消息后拒绝 / 未发字节的取消与停滞超时不误标 / 无关异常永不拒绝）。
 - 运行方式（本机需 JDK 21）：
 
 ```bash
