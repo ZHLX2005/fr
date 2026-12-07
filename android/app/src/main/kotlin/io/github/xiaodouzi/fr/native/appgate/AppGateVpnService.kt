@@ -147,12 +147,19 @@ class AppGateVpnService : VpnService() {
                 onBlocked = { p, uid -> emitCapture(p, uid, blocked = true) }
             }
 
-            // HTTPS 明文解密：默认关闭；开启时仅拦截配置的域名，其余连接原样透传。
+            // HTTPS 明文解密：默认关闭；开启时仅拦截「域名白名单 / 目标应用」命中的
+            // 连接，其余原样透传。代理走懒启动（反馈第 2 轮）：启动时未开启、运行期
+            // 在页面打开开关也能即时生效，无需重启网关。
             forwarder?.onDecrypted = { message, key -> emitDecrypted(key, message) }
+            forwarder?.mitmConfig = mitmConfig
+            forwarder?.certificateAuthority = ca
+            forwarder?.protectSocket = { socket ->
+                runCatching { protect(socket) }.getOrDefault(false)
+            }
+            forwarder?.appOfKey = { key -> apps.uidToPackage(AppGateBus.getUid(key)) }
+            forwarder?.onMitmFailure = { host, pkg, key -> emitMitmFailure(host, pkg, key) }
             if (mitmConfig.enabled) {
-                val proxyPort = forwarder?.startLocalProxy(mitmConfig, ca) { socket ->
-                    runCatching { protect(socket) }.getOrDefault(false)
-                }
+                val proxyPort = forwarder?.startLocalProxy()
                 if (proxyPort == null) mitmDegraded = true
             }
 
@@ -299,6 +306,32 @@ class AppGateVpnService : VpnService() {
             blocked = false,
         )
         AppGateBus.emit(event)
+    }
+
+    /**
+     * MITM 握手被客户端拒绝（SSL Pinning / 未信任用户 CA）时上报一条抓包记录，
+     * 让「按应用解密后 App 断连」可解释：该应用的失败主机已自动回退透传。
+     */
+    private fun emitMitmFailure(host: String, packageName: String?, key: String) {
+        val uid = AppGateBus.getUid(key)
+        val appName = packageName?.let { apps.uidToAppName(uid) } ?: ""
+        AppGateBus.emit(
+            CaptureEvent(
+                id = System.currentTimeMillis(),
+                tsMillis = System.currentTimeMillis(),
+                protocol = "TLS",
+                srcIp = "local", dstIp = host,
+                srcPort = 0, dstPort = 443,
+                uid = uid,
+                packageName = packageName ?: "",
+                appName = appName.ifEmpty { "未知应用" },
+                bytes = 0,
+                flags = 0,
+                summary = "TLS 握手被客户端拒绝（证书固定或未信任用户 CA），该应用+主机后续连接已回退透传",
+                rawHex = "",
+                blocked = false,
+            ),
+        )
     }
 
     /**

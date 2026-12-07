@@ -25,9 +25,15 @@ class AppGateLocalProxy(
     private val ca: AppGateCertificateAuthority,
     private val protect: (Socket) -> Boolean,
     private val onMessage: (AppGateDecryptedMessage, String) -> Unit,
+    /** 连接 5 元组 key -> 归属应用包名（uid 解析失败返回 null）；用于按应用解密。 */
+    private val appOfKey: (String) -> String? = { null },
+    /** 客户端拒绝自签证书时回调（主机, 包名, key），供上层上报一条抓包记录。 */
+    private val onMitmFailure: (String, String?, String) -> Unit = { _, _, _ -> },
 ) : Closeable {
     private val running = AtomicBoolean(false)
     private val sockets = CopyOnWriteArrayList<Socket>()
+    // 进程级共享失败缓存：跨 VPN 重启存活，Channel 侧可复位。
+    private val failures = AppGateMitmFailureCache.shared
     private val pool = Executors.newCachedThreadPool { runnable ->
         Thread(runnable, "appgate-mitm").apply { isDaemon = true }
     }
@@ -83,9 +89,17 @@ class AppGateLocalProxy(
             plaintextHttp(input, output, target.host, target.port, target.key)
             return
         }
+        val packageName = appOfKey(target.key)
         val peek = AppGateTlsPeek.read(input)
+        // 无 SNI 的直连 IP TLS：只有当连接归属「目标应用」时才按 IP 终结，
+        // 其余情况没有主机名可匹配，保持原始透传。
         val host = peek.host
-        if (!peek.isTls || host == null || !config.shouldIntercept(host)) {
+            ?: target.host.takeIf { peek.isTls && config.shouldInterceptApp(packageName) }
+        val failureKey = host?.let { AppGateMitmFailureCache.keyOf(it, packageName) }
+        val decryptable = peek.isTls && host != null &&
+            (failureKey == null || !failures.isFailed(failureKey)) &&
+            config.shouldIntercept(host, packageName)
+        if (!decryptable) {
             relay(input, output, target)
             return
         }
@@ -106,7 +120,24 @@ class AppGateLocalProxy(
 
             // JSSE 只提供基于 Socket 的服务端 TLS：用回环 socket 承载已窥探的字节，
             // 避免 ClientHello 在流与 socket 之间丢失。
-            val tlsBridge = serveTls(input, output, host, target.port)
+            val serverBytesSent = AtomicBoolean(false)
+            val tlsBridge = try {
+                serveTls(input, output, host, target.port, serverBytesSent)
+            } catch (e: Exception) {
+                // 客户端拒绝自签证书（SSL Pinning / 未信任用户 CA）：本条连接必然失败，
+                // 记录失败键让同「应用 + 主机」的后续连接直接透传，避免应用持续断网。
+                // 两种拒绝形态都覆盖：回 alert 的走 SSLException；不回 alert 直接断
+                // TCP 的（部分精简实现）在服务端已发出握手消息后表现为 IOException——
+                // 此时连接被拒几乎必然与证书有关；未发出任何字节就断开视为客户端
+                // 正常取消，不标记（否则正常取消会误伤可解密主机）。
+                val rejected = e is javax.net.ssl.SSLException ||
+                    (e is java.io.IOException && serverBytesSent.get())
+                if (rejected && failureKey != null) {
+                    failures.markFailed(failureKey)
+                    onMitmFailure(host, packageName, target.key)
+                }
+                throw e
+            }
             bridge = tlsBridge
             val clientTls = tlsBridge.tls
             val serverTls = runCatching { ca.sslSocketOver(upstream, host) }.getOrElse {
@@ -169,12 +200,17 @@ class AppGateLocalProxy(
     /**
      * 以服务端身份终结 TLS：把 [input]（含已窥探回推的 ClientHello）灌入回环 socket，
      * 再把 SSLSocket 产出的密文写回 [output]。两条泵线程随连接关闭自然结束。
+     *
+     * [serverBytesSent] 在 egress 泵首次向客户端写出 TLS 记录时置位：握手失败时
+     * 调用方据此区分「客户端看到了我们的证书才拒绝」（应记失败键）与
+     * 「客户端未收到任何握手消息就断开」（正常取消，不记）。
      */
     private fun serveTls(
         input: InputStream,
         output: java.io.OutputStream,
         host: String,
         port: Int,
+        serverBytesSent: AtomicBoolean,
     ): TlsBridge {
         val listener = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
         var engine: Socket? = null
@@ -198,7 +234,16 @@ class AppGateLocalProxy(
             val egress = pump
             Thread({
                 try {
-                    egress.getInputStream().copyTo(output, 8192)
+                    // 逐块写出并置位 serverBytesSent：握手失败发生在传输中途，
+                    // 不能等流结束（copyTo 返回）才标记，否则标志永远来不及置位。
+                    val buf = ByteArray(8192)
+                    val source = egress.getInputStream()
+                    while (true) {
+                        val n = source.read(buf)
+                        if (n < 0) break
+                        output.write(buf, 0, n)
+                        serverBytesSent.set(true)
+                    }
                     output.flush()
                 } catch (_: Exception) {
                     // 应用侧结束或连接被关闭

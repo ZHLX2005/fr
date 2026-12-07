@@ -138,13 +138,16 @@ class AppGateService {
     return result.whereType<Map>().map((e) => CaptureRecord.fromMap(e)).toList();
   }
 
-  /// HTTPS 解密状态：enabled + 目标域名列表。
+  /// HTTPS 解密状态：enabled + 目标域名 + 目标应用（包名）。
   Future<Map<String, dynamic>> mitmStatus() async {
-    if (!isSupported) return const {'enabled': false, 'hosts': <String>[]};
+    if (!isSupported) {
+      return const {'enabled': false, 'hosts': <String>[], 'packages': <String>[]};
+    }
     final raw = await _method.invokeMethod('getMitmStatus') as Map? ?? {};
     return {
       'enabled': raw['enabled'] == true,
       'hosts': (raw['hosts'] as List?)?.whereType<String>().toList() ?? const <String>[],
+      'packages': (raw['packages'] as List?)?.whereType<String>().toList() ?? const <String>[],
     };
   }
 
@@ -159,6 +162,20 @@ class AppGateService {
     return result?.whereType<String>().toList() ?? hosts;
   }
 
+  /// 设置解密目标应用（包名）。返回原生规范化后的集合。
+  Future<List<String>> setMitmPackages(List<String> packages) async {
+    if (!isSupported) return packages;
+    final result =
+        await _method.invokeMethod('setMitmPackages', {'packages': packages}) as List?;
+    return result?.whereType<String>().toList() ?? packages;
+  }
+
+  /// 清空「握手失败回退」缓存：安装 CA / 调整目标后让失败过的主机重试解密。
+  Future<void> clearMitmFailures() async {
+    if (!isSupported) return;
+    await _method.invokeMethod('clearMitmFailures');
+  }
+
   /// Root CA PEM + SHA-256 指纹（用于核对系统证书页显示的指纹）。
   Future<Map<String, String>> certificate() async {
     if (!isSupported) return const {};
@@ -169,7 +186,7 @@ class AppGateService {
     };
   }
 
-  /// 导出 PEM 并调用系统证书安装/打开入口。
+  /// 导出 PEM 到用户可见的下载目录（Download/APPGate/），返回展示路径。
   Future<Map<String, String>> exportCertificate() async {
     if (!isSupported) return const {};
     final raw = await _method.invokeMethod('exportCa') as Map? ?? {};
@@ -177,5 +194,19 @@ class AppGateService {
       'path': raw['path']?.toString() ?? '',
       'fingerprint': raw['fingerprint']?.toString() ?? '',
     };
+  }
+
+  /// 唤起系统「安装证书」页（证书内容已预填，确认命名即装进用户凭据库）。
+  Future<bool> installCertificate() async {
+    if (!isSupported) return false;
+    final raw = await _method.invokeMethod('installCa') as Map? ?? {};
+    return raw['launched'] == true;
+  }
+
+  /// 通过系统分享面板把 PEM 文件发出去（发到电脑/网盘等）。
+  Future<bool> shareCertificate() async {
+    if (!isSupported) return false;
+    final raw = await _method.invokeMethod('shareCa') as Map? ?? {};
+    return raw['launched'] == true;
   }
 }

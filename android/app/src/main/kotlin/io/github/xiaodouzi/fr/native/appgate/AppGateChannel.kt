@@ -1,13 +1,19 @@
 package io.github.xiaodouzi.fr.native.appgate
 
 import android.app.Activity
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.net.VpnService
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import android.security.KeyChain
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import java.io.File
 
 /**
  * APPGate 与 Flutter 的桥接层。
@@ -28,6 +34,7 @@ class AppGateChannel(
         const val EVENT_CAPTURES = "io.github.xiaodouzi.fr/appgate/captures"
         const val EVENT_STATE = "io.github.xiaodouzi.fr/appgate/state"
         const val REQ_PREPARE_VPN = 7331
+        private const val CA_PEM_FILE = "appgate_root_ca.pem"
     }
 
     private val methodChannel = MethodChannel(messenger, NAME)
@@ -164,18 +171,36 @@ class AppGateChannel(
                     mapOf(
                         "enabled" to config.enabled,
                         "hosts" to config.hosts.toList().sorted(),
+                        "packages" to config.packages.toList().sorted(),
                     ),
                 )
             }
             "setMitmEnabled" -> {
-                AppGateMitmConfig(activity).enabled = call.argument<Boolean>("value") ?: false
+                val config = AppGateMitmConfig(activity)
+                config.enabled = call.argument<Boolean>("value") ?: false
+                // 配置变化后旧失败键不再可信（用户可能已装 CA），让失败主机重试。
+                AppGateMitmFailureCache.shared.clear()
                 result.success(true)
             }
             "setMitmHosts" -> {
                 val raw = call.argument<List<*>>("hosts") ?: emptyList<Any>()
                 val hosts = raw.mapNotNull { item -> item?.toString() }
-                AppGateMitmConfig(activity).hosts = hosts.toSet()
-                result.success(AppGateMitmConfig(activity).hosts.toList().sorted())
+                val config = AppGateMitmConfig(activity)
+                config.hosts = hosts.toSet()
+                AppGateMitmFailureCache.shared.clear()
+                result.success(config.hosts.toList().sorted())
+            }
+            "setMitmPackages" -> {
+                val raw = call.argument<List<*>>("packages") ?: emptyList<Any>()
+                val packages = raw.mapNotNull { item -> item?.toString() }
+                val config = AppGateMitmConfig(activity)
+                config.packages = packages.toSet()
+                AppGateMitmFailureCache.shared.clear()
+                result.success(config.packages.toList().sorted())
+            }
+            "clearMitmFailures" -> {
+                AppGateMitmFailureCache.shared.clear()
+                result.success(true)
             }
             "getCaFingerprint" -> {
                 val ca = AppGateCertificateAuthority.get(activity)
@@ -189,6 +214,54 @@ class AppGateChannel(
             }
             "exportCa" -> {
                 result.success(exportCa())
+            }
+            "installCa" -> {
+                val ca = AppGateCertificateAuthority.get(activity)
+                ca.ensureCreated()
+                // KeyChain 安装意图：直接唤起系统「安装证书」页并预填证书内容，
+                // 用户只需确认命名即可装进用户凭据库（比导出文件再手动导入少两步）。
+                val intent = KeyChain.createInstallIntent().apply {
+                    putExtra(KeyChain.EXTRA_NAME, "APPGate Local Root CA")
+                    putExtra(KeyChain.EXTRA_CERTIFICATE, ca.rootDer())
+                }
+                val launched = runCatching {
+                    activity.startActivity(intent)
+                    true
+                }.getOrElse { false }
+                if (launched) {
+                    // 典型时序「先选应用开解密 → 抓不到 → 装 CA → 再试」：装 CA 前
+                    // 目标主机多半已被标失败键透传，装完必须复位，否则「装了还是抓不到」。
+                    AppGateMitmFailureCache.shared.clear()
+                }
+                result.success(
+                    mapOf(
+                        "launched" to launched,
+                        "fingerprint" to ca.fingerprintSha256(),
+                    ),
+                )
+            }
+            "shareCa" -> {
+                val ca = AppGateCertificateAuthority.get(activity)
+                ca.ensureCreated()
+                val launched = runCatching {
+                    val uri = androidx.core.content.FileProvider.getUriForFile(
+                        activity,
+                        "${activity.packageName}.fileprovider",
+                        caPemFile(ca),
+                    )
+                    activity.startActivity(
+                        Intent.createChooser(
+                            Intent(Intent.ACTION_SEND).apply {
+                                type = "application/x-x509-ca-cert"
+                                putExtra(Intent.EXTRA_STREAM, uri)
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            },
+                            "分享 APPGate Root CA",
+                        ),
+                    )
+                    true
+                }.getOrElse { false }
+                result.success(mapOf("launched" to launched))
             }
             "recentCaptures" -> {
                 val limit = call.argument<Int>("limit") ?: 100
@@ -212,40 +285,90 @@ class AppGateChannel(
         }
     }
 
-    /** 导出 Root CA PEM，并通过系统安装/分享入口交给用户。 */
+    /**
+     * 导出 Root CA PEM 到**用户可见**的位置（下载/APPGate），并返回展示路径。
+     *
+     * 反馈第 2 轮重做：旧实现只写应用私有 filesDir（文件管理器看不到、用户拿不到），
+     * 再尝试 ACTION_VIEW 启动外部查看器（绝大多数 ROM 没有注册 x509 处理入口，
+     * 静默失败）——表现为「导出无作用、也没有导出路径」。现在：
+     * - API 29+：走 MediaStore.Downloads 落到 `Download/APPGate/appgate_root_ca.pem`；
+     * - API < 29：有存储权限时写公共 Downloads，无权限时退回应用外部专属目录；
+     * - 展示路径直接回传 Flutter 呈现，配合 installCa / shareCa 完成安装链路。
+     */
     private fun exportCa(): Map<String, Any> {
         val ca = AppGateCertificateAuthority.get(activity)
         ca.ensureCreated()
-        val file = java.io.File(activity.filesDir, "appgate_root_ca.pem")
-        file.writeText(ca.rootPem())
-        val uri = androidx.core.content.FileProvider.getUriForFile(
-            activity,
-            "${activity.packageName}.fileprovider",
-            file,
-        )
-        val flags = android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
-        // 部分 ROM 没有直接处理 x509 的入口，按 VIEW → SEND 降级；都失败时仅返回路径。
-        val launched = runCatching {
-            activity.startActivity(
-                android.content.Intent(android.content.Intent.ACTION_VIEW).apply {
-                    setDataAndType(uri, "application/x-x509-ca-cert")
-                    addFlags(flags)
-                },
-            )
-        }.isSuccess || runCatching {
-            activity.startActivity(
-                android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-                    type = "application/x-x509-ca-cert"
-                    putExtra(android.content.Intent.EXTRA_STREAM, uri)
-                    addFlags(flags)
-                },
-            )
-        }.isSuccess
+        val path = saveCaToDownloads(ca.rootPem())
         return mapOf(
-            "path" to file.absolutePath,
+            "path" to path,
             "fingerprint" to ca.fingerprintSha256(),
-            "launched" to launched,
         )
+    }
+
+    private fun caPemFile(ca: AppGateCertificateAuthority): File =
+        File(activity.filesDir, CA_PEM_FILE).apply { writeText(ca.rootPem()) }
+
+    /** 把 PEM 写入用户可见的下载目录，返回展示路径（相对公共存储的描述）。 */
+    private fun saveCaToDownloads(pem: String): String {
+        val name = "appgate_root_ca.pem"
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val resolver = activity.contentResolver
+            val collection = MediaStore.Downloads.EXTERNAL_CONTENT_URI
+            val relativePath = "${Environment.DIRECTORY_DOWNLOADS}/APPGate"
+            // 同名旧导出先删：MediaStore 对重名文件自动改名（xxx (1).pem），
+            // 固定名 + 先删保证「导出路径」在 UI 上可预期。
+            runCatching {
+                resolver.query(
+                    collection,
+                    arrayOf(MediaStore.MediaColumns._ID),
+                    "${MediaStore.MediaColumns.DISPLAY_NAME}=? AND ${MediaStore.MediaColumns.RELATIVE_PATH}=?",
+                    arrayOf(name, relativePath),
+                    null,
+                )?.use { cursor ->
+                    val idColumn = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
+                    while (cursor.moveToNext()) {
+                        val fileUri = android.content.ContentUris.withAppendedId(
+                            collection,
+                            cursor.getLong(idColumn),
+                        )
+                        resolver.delete(fileUri, null, null)
+                    }
+                }
+            }
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+                put(MediaStore.MediaColumns.MIME_TYPE, "application/x-x509-ca-cert")
+                put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
+            }
+            val uri = resolver.insert(collection, values)
+                ?: throw IllegalStateException("无法写入下载目录（Download/APPGate）")
+            resolver.openOutputStream(uri)?.use { it.write(pem.toByteArray(Charsets.UTF_8)) }
+                ?: throw IllegalStateException("无法打开导出文件写入流")
+            "$relativePath/$name"
+        } else {
+            // API < 29 无 MediaStore.Downloads：公共 Downloads 需要运行时存储权限；
+            // 未授权时退回应用外部专属目录（文件管理器仍可在 Android/data/ 下访问）。
+            // 注意：目录只拼一层 APPGate，且必须与下方回显 base 一致。
+            val granted = androidx.core.content.ContextCompat.checkSelfPermission(
+                activity,
+                android.Manifest.permission.WRITE_EXTERNAL_STORAGE,
+            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            val baseDir: File? = if (granted) {
+                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+            } else {
+                // getExternalFilesDir(Download) = Android/data/<pkg>/files/Download/
+                activity.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
+            }
+            val dir: File? = baseDir?.let { File(it, "APPGate").apply { mkdirs() } }
+            val file = File(dir ?: File(activity.filesDir, "APPGate"), name)
+            file.writeText(pem)
+            val base = when {
+                granted -> "Download/APPGate"
+                dir != null -> "Android/data/${activity.packageName}/files/Download/APPGate"
+                else -> "${activity.filesDir.absolutePath}/APPGate"
+            }
+            "$base/$name"
+        }
     }
 
     /** Activity 收到 VPN 授权结果后调用。 */

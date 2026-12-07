@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../../core/theme/context/colors.dart';
 import '../../../core/ui/global/notification/main.dart';
 import '../../../design_tokens/radius.dart';
+import 'appgate_mitm_apps_page.dart';
 import 'appgate_models.dart';
 import 'appgate_service.dart';
 
@@ -28,7 +30,10 @@ class _AppGateGatewayTabState extends State<AppGateGatewayTab> {
   bool _busy = false;
   bool _mitmEnabled = false;
   List<String> _mitmHosts = const [];
+  List<String> _mitmPackages = const [];
+  Map<String, AppGateApp> _appsByName = const {};
   bool _mitmLoading = true;
+  String _caPath = '';
 
   @override
   void initState() {
@@ -38,10 +43,15 @@ class _AppGateGatewayTabState extends State<AppGateGatewayTab> {
 
   Future<void> _loadMitm() async {
     final status = await _svc.mitmStatus();
+    // 应用名映射：让「目标应用」行显示应用名而不是包名；已选的系统应用
+    // 可能在默认（不含系统）列表之外，所以这里固定拉全量。
+    final apps = await _svc.listApps(includeSystem: true);
     if (!mounted) return;
     setState(() {
       _mitmEnabled = status['enabled'] == true;
       _mitmHosts = (status['hosts'] as List?)?.whereType<String>().toList() ?? const [];
+      _mitmPackages = (status['packages'] as List?)?.whereType<String>().toList() ?? const [];
+      _appsByName = {for (final a in apps) a.packageName: a};
       _mitmLoading = false;
     });
   }
@@ -53,7 +63,7 @@ class _AppGateGatewayTabState extends State<AppGateGatewayTab> {
       if (mounted) {
         AppNotification.show(
           context,
-          value ? '已开启 HTTPS 解密（重启网关后生效）' : '已关闭 HTTPS 解密（重启网关后生效）',
+          value ? '已开启 HTTPS 解密（对新连接即时生效）' : '已关闭 HTTPS 解密',
           type: AppNotificationType.info,
         );
       }
@@ -75,7 +85,7 @@ class _AppGateGatewayTabState extends State<AppGateGatewayTab> {
           controller: controller,
           decoration: const InputDecoration(
             hintText: 'example.com, *.example.com',
-            helperText: '逗号分隔；不匹配的域名始终透传',
+            helperText: '逗号分隔；与目标应用任一命中即解密',
           ),
           maxLines: 3,
         ),
@@ -95,19 +105,112 @@ class _AppGateGatewayTabState extends State<AppGateGatewayTab> {
     setState(() => _mitmHosts = normalized);
   }
 
+  /// 打开「解密目标应用」选择页（反馈第 2 轮：免域名、按应用解密）。
+  /// 页面内勾选即时持久化，返回后重读一次原生状态对齐展示。
+  Future<void> _pickApps() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => AppGateMitmAppsPage(selected: _mitmPackages.toSet()),
+      ),
+    );
+    final status = await _svc.mitmStatus();
+    if (!mounted) return;
+    setState(() {
+      _mitmPackages =
+          (status['packages'] as List?)?.whereType<String>().toList() ?? const [];
+    });
+  }
+
+  /// 导出 Root CA 到用户可见的下载目录（Download/APPGate/）。
   Future<void> _exportCa() async {
     try {
       final result = await _svc.exportCertificate();
       if (!mounted) return;
-      final fingerprint = result['fingerprint'] ?? '';
-      AppNotification.show(
-        context,
-        fingerprint.isEmpty ? '已导出 CA 证书' : '已导出 CA，指纹 $fingerprint',
-        type: AppNotificationType.info,
+      final path = result['path'] ?? '';
+      setState(() => _caPath = path);
+      await showDialog<void>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('CA 已导出'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('证书已保存到：'),
+              const SizedBox(height: 6),
+              Text(
+                path.isEmpty ? '（导出失败）' : path,
+                style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+              ),
+              const SizedBox(height: 10),
+              Text(
+                '指纹 ${result['fingerprint'] ?? ''}',
+                style: TextStyle(
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  fontSize: 11,
+                  fontFamily: 'monospace',
+                ),
+              ),
+              const SizedBox(height: 10),
+              const Text(
+                '下一步：点「安装」直接唤起系统证书安装，或到系统设置手动安装该 CA。',
+                style: TextStyle(fontSize: 12),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton.icon(
+              onPressed: () {
+                Clipboard.setData(ClipboardData(text: path));
+                AppNotification.show(context, '路径已复制', type: AppNotificationType.info);
+              },
+              icon: const Icon(Icons.copy, size: 16),
+              label: const Text('复制路径'),
+            ),
+            FilledButton(onPressed: () => Navigator.pop(context), child: const Text('好的')),
+          ],
+        ),
       );
     } catch (e) {
       if (mounted) {
         AppNotification.show(context, '导出失败: $e', type: AppNotificationType.error);
+      }
+    }
+  }
+
+  /// 唤起系统证书安装页（证书已预填，确认命名即完成安装）。
+  Future<void> _installCa() async {
+    try {
+      final launched = await _svc.installCertificate();
+      if (!mounted) return;
+      if (launched) {
+        // 典型时序「先开解密抓不到 → 装 CA → 再试」：装完立刻清失败回退缓存，
+        // 让之前被拒的主机重试解密（原生侧已同步清一次，这里幂等兜底）。
+        await _svc.clearMitmFailures();
+      } else {
+        AppNotification.show(
+          context,
+          '系统未提供证书安装入口，请先用「导出」拿到证书文件再手动安装',
+          type: AppNotificationType.warning,
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        AppNotification.show(context, '安装失败: $e', type: AppNotificationType.error);
+      }
+    }
+  }
+
+  Future<void> _shareCa() async {
+    try {
+      final launched = await _svc.shareCertificate();
+      if (!mounted) return;
+      if (!launched) {
+        AppNotification.show(context, '没有可用的分享入口', type: AppNotificationType.warning);
+      }
+    } catch (e) {
+      if (mounted) {
+        AppNotification.show(context, '分享失败: $e', type: AppNotificationType.error);
       }
     }
   }
@@ -291,7 +394,7 @@ class _AppGateGatewayTabState extends State<AppGateGatewayTab> {
             const SizedBox(width: 12),
             Expanded(
               child: Text(
-                _mitmEnabled ? '已开启（仅拦截目标域名）' : '关闭（原始抓包）',
+                _mitmEnabled ? '已开启（命中目标域名或应用即解密）' : '关闭（原始抓包）',
                 style: TextStyle(color: c.text, fontSize: 13),
               ),
             ),
@@ -318,26 +421,112 @@ class _AppGateGatewayTabState extends State<AppGateGatewayTab> {
           ),
         ),
       ),
+      // 目标应用（反馈第 2 轮）：域名不可知的应用改为按应用选择解密。
+      InkWell(
+        onTap: _pickApps,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+          child: Row(
+            children: [
+              const Icon(Icons.apps_outlined, size: 16, color: Colors.teal),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  _appRowLabel(),
+                  style: TextStyle(
+                    color: _mitmPackages.isEmpty ? c.textMuted : c.text,
+                    fontSize: 12,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              TextButton(onPressed: _pickApps, child: const Text('选择')),
+            ],
+          ),
+        ),
+      ),
       Padding(
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
-        child: Row(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Expanded(
-              child: Text(
-                '需将 Root CA 安装到用户证书；Android 7+ 默认仅本 App 与信任用户证书的应用可见，SSL Pinning 无法解密。',
-                style: TextStyle(color: c.textMuted, fontSize: 11, height: 1.45),
+            Text(
+              '需将 Root CA 安装到用户证书；Android 7+ 默认仅本 App 与信任用户证书的应用可见，SSL Pinning 无法解密（会自动回退透传）。',
+              style: TextStyle(color: c.textMuted, fontSize: 11, height: 1.45),
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: _exportCa,
+                    icon: const Icon(Icons.download_outlined, size: 16),
+                    label: const Text('导出'),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: _installCa,
+                    icon: const Icon(Icons.verified_user_outlined, size: 16),
+                    label: const Text('安装'),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: _shareCa,
+                    icon: const Icon(Icons.share_outlined, size: 16),
+                    label: const Text('分享'),
+                  ),
+                ),
+              ],
+            ),
+            if (_caPath.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  const Icon(Icons.check_circle_outline, size: 14, color: Colors.teal),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      _caPath,
+                      style: TextStyle(
+                        color: c.textMuted,
+                        fontSize: 11,
+                        fontFamily: 'monospace',
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    tooltip: '复制路径',
+                    icon: const Icon(Icons.copy, size: 14),
+                    onPressed: () {
+                      Clipboard.setData(ClipboardData(text: _caPath));
+                      AppNotification.show(context, '路径已复制', type: AppNotificationType.info);
+                    },
+                  ),
+                ],
               ),
-            ),
-            const SizedBox(width: 10),
-            OutlinedButton.icon(
-              onPressed: _exportCa,
-              icon: const Icon(Icons.download_outlined, size: 16),
-              label: const Text('导出 CA'),
-            ),
+            ],
           ],
         ),
       ),
     ]);
+  }
+
+  /// 「目标应用」行文案：尽量显示应用名，查不到名的回落到包名。
+  String _appRowLabel() {
+    if (_mitmPackages.isEmpty) return '目标应用：未选择（按应用解密，免填域名）';
+    final names = _mitmPackages
+        .map((pkg) => _appsByName[pkg]?.appName ?? pkg)
+        .toList();
+    final shown = names.take(2).join('，');
+    return '目标应用：$shown${names.length > 2 ? ' 等 ${names.length} 个' : ''}';
   }
 
   Widget _buildGuide(BuildContext context, dynamic c) {

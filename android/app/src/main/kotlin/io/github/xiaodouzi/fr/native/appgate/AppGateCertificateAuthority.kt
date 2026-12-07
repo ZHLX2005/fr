@@ -70,6 +70,12 @@ class AppGateCertificateAuthority private constructor(private val context: Conte
         }.toString()
     }
 
+    /** Root CA 的 DER 编码（KeyChain 安装意图用；PEM 供文件导出/分享）。 */
+    fun rootDer(): ByteArray = synchronized(lock) {
+        ensureCreated()
+        requireNotNull(rootCertificate).encoded
+    }
+
     fun fingerprintSha256(): String = synchronized(lock) {
         ensureCreated()
         val digest = java.security.MessageDigest.getInstance("SHA-256")

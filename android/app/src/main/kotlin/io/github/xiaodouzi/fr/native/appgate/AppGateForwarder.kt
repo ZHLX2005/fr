@@ -81,22 +81,59 @@ class AppGateForwarder(
     @Volatile
     var onDecrypted: (AppGateDecryptedMessage, String) -> Unit = { _, _ -> }
 
+    /** MITM 配置与证书（反馈第 2 轮：支持运行期热改，连接级即时生效）。 */
+    @Volatile
+    var mitmConfig: AppGateMitmConfig? = null
+
+    @Volatile
+    var certificateAuthority: AppGateCertificateAuthority? = null
+
+    /** 保护真实上游 socket 不走 VPN 回环。 */
+    @Volatile
+    var protectSocket: (Socket) -> Boolean = { false }
+
+    /** 连接 key -> 归属应用包名（按应用解密的判定输入）。 */
+    @Volatile
+    var appOfKey: (String) -> String? = { null }
+
+    /** 客户端拒绝自签证书回调（主机, 包名, key）。 */
+    @Volatile
+    var onMitmFailure: (String, String?, String) -> Unit = { _, _, _ -> }
+
     /** HTTPS 解密本地代理；null 表示完全直连。 */
     @Volatile
     var localProxy: AppGateLocalProxy? = null
 
-    /** 启动回环代理，返回端口；失败返回 null 并保持直连。 */
-    fun startLocalProxy(
-        config: AppGateMitmConfig,
-        ca: AppGateCertificateAuthority,
-        protect: (Socket) -> Boolean,
-    ): Int? = try {
-        val proxy = localProxy ?: AppGateLocalProxy(config, ca, protect, onDecrypted)
-        localProxy = proxy
-        proxy.start()
-    } catch (_: Exception) {
-        localProxy = null
-        null
+    /**
+     * 启动回环代理，返回端口；失败返回 null 并保持直连。
+     *
+     * 反馈第 2 轮起允许**运行期懒启动**：网关启动时未开启解密、之后在页面里
+     * 打开开关，新连接经 [TcpConnection.start] 调 [ensureLocalProxy] 即时拉起，
+     * 无需重启 VPN（旧实现只在 startVpn 时按 enabled 决定，开关形同虚设）。
+     */
+    @Synchronized
+    fun startLocalProxy(): Int? {
+        if (localProxy != null) return localProxy?.port
+        val config = mitmConfig ?: return null
+        val ca = certificateAuthority ?: return null
+        return try {
+            val proxy = AppGateLocalProxy(
+                config, ca, protectSocket, onDecrypted, appOfKey, onMitmFailure,
+            )
+            val port = proxy.start()
+            localProxy = proxy
+            port
+        } catch (_: Exception) {
+            localProxy = null
+            null
+        }
+    }
+
+    /** 开关开启时确保代理在跑；返回 null = 解密未开启或代理启动失败（保持直连）。 */
+    fun ensureLocalProxy(): AppGateLocalProxy? {
+        if (localProxy == null && mitmConfig?.enabled != true) return null
+        if (localProxy == null) startLocalProxy()
+        return localProxy
     }
 
     /** 轮询取下一个真实 DNS（对虚拟 DNS 的查询转发到这里）。 */
@@ -201,7 +238,8 @@ class AppGateForwarder(
             pool.execute {
                 try {
                     val s = Socket()
-                    val proxy = localProxy
+                    // 开关是运行期可变的：每个新连接懒确认一次，开着就走回环代理。
+                    val proxy = localProxy ?: ensureLocalProxy()
                     val viaLocalProxy = proxy != null && (targetPort == 443 || targetPort == 80)
                     if (viaLocalProxy) {
                         // 本地代理自己会保护真实上游 socket；这里连接回环即可。
