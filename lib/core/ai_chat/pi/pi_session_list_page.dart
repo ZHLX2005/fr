@@ -8,6 +8,7 @@ import '../../ui/global/notification/main.dart';
 import 'pi_chat_message_repository.dart';
 import 'pi_chat_page.dart';
 import 'pi_chat_settings.dart';
+import 'pi_session_source.dart';
 
 /// pi 会话列表 —— 聊天模块的「历史」入口。
 ///
@@ -30,7 +31,7 @@ class PiSessionListPage extends StatefulWidget {
 class _PiSessionListPageState extends State<PiSessionListPage> {
   bool _loading = true;
   Object? _error;
-  List<_SessionRow> _rows = const [];
+  List<PiSessionRow> _rows = const [];
 
   /// 上次会话 id（有值且在列表里时，置顶给「继续上次对话」入口）。
   String get _lastId => widget.settings.lastSessionId;
@@ -38,21 +39,8 @@ class _PiSessionListPageState extends State<PiSessionListPage> {
   /// 搜索关键词（复评 P2-3：列表无搜索）
   String _query = '';
 
-  List<_SessionRow> get _filtered {
-    if (_query.trim().isEmpty) return _rows;
-    final q = _query.trim().toLowerCase();
-    return _rows.where((r) {
-      if (r.title.toLowerCase().contains(q)) return true;
-      if (r.id.toLowerCase().contains(q)) return true;
-      // ★ 走倒排索引（不遍历全库 keys —— 此前每击键 O(rows × all keys)；
-      // 索引后 O(命中会话数)）
-      final tokens = piChatMessageRepository.tokensOf(r.id);
-      for (final t in tokens) {
-        if (t.contains(q)) return true;
-      }
-      return false;
-    }).toList();
-  }
+  List<PiSessionRow> get _filtered =>
+      _query.trim().isEmpty ? _rows : _rows.where((r) => r.matches(_query)).toList();
 
   @override
   void initState() {
@@ -66,73 +54,8 @@ class _PiSessionListPageState extends State<PiSessionListPage> {
       _error = null;
     });
     try {
-      // 离线兜底：本地聊过的会话 id 先铺底
-      final repo = piChatMessageRepository;
-      await repo.init();
-      final localIds = repo.sessionIds();
-
-      List<PiSessionSummary> remote = const [];
-      var runningIds = <String>{};
-      try {
-        final endpoint = PiSessionsEndpoint(
-          config: () => widget.settings.toApiConfig(),
-        );
-        try {
-          // 加载超时：弱网/测试环境下 HTTP 挂起会让界面永远转圈（视觉上=白屏）。
-          // 超时降级为「仅本地」，不阻塞列表展示。
-          final page = await endpoint.list()
-              .timeout(const Duration(seconds: 10));
-          remote = page.sessions;
-          runningIds = page.runningSessionIds;
-        } finally {
-          endpoint.close();
-        }
-      } on TimeoutException {
-        if (localIds.isEmpty) {
-          rethrow;
-        }
-        debugPrint('[pi] 远端会话列表超时，仅显示本地');
-      } on PiApiException catch (e) {
-        // 远端不可用不算致命：本地有记录就照常展示，只提示一下
-        if (localIds.isEmpty) rethrow;
-        debugPrint('[pi] 远端会话列表失败，仅显示本地：${e.message}');
-      }
-
-      final seen = <String>{};
-      final rows = <_SessionRow>[];
-      for (final s in remote) {
-        if (s.id.isEmpty || !seen.add(s.id)) continue;
-        rows.add(_SessionRow(
-          id: s.id,
-          title: s.displayName,
-          updatedAt: s.updatedAt,
-          fromLocal: false,
-          running: runningIds.contains(s.id),
-        ));
-      }
-      for (final id in localIds) {
-        if (!seen.add(id)) continue;
-        final msgs = repo.messagesOf(id);
-        final last = msgs.isNotEmpty ? msgs.last : null;
-        rows.add(_SessionRow(
-          id: id,
-          title: last?.text.isNotEmpty == true
-              ? last!.text
-              : '本地会话 ${id.substring(0, 8)}',
-          updatedAt: last?.createdAt,
-          fromLocal: true,
-          running: runningIds.contains(id),
-        ));
-      }
-      // 有时间戳的按时间倒序，无时间戳的排后面
-      rows.sort((a, b) {
-        final ta = a.updatedAt, tb = b.updatedAt;
-        if (ta == null && tb == null) return 0;
-        if (ta == null) return 1;
-        if (tb == null) return -1;
-        return tb.compareTo(ta);
-      });
-
+      // 远端 + 本地合并 / 降级 / 排序统一在 loadPiSessions 里（侧边栏「最近」共用）
+      final rows = await loadPiSessions(widget.settings);
       if (!mounted) return;
       setState(() {
         _rows = rows;
@@ -147,7 +70,7 @@ class _PiSessionListPageState extends State<PiSessionListPage> {
     }
   }
 
-  Future<void> _open(_SessionRow row) async {
+  Future<void> _open(PiSessionRow row) async {
     await widget.settings.setLastSessionId(row.id);
     if (!mounted) return;
     await Navigator.of(context).push(MaterialPageRoute(
@@ -176,7 +99,7 @@ class _PiSessionListPageState extends State<PiSessionListPage> {
   /// 改为 map：每条会话独立 4s Timer，互不干扰。
   final Map<String, _PendingDelete> _pending = {};
 
-  Future<void> _delete(_SessionRow row) {
+  Future<void> _delete(PiSessionRow row) {
     return BaseConfirmDialog.show(
       context: context,
       title: '删除会话',
@@ -246,16 +169,10 @@ class _PiSessionListPageState extends State<PiSessionListPage> {
   }
 
   /// 撤销时把 row 重新插入 _rows（保持按时间倒序）。
-  void _restoreRow(_SessionRow row) {
+  void _restoreRow(PiSessionRow row) {
     setState(() {
       _rows = [..._rows, row];
-      _rows.sort((a, b) {
-        final ta = a.updatedAt, tb = b.updatedAt;
-        if (ta == null && tb == null) return 0;
-        if (ta == null) return 1;
-        if (tb == null) return -1;
-        return tb.compareTo(ta);
-      });
+      _rows.sort(PiSessionRow.compareByUpdatedAtDesc);
     });
   }
 
@@ -480,39 +397,6 @@ class _PiSessionListPageState extends State<PiSessionListPage> {
   }
 }
 
-/// 列表行数据（远端 + 本地合并后）。
-class _SessionRow {
-  final String id;
-  final String title;
-  final DateTime? updatedAt;
-  final bool fromLocal;
-
-  /// 服务端正在生成（runningSessionIds 此前解析了却零 UI —— 复评多轮）
-  final bool running;
-
-  const _SessionRow({
-    required this.id,
-    required this.title,
-    this.updatedAt,
-    required this.fromLocal,
-    this.running = false,
-  });
-
-  /// 标题可能很长（本地会话标题取的是最后一条消息），列表里截断。
-  String get shortTitle =>
-      title.length > 40 ? '${title.substring(0, 40)}…' : title;
-
-  String get subtitle {
-    final t = updatedAt;
-    final stamp = t == null
-        ? ''
-        : '${t.year}-${t.month.toString().padLeft(2, '0')}-${t.day.toString().padLeft(2, '0')} '
-            '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
-    final src = fromLocal ? '本地' : '服务端';
-    return stamp.isEmpty ? src : '$src · $stamp';
-  }
-}
-
 /// 待真删的会话（per-sessionId Timer，第 16/17 次复评 P-4/P-1）。
 ///
 /// 撤销时把 row 重新插入 `_rows`，并取消本条 timer；4s 窗口结束后
@@ -520,7 +404,7 @@ class _SessionRow {
 /// 删 N 条互不影响。
 class _PendingDelete {
   final String id;
-  final _SessionRow row;
+  final PiSessionRow row;
   final _PiSessionListPageState controller;
   Timer? _timer;
   bool _committed = false;

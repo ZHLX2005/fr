@@ -14,7 +14,34 @@ import '../ai_chat_settings_page.dart';
 class AgentChatPage extends StatefulWidget {
   final String title;
 
-  const AgentChatPage({super.key, this.title = 'Agent'});
+  /// true = 只渲染对话主体（消息列表 + 输入框），不自带 Scaffold / AppBar，
+  /// 供「AI 助手」外壳内嵌（顶栏由外壳统一提供，避免双头部）。
+  final bool embedded;
+
+  const AgentChatPage({
+    super.key,
+    this.title = 'Agent',
+    this.embedded = false,
+  });
+
+  /// 清空聊天记录确认弹窗（自带 AppBar 的菜单与外壳顶栏「更多」共用）。
+  static Future<void> showClearDialog(BuildContext context) {
+    return BaseConfirmDialog.show(
+      context: context,
+      title: '清空聊天记录',
+      message: '确定要清空所有聊天记录吗？',
+      confirmLabel: '清空',
+      onConfirm: () => context.read<AgentChatProvider>().clearMessages(),
+    );
+  }
+
+  /// 打开 AI 聊天设置页（自带 AppBar 的按钮与外壳顶栏「更多」共用）。
+  static void openSettings(BuildContext context) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => const AIChatSettingsPage()),
+    );
+  }
 
   @override
   State<AgentChatPage> createState() => _AgentChatPageState();
@@ -87,6 +114,47 @@ class _AgentChatPageState extends State<AgentChatPage> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
 
+    final body = Column(
+      children: [
+        Expanded(
+          child: Consumer<AgentChatProvider>(
+            builder: (context, agentProvider, child) {
+              final messages = agentProvider.messages;
+
+              if (messages.isEmpty) {
+                return _buildEmptyState(agentProvider);
+              }
+
+              return ListView.builder(
+                controller: _scrollController,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 8,
+                ),
+                itemCount: messages.length + (agentProvider.isLoading ? 1 : 0),
+                itemBuilder: (context, index) {
+                  // 如果正在加载，显示加载指示器
+                  if (agentProvider.isLoading && index == messages.length) {
+                    return const _LoadingIndicator();
+                  }
+
+                  final message = messages[index];
+                  return _MessageBubble(
+                    message: message,
+                    isMe: message.role == 'user',
+                  );
+                },
+              );
+            },
+          ),
+        ),
+        _buildInputArea(),
+      ],
+    );
+
+    // 内嵌模式：外壳已有顶栏与背景，这里只交出主体。
+    if (widget.embedded) return body;
+
     return Scaffold(
       appBar: AppBar(
         title: Row(
@@ -158,44 +226,7 @@ class _AgentChatPageState extends State<AgentChatPage> {
           ),
         ],
       ),
-      body: Column(
-        children: [
-          Expanded(
-            child: Consumer<AgentChatProvider>(
-              builder: (context, agentProvider, child) {
-                final messages = agentProvider.messages;
-
-                if (messages.isEmpty) {
-                  return _buildEmptyState(agentProvider);
-                }
-
-                return ListView.builder(
-                  controller: _scrollController,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 8,
-                  ),
-                  itemCount:
-                      messages.length + (agentProvider.isLoading ? 1 : 0),
-                  itemBuilder: (context, index) {
-                    // 如果正在加载，显示加载指示器
-                    if (agentProvider.isLoading && index == messages.length) {
-                      return const _LoadingIndicator();
-                    }
-
-                    final message = messages[index];
-                    return _MessageBubble(
-                      message: message,
-                      isMe: message.role == 'user',
-                    );
-                  },
-                );
-              },
-            ),
-          ),
-          _buildInputArea(),
-        ],
-      ),
+      body: body,
     );
   }
 
@@ -333,24 +364,9 @@ class _AgentChatPageState extends State<AgentChatPage> {
     );
   }
 
-  Future<void> _showClearDialog() {
-    return BaseConfirmDialog.show(
-      context: context,
-      title: '清空聊天记录',
-      message: '确定要清空所有聊天记录吗？',
-      confirmLabel: '清空',
-      onConfirm: () => context.read<AgentChatProvider>().clearMessages(),
-    );
-  }
+  Future<void> _showClearDialog() => AgentChatPage.showClearDialog(context);
 
-  void _openSettings() {
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (context) => const AIChatSettingsPage(),
-      ),
-    );
-  }
+  void _openSettings() => AgentChatPage.openSettings(context);
 }
 
 class _MessageBubble extends StatelessWidget {
