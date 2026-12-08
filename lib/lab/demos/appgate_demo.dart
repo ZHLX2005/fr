@@ -6,6 +6,7 @@ import '../lab_container.dart';
 import 'appgate/appgate_apps_tab.dart';
 import 'appgate/appgate_capture_tab.dart';
 import 'appgate/appgate_gateway_tab.dart';
+import 'appgate/appgate_plain_tab.dart';
 import 'appgate/appgate_models.dart';
 import 'appgate/appgate_service.dart';
 import 'appgate/appgate_session.dart' show kAppGateDemoSlug;
@@ -62,7 +63,7 @@ class _AppGatePageState extends State<_AppGatePage>
   @override
   void initState() {
     super.initState();
-    _tabs = TabController(length: 3, vsync: this);
+    _tabs = TabController(length: 4, vsync: this);
     _stateSub = _svc.states.listen((s) {
       if (mounted) setState(() => _status = s);
     });
@@ -96,6 +97,7 @@ class _AppGatePageState extends State<_AppGatePage>
         tabs: const [
           Tab(text: '网关', icon: Icon(Icons.power_settings_new, size: 18)),
           Tab(text: '抓包', icon: Icon(Icons.data_object, size: 18)),
+          Tab(text: '明文', icon: Icon(Icons.lock_open, size: 18)),
           Tab(text: '应用', icon: Icon(Icons.apps_outlined, size: 18)),
         ],
       ),
@@ -115,6 +117,7 @@ class _AppGatePageState extends State<_AppGatePage>
               setState(() => _recordRaw = v);
             },
           ),
+          AppGatePlainTab(captureStream: _svc.captures),
           const AppGateAppsTab(),
         ],
       ),

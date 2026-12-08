@@ -1,11 +1,15 @@
 // APPGate 抓包 UI 契约测试（反馈第 3 轮）：
 // - 明文记录详情落「明文」视图，原始记录落「Hex」视图，两态互斥且无切换控件；
 // - 列表行明文记录带「明文」徽章，原始记录不带。
+// 反馈第 4 轮追加：明文 Tab 只收明文记录、行内直接可见正文、空态排查指引。
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:xiaodouzi_fr/lab/demos/appgate/appgate_capture_detail.dart';
 import 'package:xiaodouzi_fr/lab/demos/appgate/appgate_capture_tile.dart';
 import 'package:xiaodouzi_fr/lab/demos/appgate/appgate_models.dart';
+import 'package:xiaodouzi_fr/lab/demos/appgate/appgate_plain_tab.dart';
 
 CaptureRecord _rec({
   String protocol = 'HTTPS',
@@ -166,6 +170,48 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('明文'), findsOneWidget);
       expect(find.byIcon(Icons.chevron_right), findsNWidgets(2));
+    });
+  });
+
+  group('明文 Tab（反馈第 4 轮）', () {
+    testWidgets('只收明文记录，行内直接可见请求行与正文预览', (tester) async {
+      final controller = StreamController<CaptureRecord>();
+      addTearDown(controller.close);
+      await tester.pumpWidget(
+        MaterialApp(
+          debugShowCheckedModeBanner: false,
+          home: Scaffold(
+            body: AppGatePlainTab(captureStream: controller.stream),
+          ),
+        ),
+      );
+      controller.add(_rec(plaintext: _plainBody));
+      controller.add(_rec(protocol: 'TCP', summary: 'PSH ACK', rawHex: '4500'));
+      controller.add(_rec(protocol: 'TLS', summary: 'TLS 握手被拒绝，已回退透传'));
+      await tester.pump();
+
+      expect(find.text('HTTP/1.1 200 OK'), findsOneWidget); // 请求/状态行直接可见
+      expect(find.textContaining('"total":42'), findsOneWidget); // 正文预览（原样，非美化）
+      expect(find.text('PSH ACK'), findsNothing); // 原始记录不进本 tab
+      expect(find.textContaining('TLS 握手被拒绝'), findsNothing);
+    });
+
+    testWidgets('空态给出「为什么没有明文」排查指引', (tester) async {
+      final controller = StreamController<CaptureRecord>();
+      addTearDown(controller.close);
+      await tester.pumpWidget(
+        MaterialApp(
+          debugShowCheckedModeBanner: false,
+          home: Scaffold(
+            body: AppGatePlainTab(captureStream: controller.stream),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      expect(find.text('暂无明文记录'), findsOneWidget);
+      expect(find.textContaining('HTTPS 解密'), findsOneWidget);
+      expect(find.textContaining('Root CA'), findsOneWidget);
     });
   });
 }
