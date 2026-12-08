@@ -9,7 +9,11 @@ import '../ui/global/settings/main.dart';
 
 /// AI 聊天设置页面
 class AIChatSettingsPage extends StatefulWidget {
-  const AIChatSettingsPage({super.key});
+  /// true = 不自带 Scaffold/AppBar，只交出滚动主体（灰底由宿主画布负责），
+  /// 供「AI 助手」设置聚合页 Tab 内嵌；页尾「保存设置」按钮保留。
+  final bool embedded;
+
+  const AIChatSettingsPage({super.key, this.embedded = false});
 
   @override
   State<AIChatSettingsPage> createState() => _AIChatSettingsPageState();
@@ -99,6 +103,186 @@ class _AIChatSettingsPageState extends State<AIChatSettingsPage> {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final body = Consumer<AIChatProvider>(
+      builder: (context, provider, _) {
+        if (provider.isLoadingSettings) {
+          return const Center(child: CircularProgressIndicator());
+        }
+
+        _initControllers(provider);
+
+        return ListView(
+          padding: const EdgeInsets.only(bottom: 24),
+          children: [
+            // ── 模型 ──
+            const SettingsSectionHeader('模型'),
+            SettingsCard(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+              children: [
+                // API Key
+                TextField(
+                  controller: _apiKeyController,
+                  decoration: const InputDecoration(
+                    labelText: 'API Key *',
+                    hintText: '请输入您的 API Key',
+                    border: OutlineInputBorder(),
+                    prefixIcon: Icon(Icons.key),
+                  ),
+                  obscureText: true,
+                ),
+                const SizedBox(height: 12),
+
+                // 模型类型
+                DropdownButtonFormField<String>(
+                  key: ValueKey(_selectedType),
+                  initialValue: _selectedType,
+                  decoration: const InputDecoration(
+                    labelText: '模型类型',
+                    border: OutlineInputBorder(),
+                    prefixIcon: Icon(Icons.model_training),
+                  ),
+                  items: const [
+                    DropdownMenuItem(value: 'claude', child: Text('Claude')),
+                    DropdownMenuItem(value: 'openai', child: Text('OpenAI')),
+                    DropdownMenuItem(value: 'gemini', child: Text('Gemini')),
+                    DropdownMenuItem(value: 'other', child: Text('Other')),
+                  ],
+                  onChanged: (value) {
+                    if (value != null) {
+                      setState(() => _selectedType = value);
+                    }
+                  },
+                ),
+                const SizedBox(height: 12),
+
+                // Model
+                TextField(
+                  controller: _modelController,
+                  decoration: const InputDecoration(
+                    labelText: '模型名称 (可选)',
+                    hintText: '如: claude-3-5-sonnet-20241022',
+                    border: OutlineInputBorder(),
+                    prefixIcon: Icon(Icons.psychology),
+                  ),
+                ),
+                const SizedBox(height: 12),
+
+                // Base URL
+                TextField(
+                  controller: _baseURLController,
+                  decoration: const InputDecoration(
+                    labelText: '自定义 Base URL (可选)',
+                    hintText: '如: https://api.anthropic.com',
+                    border: OutlineInputBorder(),
+                    prefixIcon: Icon(Icons.link),
+                  ),
+                ),
+              ],
+            ),
+
+            // ── 数据库（Agent）──
+            const SettingsSectionHeader('数据库（Agent）'),
+            SettingsCard(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+              children: [
+                TextField(
+                  controller: _dbHostController,
+                  decoration: const InputDecoration(
+                    labelText: '数据库 Host',
+                    border: OutlineInputBorder(),
+                    prefixIcon: Icon(Icons.dns),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: _dbPortController,
+                  decoration: const InputDecoration(
+                    labelText: '端口',
+                    border: OutlineInputBorder(),
+                    prefixIcon: Icon(Icons.numbers),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: _dbNameController,
+                  decoration: const InputDecoration(
+                    labelText: '数据库名',
+                    border: OutlineInputBorder(),
+                    prefixIcon: Icon(Icons.storage),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: _dbUserController,
+                  decoration: const InputDecoration(
+                    labelText: '数据库用户名',
+                    border: OutlineInputBorder(),
+                    prefixIcon: Icon(Icons.person),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: _dbPasswordController,
+                  decoration: const InputDecoration(
+                    labelText: '数据库密码',
+                    border: OutlineInputBorder(),
+                    prefixIcon: Icon(Icons.lock),
+                  ),
+                  obscureText: true,
+                ),
+              ],
+            ),
+
+            // ── 说明 ──
+            const SettingsSectionHeader('说明'),
+            SettingsCard(
+              padding: const EdgeInsets.all(16),
+              children: [
+                const Text('1. 点击右上角保存或下方按钮保存设置',
+                    style: TextStyle(fontSize: 13)),
+                const Text('2. 模型类型默认为 Claude',
+                    style: TextStyle(fontSize: 13)),
+                const Text('3. 数据库配置用于 Agent 功能',
+                    style: TextStyle(fontSize: 13)),
+                const Text('4. 保存后返回 Agent 页面即可使用',
+                    style: TextStyle(fontSize: 13)),
+              ],
+            ),
+
+            // 保存按钮（页尾动作，画布级排版对齐卡片外距）
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+              child: OutlinedButton.icon(
+                onPressed: _isSaving ? null : _saveSettings,
+                icon: _isSaving
+                    ? SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: scheme.tertiary,
+                        ),
+                      )
+                    : const Icon(Icons.save),
+                label: Text(_isSaving ? '保存中...' : '保存设置'),
+                style: EmphasisButton.borderEmphasis(
+                  context,
+                  color: scheme.tertiary,
+                ).copyWith(
+                  padding: const WidgetStatePropertyAll(
+                    EdgeInsets.symmetric(vertical: 16),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+
+    // 内嵌模式：宿主已有画布与顶栏，只交出滚动主体。
+    if (widget.embedded) return body;
+
     // 设置页骨架配方（SettingsPageScaffold 家族，灰底画布 + 卡面 surface）。
     return SettingsPageScaffold(
       title: 'AI 聊天设置',
@@ -115,182 +299,7 @@ class _AIChatSettingsPageState extends State<AIChatSettingsPage> {
           label: Text(_isSaving ? '保存中...' : '保存'),
         ),
       ],
-      body: Consumer<AIChatProvider>(
-        builder: (context, provider, _) {
-          if (provider.isLoadingSettings) {
-            return const Center(child: CircularProgressIndicator());
-          }
-
-          _initControllers(provider);
-
-          return ListView(
-            padding: const EdgeInsets.only(bottom: 24),
-            children: [
-              // ── 模型 ──
-              const SettingsSectionHeader('模型'),
-              SettingsCard(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-                children: [
-                  // API Key
-                  TextField(
-                    controller: _apiKeyController,
-                    decoration: const InputDecoration(
-                      labelText: 'API Key *',
-                      hintText: '请输入您的 API Key',
-                      border: OutlineInputBorder(),
-                      prefixIcon: Icon(Icons.key),
-                    ),
-                    obscureText: true,
-                  ),
-                  const SizedBox(height: 12),
-
-                  // 模型类型
-                  DropdownButtonFormField<String>(
-                    key: ValueKey(_selectedType),
-                    initialValue: _selectedType,
-                    decoration: const InputDecoration(
-                      labelText: '模型类型',
-                      border: OutlineInputBorder(),
-                      prefixIcon: Icon(Icons.model_training),
-                    ),
-                    items: const [
-                      DropdownMenuItem(value: 'claude', child: Text('Claude')),
-                      DropdownMenuItem(value: 'openai', child: Text('OpenAI')),
-                      DropdownMenuItem(value: 'gemini', child: Text('Gemini')),
-                      DropdownMenuItem(value: 'other', child: Text('Other')),
-                    ],
-                    onChanged: (value) {
-                      if (value != null) {
-                        setState(() => _selectedType = value);
-                      }
-                    },
-                  ),
-                  const SizedBox(height: 12),
-
-                  // Model
-                  TextField(
-                    controller: _modelController,
-                    decoration: const InputDecoration(
-                      labelText: '模型名称 (可选)',
-                      hintText: '如: claude-3-5-sonnet-20241022',
-                      border: OutlineInputBorder(),
-                      prefixIcon: Icon(Icons.psychology),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-
-                  // Base URL
-                  TextField(
-                    controller: _baseURLController,
-                    decoration: const InputDecoration(
-                      labelText: '自定义 Base URL (可选)',
-                      hintText: '如: https://api.anthropic.com',
-                      border: OutlineInputBorder(),
-                      prefixIcon: Icon(Icons.link),
-                    ),
-                  ),
-                ],
-              ),
-
-              // ── 数据库（Agent）──
-              const SettingsSectionHeader('数据库（Agent）'),
-              SettingsCard(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-                children: [
-                  TextField(
-                    controller: _dbHostController,
-                    decoration: const InputDecoration(
-                      labelText: '数据库 Host',
-                      border: OutlineInputBorder(),
-                      prefixIcon: Icon(Icons.dns),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: _dbPortController,
-                    decoration: const InputDecoration(
-                      labelText: '端口',
-                      border: OutlineInputBorder(),
-                      prefixIcon: Icon(Icons.numbers),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: _dbNameController,
-                    decoration: const InputDecoration(
-                      labelText: '数据库名',
-                      border: OutlineInputBorder(),
-                      prefixIcon: Icon(Icons.storage),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: _dbUserController,
-                    decoration: const InputDecoration(
-                      labelText: '数据库用户名',
-                      border: OutlineInputBorder(),
-                      prefixIcon: Icon(Icons.person),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: _dbPasswordController,
-                    decoration: const InputDecoration(
-                      labelText: '数据库密码',
-                      border: OutlineInputBorder(),
-                      prefixIcon: Icon(Icons.lock),
-                    ),
-                    obscureText: true,
-                  ),
-                ],
-              ),
-
-              // ── 说明 ──
-              const SettingsSectionHeader('说明'),
-              SettingsCard(
-                padding: const EdgeInsets.all(16),
-                children: [
-                  const Text('1. 点击右上角保存或下方按钮保存设置',
-                      style: TextStyle(fontSize: 13)),
-                  const Text('2. 模型类型默认为 Claude',
-                      style: TextStyle(fontSize: 13)),
-                  const Text('3. 数据库配置用于 Agent 功能',
-                      style: TextStyle(fontSize: 13)),
-                  const Text('4. 保存后返回 Agent 页面即可使用',
-                      style: TextStyle(fontSize: 13)),
-                ],
-              ),
-
-              // 保存按钮（页尾动作，画布级排版对齐卡片外距）
-              Padding(
-                padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-                child: OutlinedButton.icon(
-                  onPressed: _isSaving ? null : _saveSettings,
-                  icon: _isSaving
-                      ? SizedBox(
-                          width: 20,
-                          height: 20,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: scheme.tertiary,
-                          ),
-                        )
-                      : const Icon(Icons.save),
-                  label: Text(_isSaving ? '保存中...' : '保存设置'),
-                  style: EmphasisButton.borderEmphasis(
-                    context,
-                    color: scheme.tertiary,
-                  ).copyWith(
-                    padding: const WidgetStatePropertyAll(
-                      EdgeInsets.symmetric(vertical: 16),
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          );
-        },
-      ),
+      body: body,
     );
   }
 }

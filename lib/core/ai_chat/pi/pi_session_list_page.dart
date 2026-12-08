@@ -22,7 +22,15 @@ import 'pi_session_source.dart';
 class PiSessionListPage extends StatefulWidget {
   final PiChatSettings settings;
 
-  const PiSessionListPage({super.key, required this.settings});
+  /// true = 不自带 Scaffold/AppBar，改为顶部行（标题 + 新对话/继续上次/刷新）
+  /// + 主体，供「AI 助手」外壳内嵌。
+  final bool embedded;
+
+  const PiSessionListPage({
+    super.key,
+    required this.settings,
+    this.embedded = false,
+  });
 
   @override
   State<PiSessionListPage> createState() => _PiSessionListPageState();
@@ -179,6 +187,60 @@ class _PiSessionListPageState extends State<PiSessionListPage> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    if (widget.embedded) {
+      // 内嵌态：顶部行承载原 AppBar 动作（新对话升为主操作，其余收图标位）。
+      return Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 8, 0),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text('pi 对话',
+                      style: theme.textTheme.titleMedium
+                          ?.copyWith(fontWeight: FontWeight.w600)),
+                ),
+                if (_rows.any((r) => r.id == _lastId))
+                  IconButton(
+                    tooltip: '继续上次对话',
+                    icon: const Icon(Icons.history),
+                    onPressed: () => _open(
+                      _rows.firstWhere((r) => r.id == _lastId),
+                    ),
+                  ),
+                IconButton(
+                  tooltip: '刷新',
+                  icon: const Icon(Icons.refresh),
+                  onPressed: _loading ? null : _load,
+                ),
+                FilledButton.tonalIcon(
+                  onPressed: _newSession,
+                  icon: const Icon(Icons.add_comment_outlined, size: 18),
+                  label: const Text('新对话'),
+                ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+            child: TextField(
+              onChanged: (v) => setState(() => _query = v),
+              decoration: InputDecoration(
+                hintText: '搜索会话…',
+                prefixIcon: const Icon(Icons.search, size: 20),
+                isDense: true,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                contentPadding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              ),
+            ),
+          ),
+          Expanded(child: _buildBody(theme)),
+        ],
+      );
+    }
     return Scaffold(
       appBar: AppBar(
         title: const Text('pi 对话'),
@@ -312,7 +374,7 @@ class _PiSessionListPageState extends State<PiSessionListPage> {
                   style: theme.textTheme.titleMedium
                       ?.copyWith(fontWeight: FontWeight.bold)),
               const SizedBox(height: 8),
-              Text('点右下角「新对话」开始',
+              Text(widget.embedded ? '点右上角「新对话」开始' : '点右下角「新对话」开始',
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: theme.colorScheme.onSurface.withValues(alpha: 0.65),
                   )),

@@ -27,10 +27,15 @@ class PiChatEntryPage extends StatefulWidget {
   /// 测试注入可抛出/可挂起的实现，用来验证错误态与超时态。
   final Future<PiChatSettings> Function()? settingsLoader;
 
+  /// true = 不自带 Scaffold，加载/失败/就绪三态都渲染成可直接内嵌的主体，
+  /// 供「AI 助手」外壳使用（顶栏由外壳统一提供）。
+  final bool embedded;
+
   const PiChatEntryPage({
     super.key,
     this.hydrateTimeout = const Duration(seconds: 8),
     this.settingsLoader,
+    this.embedded = false,
   });
 
   @override
@@ -84,26 +89,30 @@ class _PiChatEntryPageState extends State<PiChatEntryPage> {
   Widget build(BuildContext context) {
     switch (_phase) {
       case _EntryPhase.loading:
-        return const Scaffold(
-          body: Center(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                CircularProgressIndicator(),
-                SizedBox(height: 12),
-                Text('正在加载 pi 配置…'),
-              ],
-            ),
+        const body = Center(
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              CircularProgressIndicator(),
+              SizedBox(height: 12),
+              Text('正在加载 pi 配置…'),
+            ],
           ),
         );
+        if (widget.embedded) return body;
+        return Scaffold(body: body);
       case _EntryPhase.failed:
-        return _EntryErrorView(error: _error, onRetry: _hydrate);
+        return _EntryErrorView(
+          error: _error,
+          onRetry: _hydrate,
+          embedded: widget.embedded,
+        );
       case _EntryPhase.ready:
         // 未配置 → 交给 PiChatPage 的 _NotConfiguredView 引导；
         // 已配置 → 先进会话列表（历史入口），而不是直接扎进一个新会话。
         final s = _settings!;
         return s.isConfigured
-            ? PiSessionListPage(settings: s)
+            ? PiSessionListPage(settings: s, embedded: widget.embedded)
             : PiChatPagePlaceholder(settings: s);
     }
   }
@@ -128,38 +137,49 @@ class _EntryErrorView extends StatelessWidget {
   final Object? error;
   final Future<void> Function() onRetry;
 
-  const _EntryErrorView({required this.error, required this.onRetry});
+  /// true = 不带 Scaffold（外壳已有顶栏）。
+  final bool embedded;
+
+  const _EntryErrorView({
+    required this.error,
+    required this.onRetry,
+    this.embedded = false,
+  });
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Scaffold(
-      appBar: AppBar(title: const Text('pi')),
-      body: Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(Icons.error_outline, size: 48, color: theme.colorScheme.error),
-              const SizedBox(height: 12),
-              Text('pi 加载失败', style: theme.textTheme.titleMedium),
-              const SizedBox(height: 8),
-              SelectableText(
-                '$error',
-                textAlign: TextAlign.center,
-                style: theme.textTheme.bodySmall,
-              ),
-              const SizedBox(height: 16),
-              FilledButton.icon(
-                onPressed: () => onRetry(),
-                icon: const Icon(Icons.refresh),
-                label: const Text('重试'),
-              ),
-            ],
-          ),
+    final body = Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(Icons.error_outline, size: 48, color: theme.colorScheme.error),
+            const SizedBox(height: 12),
+            Text('pi 加载失败', style: theme.textTheme.titleMedium),
+            const SizedBox(height: 8),
+            SelectableText(
+              '$error',
+              textAlign: TextAlign.center,
+              style: theme.textTheme.bodySmall,
+            ),
+            const SizedBox(height: 16),
+            FilledButton.icon(
+              onPressed: () => onRetry(),
+              icon: const Icon(Icons.refresh),
+              label: const Text('重试'),
+            ),
+          ],
         ),
       ),
     );
+    // 内嵌态没有独立 AppBar，错误页不带 Scaffold 直接给主体。
+    return embedded
+        ? body
+        : Scaffold(
+            appBar: AppBar(title: const Text('pi')),
+            body: body,
+          );
   }
 }

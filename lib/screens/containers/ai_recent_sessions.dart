@@ -125,12 +125,19 @@ class _AiRecentSessionsState extends State<AiRecentSessions> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _buildHeader(theme),
-        Expanded(child: _buildBody(theme)),
-      ],
+    // 高度紧张（小屏 / 测试面 600px）时省掉区块标题，只留会话行，
+    // 避免标题行把 Expanded 挤成负空间导致 RenderFlex 溢出。
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final showHeader = constraints.maxHeight >= 96;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (showHeader) _buildHeader(theme),
+            Expanded(child: _buildBody(theme)),
+          ],
+        );
+      },
     );
   }
 

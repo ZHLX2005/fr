@@ -24,7 +24,11 @@ import 'receipt_ocr_history_store.dart';
 /// LLM 配置（apiKey/model/baseURL/type）共享 [AIChatProvider] 的 settings，
 /// 与 ai_chat_settings_page 同一份，不重复存储。
 class ReceiptOcrPage extends StatefulWidget {
-  const ReceiptOcrPage({super.key});
+  /// true = 只渲染主体（对话列表 + 输入栏），不自带 Scaffold/AppBar，
+  /// 供「AI 助手」外壳内嵌（设置/清理动作收进外壳顶栏「更多」菜单）。
+  final bool embedded;
+
+  const ReceiptOcrPage({super.key, this.embedded = false});
 
   @override
   State<ReceiptOcrPage> createState() => _ReceiptOcrPageState();
@@ -231,6 +235,27 @@ class _ReceiptOcrPageState extends State<ReceiptOcrPage> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final accent = theme.colorScheme.tertiary;
+
+    final body = Column(
+      children: [
+        Expanded(
+          child: _entries.isEmpty
+              ? _buildEmpty(theme)
+              : ListView.builder(
+                  controller: _scroll,
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: 12, vertical: 12),
+                  itemCount: _entries.length,
+                  itemBuilder: (context, i) => _buildBubble(_entries[i], theme),
+                ),
+        ),
+        _buildInputBar(theme, accent),
+      ],
+    );
+
+    // 内嵌模式：外壳已有顶栏与背景，这里只交出主体。
+    if (widget.embedded) return body;
+
     return Scaffold(
       appBar: AppBar(
         title: Row(
@@ -271,22 +296,7 @@ class _ReceiptOcrPageState extends State<ReceiptOcrPage> {
           ),
         ],
       ),
-      body: Column(
-        children: [
-          Expanded(
-            child: _entries.isEmpty
-                ? _buildEmpty(theme)
-                : ListView.builder(
-                    controller: _scroll,
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 12, vertical: 12),
-                    itemCount: _entries.length,
-                    itemBuilder: (context, i) => _buildBubble(_entries[i], theme),
-                  ),
-          ),
-          _buildInputBar(theme, accent),
-        ],
-      ),
+      body: body,
     );
   }
 

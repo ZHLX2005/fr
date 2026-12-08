@@ -11,7 +11,7 @@ import 'ai_recent_sessions.dart';
 ///
 /// 结构（对齐交互原型）：
 /// - 头部：「助手」标题 + 搜索钮（就地过滤「最近」）
-/// - 功能列表：[kAssistantEntries] 的紧凑版，点选 → 整页 push（由外壳执行）
+/// - 功能列表：[kAssistantEntries] 的紧凑版，点选 → 主页面就地切换（由外壳执行）
 /// - 「最近」：pi 真实会话（[AiRecentSessions]）
 /// - 「回到主对话」浮钮
 /// - 底部：系统消息（带未读数）+ 设置

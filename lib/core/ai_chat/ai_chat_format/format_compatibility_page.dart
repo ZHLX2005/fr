@@ -18,7 +18,14 @@ import '../../../services/message_strategy/panel/panel.dart';
 /// 登录、注册等交互卡片都 append 到同一个全局控制器，在此页统一展示，
 /// 不再为它们单独建页面。
 class FormatCompatibilityPage extends StatefulWidget {
-  const FormatCompatibilityPage({super.key});
+  /// true = 只渲染主体（消息面板 + 胶囊行 + 输入行），不自带 Scaffold/AppBar，
+  /// 供「AI 助手」外壳内嵌（重置动作收进外壳顶栏「更多」菜单）。
+  final bool embedded;
+
+  const FormatCompatibilityPage({super.key, this.embedded = false});
+
+  /// 清空面板（外壳顶栏「更多 → 重置面板」与独立页 AppBar 重置钮共用）。
+  static void resetPanel() => GetIt.instance<MessagePanelController>().clear();
 
   @override
   State<FormatCompatibilityPage> createState() =>
@@ -86,6 +93,54 @@ class _FormatCompatibilityPageState extends State<FormatCompatibilityPage> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+
+    final body = Column(
+      children: [
+        Expanded(
+          child: ListenableBuilder(
+            listenable: _panel,
+            builder: (context, _) {
+              final messages = _panel.messages;
+              _scrollToBottom();
+              if (messages.isEmpty) {
+                return _buildEmptyHint();
+              }
+              return ListView.builder(
+                controller: _scrollController,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 8,
+                ),
+                itemCount: messages.length,
+                itemBuilder: (context, index) {
+                  final m = messages[index];
+                  return _FormatMessageBubble(
+                    key: ValueKey(m.id),
+                    typeName: m.data.type,
+                    factory: _factory,
+                    data: m.data,
+                  );
+                },
+              );
+            },
+          ),
+        ),
+        _TypeChipStrip(
+          types: _supportedTypes,
+          onTap: (type) {
+            _inputController.text = type;
+            _inputController.selection = TextSelection.collapsed(
+              offset: type.length,
+            );
+          },
+        ),
+        _buildInputArea(),
+      ],
+    );
+
+    // 内嵌模式：外壳已有顶栏与背景，这里只交出主体。
+    if (widget.embedded) return body;
+
     return Scaffold(
       appBar: AppBar(
         title: Row(
@@ -123,49 +178,7 @@ class _FormatCompatibilityPageState extends State<FormatCompatibilityPage> {
           ),
         ],
       ),
-      body: Column(
-        children: [
-          Expanded(
-            child: ListenableBuilder(
-              listenable: _panel,
-              builder: (context, _) {
-                final messages = _panel.messages;
-                _scrollToBottom();
-                if (messages.isEmpty) {
-                  return _buildEmptyHint();
-                }
-                return ListView.builder(
-                  controller: _scrollController,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 8,
-                  ),
-                  itemCount: messages.length,
-                  itemBuilder: (context, index) {
-                    final m = messages[index];
-                    return _FormatMessageBubble(
-                      key: ValueKey(m.id),
-                      typeName: m.data.type,
-                      factory: _factory,
-                      data: m.data,
-                    );
-                  },
-                );
-              },
-            ),
-          ),
-          _TypeChipStrip(
-            types: _supportedTypes,
-            onTap: (type) {
-              _inputController.text = type;
-              _inputController.selection = TextSelection.collapsed(
-                offset: type.length,
-              );
-            },
-          ),
-          _buildInputArea(),
-        ],
-      ),
+      body: body,
     );
   }
 

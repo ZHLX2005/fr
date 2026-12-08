@@ -3,19 +3,20 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../../core/ai_chat/ai_chat_format/format_compatibility_page.dart';
-import '../../core/ai_chat/ai_chat_settings_page.dart';
 import '../../core/ai_chat/ai_chat_sports/agent_chat_page.dart';
 import '../../core/ai_chat/pi/pi_chat_entry_page.dart';
 import '../../core/ai_chat/receipt_ocr/receipt_ocr_page.dart';
 import '../../core/ai_chat/system_messages/system_events_controller.dart';
-import '../../core/ai_chat/system_messages/system_messages_page.dart';
+import '../../core/ai_chat/system_messages/system_messages_panel.dart';
+import '../../core/ui/global/dialog/main.dart';
 import '../../core/ui/global/nav/main.dart';
 import '../../design_tokens/radius.dart';
+import 'ai_assistant_settings_hub.dart';
 import 'ai_assistant_sidebar.dart';
 
 /// AI 助手功能入口条目配置。
 ///
-/// 一个条目 = 一份配置：纯数据 + 目标页面构造闭包，
+/// 一个条目 = 一份配置：纯数据 + 内嵌目标页构造闭包，
 /// 将「有哪些功能」与「怎么渲染」解耦。新增功能只需往
 /// [kAssistantEntries] 追加一项。
 class AssistantEntry {
@@ -23,7 +24,10 @@ class AssistantEntry {
   final String title; // 主题
   final String subtitle; // 简介
   final Color Function(BuildContext) color; // 主题色（依赖 Theme）
-  final Widget Function(BuildContext) builder; // 目标页面
+
+  /// 内嵌主页面用的目标页（embedded 模式：不带 Scaffold/AppBar，
+  /// 顶栏由外壳统一提供，见 [HomePage]）。
+  final Widget Function(BuildContext) builder;
 
   /// 可选徽章（如"未读消息数"小红点）。传 null 则不显示。
   /// 用 builder 是因为未读数通常是响应式数据（需要 ListenableBuilder）。
@@ -41,35 +45,36 @@ class AssistantEntry {
 
 /// 功能列表单一数据源。加第 N 个功能 = 在此追加一项。
 ///
-/// 快捷导航目录 [buildNavCatalog] 复用此列表，使 AI 拆分与本页入口一致。
+/// 侧边栏功能列表消费此列表，点选后在主页面就地切换（不再整页 push）。
 final List<AssistantEntry> kAssistantEntries = [
   AssistantEntry(
     icon: Icons.assistant,
     title: 'Agent',
     subtitle: '事件记录与分析',
     color: (context) => Theme.of(context).colorScheme.primary,
-    builder: (context) => const AgentChatPage(title: 'Agent'),
+    builder: (context) =>
+        const AgentChatPage(title: 'Agent', embedded: true),
   ),
   AssistantEntry(
     icon: Icons.format_align_left,
     title: 'Format',
     subtitle: '消息策略聚合（含登录/注册）',
     color: (context) => Theme.of(context).colorScheme.secondary,
-    builder: (context) => const FormatCompatibilityPage(),
+    builder: (context) => const FormatCompatibilityPage(embedded: true),
   ),
   AssistantEntry(
     icon: Icons.receipt_long,
     title: '小票',
     subtitle: 'OCR 识别 → 快速比价',
     color: (context) => Theme.of(context).colorScheme.tertiary,
-    builder: (context) => const ReceiptOcrPage(),
+    builder: (context) => const ReceiptOcrPage(embedded: true),
   ),
   AssistantEntry(
     icon: Icons.smart_toy,
     title: '小助手',
     subtitle: '后台事件汇报（APK 下载 / 崩溃日志）',
     color: (context) => Theme.of(context).colorScheme.error,
-    builder: (context) => const SystemMessagesPage(),
+    builder: (context) => const SystemMessagesPanel(),
     // 未读系统消息数（响应式：监听 SystemEventsController）
     badgeBuilder: (context) => ListenableBuilder(
       listenable: SystemEventsController(),
@@ -99,17 +104,21 @@ final List<AssistantEntry> kAssistantEntries = [
     title: 'pi',
     subtitle: 'nx-as 对话（流式）',
     color: (context) => Theme.of(context).colorScheme.primary,
-    builder: (context) => const PiChatEntryPage(),
+    builder: (context) => const PiChatEntryPage(embedded: true),
   ),
 ];
 
-/// 「AI 助手」外壳：左侧内嵌侧边栏 + 右侧主页面（默认内嵌 Agent 对话）。
+/// 「AI 助手」外壳：左侧内嵌侧边栏 + 右侧主页面。
 ///
-/// 交互（对齐原型）：
-/// - 左上角菜单钮 / 向左滑动 → 展开侧边栏；主页面右移、左侧圆角 + 投影压在侧边栏上
-/// - 侧边栏展开时点主页面 / 向右滑动 / 菜单钮 → 收起
-/// - 侧边栏功能项 → 整页 push（子页保留自己的 AppBar 与返回）
-/// - 侧边栏「最近」→ pi 真实会话；「设置」→ AI 聊天设置页
+/// 主页面 = 侧边栏选中的助手对应的页面（第 2 轮反馈更正）：
+///
+/// 交互：
+/// - **主页面右滑**（或菜单钮）→ 侧边栏滑出，主页面右移、左侧圆角 + 投影
+///   压在侧边栏上；拖动跟手，松手按速度/位置归位
+/// - 侧边栏展开时**左滑** / 点主页面 / 菜单钮 → 回到主页面
+/// - 侧边栏功能项 → 主页面**就地切换**为该助手的内嵌页
+///   （IndexedStack 保各页状态，切换不丢输入/列表）
+/// - 侧边栏「最近」→ pi 真实会话；「设置」→ 多应用设置聚合页（Tab 切换）
 class HomePage extends StatefulWidget {
   const HomePage({super.key});
 
@@ -122,8 +131,8 @@ class _HomePageState extends State<HomePage>
   static const Duration _animDuration = Duration(milliseconds: 320);
   static const Curve _animCurve = Curves.easeOutCubic;
 
-  /// 侧边栏展开阈值（拖动距离，dp）——与原型一致：左滑 >50 展开，右滑 >50 收起。
-  static const double _swipeThreshold = 50;
+  /// 甩动判定速度（dp/s）：松手速度超过它按甩动方向开合，否则按位置过半。
+  static const double _flingVelocity = 500;
 
   late final AnimationController _ctrl = AnimationController(
     vsync: this,
@@ -134,8 +143,17 @@ class _HomePageState extends State<HomePage>
   final ValueNotifier<int> _recentRefresh = ValueNotifier<int>(0);
 
   bool _open = false;
-  String _activeTitle = kAssistantEntries.first.title;
-  double _dragDx = 0;
+
+  /// 主页面当前展示的助手下标（IndexedStack 保各页状态）。
+  int _activeIndex = 0;
+
+  /// 拖动跟手：按下瞬间的动画进度。
+  double _dragStartT = 0;
+
+  /// 各助手内嵌页（构建一次复用；IndexedStack 按位置匹配保状态）。
+  late final List<Widget> _entryPages = [
+    for (final e in kAssistantEntries) _safeEntryPage(e),
+  ];
 
   @override
   void dispose() {
@@ -143,6 +161,9 @@ class _HomePageState extends State<HomePage>
     _recentRefresh.dispose();
     super.dispose();
   }
+
+  double _sidebarWidth(BuildContext context) =>
+      math.min(MediaQuery.sizeOf(context).width * 0.86, 420.0);
 
   void _setOpen(bool open) {
     if (_open == open) return;
@@ -154,6 +175,18 @@ class _HomePageState extends State<HomePage>
     }
   }
 
+  /// 侧边栏点选功能项 → 主页面就地切换 + 收起侧边栏露出该页。
+  void _selectEntry(AssistantEntry entry) {
+    final index = kAssistantEntries.indexOf(entry);
+    if (index < 0) return;
+    // 小助手进入即视为已读（对齐独立 SystemMessagesPage 的行为）。
+    if (entry.title == '小助手') SystemEventsController().markAllRead();
+    if (_activeIndex != index) {
+      setState(() => _activeIndex = index);
+    }
+    _setOpen(false);
+  }
+
   Future<void> _pushPage(Widget page) async {
     _setOpen(false);
     await Navigator.of(context).push(MaterialPageRoute(builder: (_) => page));
@@ -161,13 +194,8 @@ class _HomePageState extends State<HomePage>
     _recentRefresh.value++;
   }
 
-  void _openEntry(AssistantEntry entry) {
-    setState(() => _activeTitle = entry.title);
-    _pushPage(_safeEntryPage(entry));
-  }
-
-  /// 入口目标页构造/构建期异常不能表现为「点了没反应」或白屏：
-  /// 包一层错误兜底，任何异常都渲染成可读错误页（可返回）。
+  /// 内嵌页构建/构建期异常不能表现为「点了没反应」或白屏：
+  /// 包一层错误兜底，任何异常都渲染成可读错误页。
   Widget _safeEntryPage(AssistantEntry entry) {
     return Builder(
       builder: (ctx) {
@@ -192,16 +220,26 @@ class _HomePageState extends State<HomePage>
       backgroundColor: scheme.surface,
       body: GestureDetector(
         behavior: HitTestBehavior.translucent,
-        onHorizontalDragStart: (_) => _dragDx = 0,
-        onHorizontalDragUpdate: (details) =>
-            _dragDx += details.primaryDelta ?? 0,
-        onHorizontalDragEnd: (_) {
-          if (!_open && _dragDx < -_swipeThreshold) {
-            _setOpen(true);
-          } else if (_open && _dragDx > _swipeThreshold) {
-            _setOpen(false);
+        // 拖动跟手（第 2 轮反馈更正方向）：主页面**右滑**拉出侧边栏，
+        // 展开时**左滑**推回；进度实时跟随手指，松手按速度/位置归位。
+        onHorizontalDragStart: (_) {
+          _ctrl.stop();
+          _dragStartT = _ctrl.value;
+        },
+        onHorizontalDragUpdate: (details) {
+          final dx = details.primaryDelta ?? 0;
+          _ctrl.value =
+              (_dragStartT + dx / _sidebarWidth(context)).clamp(0.0, 1.0);
+        },
+        onHorizontalDragEnd: (details) {
+          final v = details.primaryVelocity ?? 0;
+          final bool open;
+          if (v.abs() > _flingVelocity) {
+            open = v > 0; // 快速右滑 → 展开，快速左滑 → 收起
+          } else {
+            open = _ctrl.value > 0.5;
           }
-          _dragDx = 0;
+          _setOpen(open);
         },
         child: LayoutBuilder(
           builder: (context, constraints) {
@@ -222,12 +260,16 @@ class _HomePageState extends State<HomePage>
                     width: sbWidth,
                     height: constraints.maxHeight,
                     child: AiAssistantSidebar(
-                      activeTitle: _activeTitle,
-                      onSelectEntry: _openEntry,
-                      onBackToMain: () => _setOpen(false),
-                      onOpenSettings: () => _pushPage(const AIChatSettingsPage()),
-                      onOpenSystemMessages: () =>
-                          _pushPage(const SystemMessagesPage()),
+                      activeTitle: kAssistantEntries[_activeIndex].title,
+                      onSelectEntry: _selectEntry,
+                      onBackToMain: () =>
+                          _selectEntry(kAssistantEntries.first),
+                      onOpenSettings: () =>
+                          _pushPage(const AiAssistantSettingsHub()),
+                      onOpenSystemMessages: () => _selectEntry(
+                        kAssistantEntries
+                            .firstWhere((e) => e.title == '小助手'),
+                      ),
                       recentRefresh: _recentRefresh,
                       bottomReserve: reserve,
                     ),
@@ -288,6 +330,8 @@ class _HomePageState extends State<HomePage>
   Widget _buildMain(BuildContext context, double reserve) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final entry = kAssistantEntries[_activeIndex];
+    final menuItems = _entryMenuItems(entry);
     return Column(
       children: [
         AppNavBar.floating(
@@ -297,27 +341,21 @@ class _HomePageState extends State<HomePage>
             onPressed: () => _setOpen(!_open),
           ),
           title: Text(
-            'Agent',
+            entry.title,
             style: theme.textTheme.titleMedium?.copyWith(
               fontWeight: FontWeight.w600,
             ),
           ),
           centerTitleSlot: true,
           floatingActions: [
-            // 原型顶栏右侧是「电话」图标，FR 无对应能力；这里换成 Agent 的真实动作，
-            // 避免内嵌后丢掉原本 AppBar 上的设置 / 清空入口。
-            PopupMenuButton<String>(
-              icon: const Icon(Icons.more_horiz),
-              tooltip: '更多',
-              onSelected: (value) {
-                if (value == 'settings') AgentChatPage.openSettings(context);
-                if (value == 'clear') AgentChatPage.showClearDialog(context);
-              },
-              itemBuilder: (_) => const [
-                PopupMenuItem(value: 'settings', child: Text('设置')),
-                PopupMenuItem(value: 'clear', child: Text('清空聊天记录')),
-              ],
-            ),
+            // 顶栏右侧动作跟随当前助手（原型此处是「电话」图标，FR 无对应能力）。
+            if (menuItems.isNotEmpty)
+              PopupMenuButton<String>(
+                icon: const Icon(Icons.more_horiz),
+                tooltip: '更多',
+                onSelected: (value) => _onMenuSelected(context, value),
+                itemBuilder: (_) => menuItems,
+              ),
           ],
         ),
         Divider(
@@ -327,15 +365,67 @@ class _HomePageState extends State<HomePage>
         Expanded(
           child: Padding(
             padding: EdgeInsets.only(bottom: reserve),
-            child: const AgentChatPage(title: 'Agent', embedded: true),
+            child: IndexedStack(
+              index: _activeIndex,
+              children: _entryPages,
+            ),
           ),
         ),
       ],
     );
   }
+
+  /// 外壳顶栏「更多」菜单项——随当前助手切换（pi 的动作内嵌在列表头部行）。
+  List<PopupMenuItem<String>> _entryMenuItems(AssistantEntry entry) {
+    switch (entry.title) {
+      case 'Agent':
+        return const [
+          PopupMenuItem(value: 'settings', child: Text('设置')),
+          PopupMenuItem(value: 'clear', child: Text('清空聊天记录')),
+        ];
+      case 'Format':
+        return const [
+          PopupMenuItem(value: 'reset', child: Text('重置面板')),
+        ];
+      case '小票':
+        return const [
+          PopupMenuItem(value: 'settings', child: Text('设置')),
+        ];
+      case '小助手':
+        return const [
+          PopupMenuItem(value: 'clear-system', child: Text('清空全部')),
+        ];
+      default:
+        return const [];
+    }
+  }
+
+  void _onMenuSelected(BuildContext context, String value) {
+    switch (value) {
+      case 'settings':
+        AgentChatPage.openSettings(context);
+      case 'clear':
+        AgentChatPage.showClearDialog(context);
+      case 'reset':
+        FormatCompatibilityPage.resetPanel();
+      case 'clear-system':
+        _confirmClearSystemMessages(context);
+    }
+  }
+
+  Future<void> _confirmClearSystemMessages(BuildContext context) {
+    final controller = SystemEventsController();
+    return BaseConfirmDialog.show(
+      context: context,
+      title: '清空系统消息',
+      message: '确定要清空全部系统消息吗？此操作不可撤销。',
+      confirmLabel: '清空',
+      onConfirm: controller.clear,
+    );
+  }
 }
 
-/// 入口目标页加载失败时的兜底页。
+/// 内嵌页加载失败时的兜底页。
 ///
 /// 存在的意义：`entry.builder` 是同步构造，若目标页构造期抛异常，用户看到的
 /// 会是「点了没反应」；构建期抛异常则可能整片空白。这里统一变成可读错误页。
