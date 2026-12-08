@@ -53,7 +53,7 @@
 | `lib/design_tokens/radius.dart` | 圆角 token | 插件自带 |
 | `lib/core/ui/global/notification/main.dart` | 全局通知 | 插件自带 |
 
-**Kotlin / 构建（3 处）**
+**Kotlin / 构建（5 处）**
 
 | 触点 | 内容 |
 |---|---|
@@ -61,7 +61,7 @@
 | `MainActivity.kt:244` | `onActivityResult` 里 `REQ_PREPARE_VPN` 分支（VPN 授权回填） |
 | `AndroidManifest.xml` | `BIND_VPN_SERVICE`(30)、`QUERY_ALL_PACKAGES`(33)、`FOREGROUND_SERVICE_SPECIAL_USE`(56)、`AppGateVpnService` 声明(182-196) |
 | `android/app/build.gradle.kts:136-138` | `bcprov-jdk18on:1.78.1` + `bcpkix-jdk18on:1.78.1` |
-| `android/app/src/debug/res/xml/network_security_config.xml` | **debug 构建信任用户安装 CA——专为验证 appgate 自签 Root CA 的解密链路**（release 不含此文件，文件头注释明说） | 迁走或废弃 |
+| `android/app/src/debug/res/xml/network_security_config.xml` | **debug 构建信任用户安装 CA——专为验证 appgate 自签 Root CA 的解密链路**（release 不含此文件，文件头注释明说）——迁走或废弃 |
 
 注：`test/lab/demo_session_host_test.dart:162,167` 里也出现 `'appgate'`，但只是字符串键（无 import），不构成代码触点——**是重命名时的地雷，不是迁移面**。
 
@@ -133,7 +133,8 @@ fr 是 APK 直分发，Play 动态特性模块（机制 C）没有安装通道�
 **C** —— fr 是 GitHub CI 出 APK 直分发，没有 Play 商店，动态特性模块拿不到安装通道。
 
 **D** —— 三个硬伤：(1) `VpnService` 必须在**宿主包**的 manifest 里声明并以宿主包名运行
-（AOSP `Vpn.java` 在安装时按包名解析组件，下载的 dex 提供不了——附录有一手源码出处）；
+（AOSP `Vpn.java` 在 VPN 启动/常开配置解析时按**持有包名**解析组件——组件必须来自已安装 APK 的
+manifest，下载的 dex 提供不了，附录有一手源码出处）；
 (2) 就算原生部分能加载，**Dart UI 装不进来**，插件页仍然只能显示原生界面或 WebView；
 (3) 工程代价持续上涨：Android 14 要求加载前只读，Android 17 连 `System.load` 的原生库也要只读。
 
@@ -381,8 +382,10 @@ docs.flutter.dev / docs.shorebird.dev / pub.dev / AOSP GitHub 源码为直接抓
 | **开发者验证强制化**：2026-09-30 巴西/印尼/新加坡/泰国强制，2027-01 全球——未验证开发者的 APK 默认装不上（留 advanced flow 多步确认）；**PackageInstaller 装插件 APK 同受影响** | developer.android.com/developer-verification + Ars Technica 2026-11 | 高 |
 | Flutter 引擎体积锚点：Android arm64 10.79MB 未压缩 / 5.06MB 压缩；`--analyze-size` 是官方增量测量工具 | docs.shorebird.dev FAQ 数据表 + docs.flutter.dev/perf/app-size | 高（一手） |
 
-对正文的两点强化：① §5.2 "`start/stop` 不进契约"现在有了**平台级**而非仅 UX 层面的依据——
-`BIND_VPN_SERVICE` 为 signature 级，fr 从进程上就驱动不了插件的 VpnService（插件只能驱动自己的）；
-技术上存在"绑定插件导出的**非 VpnService** AIDL 控制服务"来遥控启停的形态，但首次 VPN 授权
-仍必须由插件 Activity 完成，且会把信任面扩大到可远程唤起 VPN——契约保持做薄，此形态列为备选不采纳。
+对正文的两点强化：① "`start/stop` 不进契约"的依据**随签名档位而不同**：独立签名档位下是平台级硬阻碍
+——`BIND_VPN_SERVICE` 为 signature 级，fr 进程上驱动不了插件的 VpnService；同 keystore 档位下
+权限层不构成阻碍（fr 的签名满足该权限），此时唯一硬约束是首次 VPN 授权必须由插件 Activity 完成
+（`prepare()` 的同意弹窗属插件）。结论两种档位下一致：契约保持做薄，fr 只观察 + 打开界面；
+技术上存在"绑定插件导出的**非 VpnService** AIDL 控制服务"来遥控启停的形态，
+但会把信任面扩大到可远程唤起 VPN——列为备选不采纳。
 ② 机制 D 的否决再加一条：Android 17 起 DCL 连原生库也要只读化，下载式加载插件的工程代价继续上涨。
