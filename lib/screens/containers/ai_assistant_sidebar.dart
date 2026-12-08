@@ -1,7 +1,11 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/ai_chat/system_messages/system_events_controller.dart';
+import '../../core/theme/state/theme_provider.dart';
+import '../../core/ui/brand/fr_wordmark.dart';
+import '../../core/ui/brand/pea_pod_palette.dart';
 import '../../design_tokens/radius.dart';
 import '../../design_tokens/spacing.dart';
 import 'ai_container.dart';
@@ -10,14 +14,14 @@ import 'ai_recent_sessions.dart';
 /// 「AI 助手」侧边栏 —— 内嵌在主页面左侧，主页面展开时压在其上。
 ///
 /// 结构（对齐交互原型）：
-/// - 头部：「助手」标题 + 搜索钮（就地过滤「最近」）
+/// - 头部：「fr·ai」品牌字标标题（语义仍「助手」）+ 搜索钮（就地过滤「最近」）
 /// - 功能列表：[kAssistantEntries] 的紧凑版，点选 → 主页面就地切换（由外壳执行）
 /// - 「最近」：pi 真实会话（[AiRecentSessions]）
 /// - 「回到主对话」浮钮
 /// - 底部：系统消息（带未读数）+ 设置
 ///
 /// 原型里没有真实落点的元素（用户信息「。。/免费体验」、底部对勾图标）不做。
-class AiAssistantSidebar extends StatefulWidget {
+class AiAssistantSidebar extends ConsumerStatefulWidget {
   const AiAssistantSidebar({
     super.key,
     required this.activeTitle,
@@ -44,10 +48,10 @@ class AiAssistantSidebar extends StatefulWidget {
   final double bottomReserve;
 
   @override
-  State<AiAssistantSidebar> createState() => _AiAssistantSidebarState();
+  ConsumerState<AiAssistantSidebar> createState() => _AiAssistantSidebarState();
 }
 
-class _AiAssistantSidebarState extends State<AiAssistantSidebar> {
+class _AiAssistantSidebarState extends ConsumerState<AiAssistantSidebar> {
   final TextEditingController _searchController = TextEditingController();
   bool _searching = false;
   String _query = '';
@@ -106,6 +110,10 @@ class _AiAssistantSidebarState extends State<AiAssistantSidebar> {
   }
 
   Widget _buildHeader(ThemeData theme) {
+    // 品牌字标标题（第 8 轮）：「fr」+ 豆点 +「ai」——设置页页头同源的品牌
+    // 语言，「ai」取豆色收尾成双色字标。语义仍标「助手」，屏幕阅读器与
+    // 自动化对页面的认知不跟着视觉变（同设置页页头的做法）。
+    final bean = PeaPodPalette.of(ref.watch(themeNotifierProvider)).dots.first;
     return Padding(
       padding: const EdgeInsets.fromLTRB(
         AppSpacing.lg,
@@ -116,10 +124,28 @@ class _AiAssistantSidebarState extends State<AiAssistantSidebar> {
       child: Row(
         children: [
           Expanded(
-            child: Text(
-              '助手',
-              style: theme.textTheme.headlineSmall?.copyWith(
-                fontWeight: FontWeight.bold,
+            child: Semantics(
+              label: '助手',
+              excludeSemantics: true,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.baseline,
+                textBaseline: TextBaseline.alphabetic,
+                children: [
+                  FrWordmark(beanColor: bean, fontSize: 28),
+                  const SizedBox(width: AppSpacing.xs),
+                  Text(
+                    'ai',
+                    style: TextStyle(
+                      fontFamily: 'Nunito',
+                      fontSize: 28,
+                      height: 1.0,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -0.5,
+                      color: bean,
+                    ),
+                  ),
+                ],
               ),
             ),
           ),

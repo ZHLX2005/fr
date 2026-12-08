@@ -136,6 +136,9 @@ class HomePageState extends State<HomePage>
   /// 甩动判定速度（dp/s）：松手速度超过它按甩动方向开合，否则按位置过半。
   static const double _flingVelocity = 500;
 
+  /// 侧边栏入场自底部的总上移量（随进度 t 二次缓动消耗）。
+  static const double _sidebarRise = 36;
+
   late final AnimationController _ctrl = AnimationController(
     vsync: this,
     duration: _animDuration,
@@ -296,25 +299,44 @@ class HomePageState extends State<HomePage>
               children: [
                 // 侧边栏：固定铺在下层、不参与拖动（豆包式卡片堆叠——上层主卡
                 // 右滑时先露出它的**左缘**；此前它自己从左滑入，拖动前半段先
-                // 看见的反而是它的右侧）。RepaintBoundary 缓存光栅层：拖动全程
-                // 它的像素不变，零重绘（第 7 轮卡顿主因之一就是它每帧重绘）。
-                RepaintBoundary(
-                  child: SizedBox(
-                    width: sbWidth,
-                    height: constraints.maxHeight,
-                    child: AiAssistantSidebar(
-                      activeTitle: kAssistantEntries[_activeIndex].title,
-                      onSelectEntry: _selectEntry,
-                      onBackToMain: () =>
-                          _selectEntry(kAssistantEntries.first),
-                      onOpenSettings: () =>
-                          _pushPage(const AiAssistantSettingsHub()),
-                      onOpenSystemMessages: () => _selectEntry(
-                        kAssistantEntries
-                            .firstWhere((e) => e.title == '小助手'),
+                // 看见的反而是它的右侧）。入场动效（第 8 轮）：渐显 + 自底部
+                // 上移——套在 RepaintBoundary **外**，只动合成参数不重录光栅，
+                // 保有第 7 轮「拖动全程侧栏零重绘」的成果；上移按 t 二次缓动
+                // （前快后缓的落定感），位移期顶部缝隙由下面同色底衬垫住。
+                Positioned.fill(
+                  child: ColoredBox(color: scheme.surface),
+                ),
+                AnimatedBuilder(
+                  animation: _ctrl,
+                  builder: (context, child) {
+                    final t = _ctrl.value;
+                    final rise = (1 - t) * (1 - t) * _sidebarRise;
+                    return Opacity(
+                      opacity: (0.2 + 0.8 * t).clamp(0.0, 1.0),
+                      child: Transform.translate(
+                        offset: Offset(0, rise),
+                        child: child,
                       ),
-                      recentRefresh: _recentRefresh,
-                      bottomReserve: reserve,
+                    );
+                  },
+                  child: RepaintBoundary(
+                    child: SizedBox(
+                      width: sbWidth,
+                      height: constraints.maxHeight,
+                      child: AiAssistantSidebar(
+                        activeTitle: kAssistantEntries[_activeIndex].title,
+                        onSelectEntry: _selectEntry,
+                        onBackToMain: () =>
+                            _selectEntry(kAssistantEntries.first),
+                        onOpenSettings: () =>
+                            _pushPage(const AiAssistantSettingsHub()),
+                        onOpenSystemMessages: () => _selectEntry(
+                          kAssistantEntries
+                              .firstWhere((e) => e.title == '小助手'),
+                        ),
+                        recentRefresh: _recentRefresh,
+                        bottomReserve: reserve,
+                      ),
                     ),
                   ),
                 ),
