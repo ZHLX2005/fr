@@ -95,6 +95,10 @@ fr 是 APK 直分发，Play 动态特性模块（机制 C）没有安装通道�
 - 仓库里现成的 `build/app/outputs/flutter-apk/app-debug.apk` 是 **250MB 的 debug 多架构胖包**，
   不能当基线（debug 不 minify，且含全部 ABI）。
 - Dart 侧 2804 行在 `libapp.so` 里是整程序编译，**单独摘掉 appgate 的 Dart 代码省多少同样未知**（同 E1）。
+- **外部锚点（2026-12 调研，附录有出处）**：3000 行量级的 Dart UI + 无第三方依赖的 Kotlin 对 APK 的边际
+  贡献大约 **1MB 量级**（Dart AOT 树摇后只计可达代码；Shorebird 数据表给出"整 App 的 Dart 编译产物与
+  一个完整 patch 同量级"的参照）；**体积大头是 Flutter 引擎（arm64 10.79MB 未压缩 / 5.06MB 压缩），
+  与是否拆分无关**。E1 的官方测量工具是 `flutter build apk --analyze-size`。
 
 ---
 
@@ -108,6 +112,7 @@ fr 是 APK 直分发，Play 动态特性模块（机制 C）没有安装通道�
 | D. DexClassLoader 动态加载 dex | 部分 | ✓ | ✗ VpnService 必须在宿主 manifest；Dart UI 装不进 | 否 | 高（Android 14+ 只读限制、Play 政策） |
 | E. WebView 小程序插件 | ✓（仅 UI） | ✓（仅 UI） | ✗ 核心是原生 VPN | 否 | 中（UI 全重写） |
 | F. Shorebird 代码推送 | ✗ 整包补丁粒度 | ✗ | — | 否 | 中 |
+| G. Dart 解释器插件（dart_eval / flutter_eval 1.0 stable） | ✓（仅 UI/逻辑） | ✓（仅 UI/逻辑） | ✗ 核心是原生 VPN | 否 | 中高（性能与 API 覆盖） |
 
 ### 逐条说明
 
@@ -127,9 +132,15 @@ fr 是 APK 直分发，Play 动态特性模块（机制 C）没有安装通道�
 
 **C** —— fr 是 GitHub CI 出 APK 直分发，没有 Play 商店，动态特性模块拿不到安装通道。
 
-**D** —— 两个硬伤：(1) `VpnService` 必须在**宿主包**的 manifest 里声明并以宿主包名运行，
-动态加载的 dex 补不出 manifest 组件；(2) 就算原生部分能加载，**Dart UI 装不进来**，
-插件页仍然只能显示原生界面或 WebView。
+**D** —— 三个硬伤：(1) `VpnService` 必须在**宿主包**的 manifest 里声明并以宿主包名运行
+（AOSP `Vpn.java` 在安装时按包名解析组件，下载的 dex 提供不了——附录有一手源码出处）；
+(2) 就算原生部分能加载，**Dart UI 装不进来**，插件页仍然只能显示原生界面或 WebView；
+(3) 工程代价持续上涨：Android 14 要求加载前只读，Android 17 连 `System.load` 的原生库也要只读。
+
+**G（解释器插件）** —— 2026-11 dart_eval / flutter_eval 到 1.0 stable，可以下载 Dart 字节码在 App 内
+解释执行并渲染 widget，是"纯 UI 插件"唯一活着的运行时路线（Play 的解释器例外条款覆盖形态）。
+但性能与 Flutter API 覆盖是硬代价；对 appgate（native 核心）不适用，对 nxkv 这类整包面板
+也不现实。留给未来"轻量纯 UI 小插件"场景备查。
 
 **E** —— 只解决 UI；appgate 的核心是原生 VPN，套不进纯 WebView 插件。
 
@@ -300,7 +311,11 @@ B 方案的契约是**跨进程**的（Provider/Intent/广播）。**两者不�
    是进程内的；跨进程后 fr 只能观察，不能保证。需要在 docs 里重新定义。
 4. **发版与 CI**：插件仓库需要自己的 CI（可复用 fr 的 `gh-action` 模板与签名密钥）。
 5. **ROM 差异**：未知来源安装、各厂商安装器行为需要真机回归（本环境无设备）。
-6. **纯 Dart 插件（如 nxkv 面板）没有运行时装卸路径**：它要么也做成独立应用，要么继续编在 fr 里。
+6. **开发者验证强制化（2026-12 已生效中的新风险）**：Android 的开发者验证 2026-09-30 起在
+   巴西/印尼/新加坡/泰国强制，**2027-01 全球推开**——未完成验证的开发者，其 APK（包括运行时经
+   `PackageInstaller` 装的插件 APK）默认装不上，只留"advanced flow"多步确认。这同时影响 fr 自身的
+   APK 分发和插件安装链路，E3 实验必须带上这一项。
+7. **纯 Dart 插件（如 nxkv 面板）没有运行时装卸路径**：它要么也做成独立应用，要么继续编在 fr 里。
    但 nxkv 做成独立应用有一个**已核实的硬前置**：`NxKvApi` 走的是 mnws 桥——应用标识（`nx-kv`）、
    **设备令牌（`MnWsEndpoint` 的 grant）、桥基址全由 fr 持有**（`lib/api/mnws/nxkv/nxkv_api.dart` 头注释明说
    "包刻意不知道这些，所以这段必须留在宿主侧"）。独立应用拿不到 fr 的令牌，需要 nx-kv 侧提供
@@ -344,9 +359,30 @@ B 方案的契约是**跨进程**的（Provider/Intent/广播）。**两者不�
 
 ---
 
-## 附：平台机制出处
+## 附：平台机制出处（2026-12-08 调研）
 
-平台机制（DexClassLoader 限制、Play Feature Delivery / SplitInstallManager 对 Play 商店的依赖、
-Shorebird 分发粒度、VpnService 归属）的官方出处调研在进行中，结果回填本节。
-在出处回填前：正文已按"仓库证据 / 平台常识 / ❓ 待验证"三级标注确定性，
-其中标 ❓ 的（§2.5 体积、E2/E3 真机行为）是拍板前必须补的。
+检索说明：Google 域（developer.android.com 等）在本网络不可直连，结论来自搜索摘要 + 二级来源交叉验证；
+docs.flutter.dev / docs.shorebird.dev / pub.dev / AOSP GitHub 源码为直接抓取原文。
+
+| 正文论断 | 出处 | 置信度 |
+|---|---|---|
+| Dart AOT 无运行时加载官方机制（实验性 dynamic loading 1.7.8 已移除） | docs.flutter.dev FAQ + changelog-1.7.8 | 高（一手） |
+| Android 14（targetSdk 34+）DCL 文件加载前必须只读，否则 SecurityException；15/16 无新增 | developer.android.com behavior-changes-14/16 + termux#16255 实证 | 高 |
+| Android 17（API 37，2026-06）DCL 扩展到原生库（`System.load` 的 .so 也要只读） | android-developers.googleblog.com 2026-06 + flutter/flutter#184861 | 高 |
+| Play 政策禁止非 Play 源下载可执行代码（JS in webview 例外） | support.google.com Device and Network Abuse + developer.android.com dynamic-code-loading | 高 |
+| **VpnService 必须在持有它的 App 的 manifest 安装时声明**——AOSP `Vpn.java` 用 `setClassName(mPackage, config.user)` 解析并校验服务权限，下载的 dex 提供不了组件 | aosp-mirror `services/core/.../connectivity/Vpn.java`（main 分支，直接抓取） | 高（一手源码） |
+| **`BIND_VPN_SERVICE` 是 signature 级权限**——第三方宿主无法 start/bind 别的 App 的 VpnService | aosp-mirror frameworks/base core/res/AndroidManifest.xml（直接验证） | 高（一手源码） |
+| SplitInstallManager 下载安装由 Play Store 完成；无 Play 设备报 `-2 MODULE_UNAVAILABLE` | developer.android.com SplitInstallManager API + SO 66503275 | 高 |
+| Flutter deferred components 绑 Play：`FlutterPlayStoreSplitApplication` + `flutter build appbundle` 单 AAB | docs.flutter.dev/perf/deferred-components（原文抓取） | 高（一手） |
+| 自托管 split 安装无官方支持；社区方案 LocallyDynamic 仓库已 404（弃维护） | github.com/tylerbwong/locallydynamic 实测 404 | 高 |
+| Shorebird 支持侧载 APK（FAQ 原文）；patch 粒度 = 整个 App 的 Dart，**不能增删 native 插件** | docs.shorebird.dev/code-push/faq/（原文抓取） | 高（一手） |
+| Privacy Sandbox / SDK Runtime 已于 2025-10 弃用，不是插件出路 | privacysandbox.google.com/sdk-runtime + Proton 报道 | 高 |
+| **纯 UI 插件的新候选：dart_eval / flutter_eval 1.0.1**（2026-11-30 stable，下载 Dart 字节码解释执行 + 渲染 widget，属 Play 解释器例外覆盖形态；性能与 API 覆盖是代价） | pub.dev/packages/dart_eval、flutter_eval | 中高 |
+| **开发者验证强制化**：2026-09-30 巴西/印尼/新加坡/泰国强制，2027-01 全球——未验证开发者的 APK 默认装不上（留 advanced flow 多步确认）；**PackageInstaller 装插件 APK 同受影响** | developer.android.com/developer-verification + Ars Technica 2026-11 | 高 |
+| Flutter 引擎体积锚点：Android arm64 10.79MB 未压缩 / 5.06MB 压缩；`--analyze-size` 是官方增量测量工具 | docs.shorebird.dev FAQ 数据表 + docs.flutter.dev/perf/app-size | 高（一手） |
+
+对正文的两点强化：① §5.2 "`start/stop` 不进契约"现在有了**平台级**而非仅 UX 层面的依据——
+`BIND_VPN_SERVICE` 为 signature 级，fr 从进程上就驱动不了插件的 VpnService（插件只能驱动自己的）；
+技术上存在"绑定插件导出的**非 VpnService** AIDL 控制服务"来遥控启停的形态，但首次 VPN 授权
+仍必须由插件 Activity 完成，且会把信任面扩大到可远程唤起 VPN——契约保持做薄，此形态列为备选不采纳。
+② 机制 D 的否决再加一条：Android 17 起 DCL 连原生库也要只读化，下载式加载插件的工程代价继续上涨。
