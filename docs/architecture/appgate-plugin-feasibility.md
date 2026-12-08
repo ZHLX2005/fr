@@ -330,7 +330,7 @@ B 方案的契约是**跨进程**的（Provider/Intent/广播）。**两者不�
 |---|---|---|
 | **E1** | release 构建两次（带 appgate+BC / 不带），量 APK 与 `libapp.so` 差值；顺带跑 `gradlew :app:dependencies --configuration releaseRuntimeClasspath` 查 bouncycastle 传递依赖 | 把 §2.5 的体积估算变成数字（**这是 §10 Q1 的前置条件**），并补上 §2.3 依赖树这块证据缺口 |
 | **E2** | 最小插件骨架 spike：独立 APK（VpnService + 自述 Provider）↔ fr 探测 + 打开 + status | 验证跨进程握手、包可见性、签名校验在真机可行 |
-| **E3** | fr 走 `PackageInstaller` 安装未知来源 APK 在各 ROM 的行为 | 插件页安装路径的可用性（fr 有权限、有依赖，但无现成流程代码） |
+| **E3** | fr 走 `PackageInstaller` 安装未知来源 APK 在各 ROM 的行为；**必含"开发者验证"影响面**（2026-09 起四国强制、2027-01 全球，见 §8.6） | 插件页安装路径的可用性（fr 有权限、有依赖，但无现成流程代码） |
 
 已关闭：~~E4~~（`QUERY_ALL_PACKAGES` 其它依赖——已核，见 §2.3，无遗留疑点）。
 
