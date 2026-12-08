@@ -134,6 +134,14 @@ class _HomePageState extends State<HomePage>
   /// 甩动判定速度（dp/s）：松手速度超过它按甩动方向开合，否则按位置过半。
   static const double _flingVelocity = 500;
 
+  /// 收起态从左缘拖出侧边栏的边缘条宽度（dp）。
+  ///
+  /// 只在这个窄条上注册「右滑拉出」手势，而不是整页——整页横拖会和页面内
+  /// 的横滑内容（pi 列表 Dismissible、Format 胶囊条、竖列表的斜滑）在
+  /// 手势竞技场里互抢，抢到一半易主时页面横向跳一下再弹回（反馈第 3 轮
+  /// 的「抖动」即此成因之一）。
+  static const double _edgeDragZoneWidth = 24;
+
   late final AnimationController _ctrl = AnimationController(
     vsync: this,
     duration: _animDuration,
@@ -166,7 +174,11 @@ class _HomePageState extends State<HomePage>
       math.min(MediaQuery.sizeOf(context).width * 0.86, 420.0);
 
   void _setOpen(bool open) {
-    if (_open == open) return;
+    if (_open == open) {
+      // 已在目标态但拖动中途松手没过阈值：把进度补间回当前态。
+      _ctrl.animateTo(open ? 1 : 0, duration: _animDuration, curve: _animCurve);
+      return;
+    }
     setState(() => _open = open);
     if (open) {
       _ctrl.forward();
@@ -218,29 +230,17 @@ class _HomePageState extends State<HomePage>
 
     return Scaffold(
       backgroundColor: scheme.surface,
-      body: GestureDetector(
-        behavior: HitTestBehavior.translucent,
-        // 拖动跟手（第 2 轮反馈更正方向）：主页面**右滑**拉出侧边栏，
-        // 展开时**左滑**推回；进度实时跟随手指，松手按速度/位置归位。
-        onHorizontalDragStart: (_) {
-          _ctrl.stop();
-          _dragStartT = _ctrl.value;
-        },
-        onHorizontalDragUpdate: (details) {
-          final dx = details.primaryDelta ?? 0;
-          _ctrl.value =
-              (_dragStartT + dx / _sidebarWidth(context)).clamp(0.0, 1.0);
-        },
-        onHorizontalDragEnd: (details) {
-          final v = details.primaryVelocity ?? 0;
-          final bool open;
-          if (v.abs() > _flingVelocity) {
-            open = v > 0; // 快速右滑 → 展开，快速左滑 → 收起
-          } else {
-            open = _ctrl.value > 0.5;
-          }
-          _setOpen(open);
-        },
+      // 收起态左缘窄条手势：右滑拉出侧边栏（只占 24dp，不与页面内容抢手势）。
+      // 展开态的「左滑推回」在主页面包装层（_buildMain 的手势）。
+      body: _EdgeDragZone(
+        enabled: !_open,
+        edgeWidth: _edgeDragZoneWidth,
+        sidebarWidth: () => _sidebarWidth(context),
+        controller: _ctrl,
+        dragStartT: () => _dragStartT,
+        setDragStartT: (v) => _dragStartT = v,
+        flingVelocity: _flingVelocity,
+        onSettle: _setOpen,
         child: LayoutBuilder(
           builder: (context, constraints) {
             final sbWidth = math.min(constraints.maxWidth * 0.86, 420.0);
@@ -250,7 +250,10 @@ class _HomePageState extends State<HomePage>
                 AnimatedBuilder(
                   animation: _ctrl,
                   builder: (context, child) {
-                    final t = _animCurve.transform(_ctrl.value);
+                    // 拖动段用裸 value（1:1 跟手指，不套曲线——套了曲线
+                    // 页面会比手指「抢跑」，观感即抖动；曲线只用于
+                    // animateTo 的补间，由 _settleCurve 驱动）。
+                    final t = _ctrl.value;
                     return Transform.translate(
                       offset: Offset(-sbWidth * (1 - t), 0),
                       child: child,
@@ -280,7 +283,8 @@ class _HomePageState extends State<HomePage>
                 AnimatedBuilder(
                   animation: _ctrl,
                   builder: (context, child) {
-                    final t = _animCurve.transform(_ctrl.value);
+                    // 同上：拖动段裸 value 1:1 跟手，不套曲线。
+                    final t = _ctrl.value;
                     final radius = BorderRadius.horizontal(
                       left: Radius.circular(AppRadius.xxl * t),
                     );
@@ -312,10 +316,38 @@ class _HomePageState extends State<HomePage>
                     );
                   },
                   child: GestureDetector(
-                    behavior: _open
-                        ? HitTestBehavior.opaque
-                        : HitTestBehavior.translucent,
+                    // 展开态：可见的右侧窄条上点一下 / 左滑推回侧边栏。
+                    // 收起态两个回调都为 null——不注册手势，不与页面内容
+                    // （Dismissible / 胶囊条 / 斜滑）抢竞技场。
+                    behavior:
+                        _open ? HitTestBehavior.opaque : HitTestBehavior.translucent,
                     onTap: _open ? () => _setOpen(false) : null,
+                    onHorizontalDragStart: _open
+                        ? (_) {
+                            _ctrl.stop();
+                            _dragStartT = _ctrl.value;
+                          }
+                        : null,
+                    onHorizontalDragUpdate: _open
+                        ? (details) {
+                            final dx = details.primaryDelta ?? 0;
+                            _ctrl.value = (_dragStartT +
+                                    dx / _sidebarWidth(context))
+                                .clamp(0.0, 1.0);
+                          }
+                        : null,
+                    onHorizontalDragEnd: _open
+                        ? (details) {
+                            final v = details.primaryVelocity ?? 0;
+                            final bool open;
+                            if (v.abs() > _flingVelocity) {
+                              open = v > 0;
+                            } else {
+                              open = _ctrl.value > 0.5;
+                            }
+                            _setOpen(open);
+                          }
+                        : null,
                     child: _buildMain(context, reserve),
                   ),
                 ),
@@ -421,6 +453,86 @@ class _HomePageState extends State<HomePage>
       message: '确定要清空全部系统消息吗？此操作不可撤销。',
       confirmLabel: '清空',
       onConfirm: controller.clear,
+    );
+  }
+
+  /// 测试钩子：直接驱动动画进度（裸 value），验证拖动中间态渲染。
+  @visibleForTesting
+  void testSetControllerValue(double v) => _ctrl.value = v;
+
+  /// 测试钩子：按补间动画展开到全开。
+  @visibleForTesting
+  Future<void> testAnimateOpen() async {
+    setState(() => _open = true);
+    await _ctrl.forward();
+  }
+}
+
+/// 左缘窄条拖出手势层（收起态专用）。
+///
+/// 只在屏幕最左 [edgeWidth] 内注册横拖——整页横拖会和页面内的横滑内容
+/// （pi 列表 Dismissible、Format 胶囊条、竖列表斜滑）在手势竞技场互抢，
+/// 抢到一半易主时页面横向跳一下再弹回（反馈第 3 轮的「抖动」成因）。
+/// 拖动进度写进 [controller]（裸 value 1:1 跟手），松手按甩动速度或
+/// 位置过半回调 [onSettle] 归位。
+class _EdgeDragZone extends StatelessWidget {
+  final bool enabled;
+  final double edgeWidth;
+  final double Function() sidebarWidth;
+  final AnimationController controller;
+  final double Function() dragStartT;
+  final ValueChanged<double> setDragStartT;
+  final double flingVelocity;
+  final ValueChanged<bool> onSettle;
+  final Widget child;
+
+  const _EdgeDragZone({
+    required this.enabled,
+    required this.edgeWidth,
+    required this.sidebarWidth,
+    required this.controller,
+    required this.dragStartT,
+    required this.setDragStartT,
+    required this.flingVelocity,
+    required this.onSettle,
+    required this.child,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Stack(
+      children: [
+        child,
+        if (enabled)
+          Positioned(
+            left: 0,
+            top: 0,
+            bottom: 0,
+            width: edgeWidth,
+            child: GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onHorizontalDragStart: (_) {
+                controller.stop();
+                setDragStartT(controller.value);
+              },
+              onHorizontalDragUpdate: (details) {
+                final dx = details.primaryDelta ?? 0;
+                controller.value =
+                    (dragStartT() + dx / sidebarWidth()).clamp(0.0, 1.0);
+              },
+              onHorizontalDragEnd: (details) {
+                final v = details.primaryVelocity ?? 0;
+                final bool open;
+                if (v.abs() > flingVelocity) {
+                  open = v > 0;
+                } else {
+                  open = controller.value > 0.5;
+                }
+                onSettle(open);
+              },
+            ),
+          ),
+      ],
     );
   }
 }
