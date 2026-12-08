@@ -12,12 +12,13 @@ import 'package:xiaodouzi_fr/lab/demos/appgate/appgate_models.dart';
 import 'package:xiaodouzi_fr/lab/demos/appgate/appgate_plain_tab.dart';
 
 CaptureRecord _rec({
+  int id = 1,
   String protocol = 'HTTPS',
   String summary = 'HTTP RESP 200 https://api.example.com/v1/data',
   String plaintext = '',
   String rawHex = '',
 }) => CaptureRecord(
-  id: 1,
+  id: id,
   tsMillis: 1765149600000,
   protocol: protocol,
   srcIp: 'local',
@@ -212,6 +213,59 @@ void main() {
       expect(find.text('暂无明文记录'), findsOneWidget);
       expect(find.textContaining('HTTPS 解密'), findsOneWidget);
       expect(find.textContaining('Root CA'), findsOneWidget);
+    });
+
+    testWidgets('不同 id 的明文记录不互吞（id 碰撞丢行回归）', (tester) async {
+      final controller = StreamController<CaptureRecord>();
+      addTearDown(controller.close);
+      await tester.pumpWidget(
+        MaterialApp(
+          debugShowCheckedModeBanner: false,
+          home: Scaffold(
+            body: AppGatePlainTab(captureStream: controller.stream),
+          ),
+        ),
+      );
+      // Kotlin AppGateBus.emit 已把同毫秒事件重编为唯一 id；Dart 侧按 id 去重
+      // 只应吞掉「同一记录」（缓存补拉与流事件重复），不同 id 必须都显示。
+      controller.add(
+        _rec(
+          id: 100,
+          summary: 'HTTP REQ GET https://a.example.com/one',
+          plaintext: 'GET /one HTTP/1.1\nhost: a\n\n{"which":1}',
+        ),
+      );
+      controller.add(
+        _rec(
+          id: 101,
+          summary: 'HTTP REQ GET https://a.example.com/two',
+          plaintext: 'GET /two HTTP/1.1\nhost: a\n\n{"which":2}',
+        ),
+      );
+      await tester.pump();
+
+      expect(find.textContaining('GET /one HTTP/1.1'), findsOneWidget);
+      expect(find.textContaining('GET /two HTTP/1.1'), findsOneWidget);
+    });
+
+    testWidgets('有记录但过滤无匹配：说无匹配而非排查指引', (tester) async {
+      final controller = StreamController<CaptureRecord>();
+      addTearDown(controller.close);
+      await tester.pumpWidget(
+        MaterialApp(
+          debugShowCheckedModeBanner: false,
+          home: Scaffold(
+            body: AppGatePlainTab(captureStream: controller.stream),
+          ),
+        ),
+      );
+      controller.add(_rec(plaintext: _plainBody));
+      await tester.pump();
+      await tester.enterText(find.byType(TextField), 'zzz-不存在');
+      await tester.pump();
+
+      expect(find.textContaining('没有匹配'), findsOneWidget);
+      expect(find.text('暂无明文记录'), findsNothing);
     });
   });
 }

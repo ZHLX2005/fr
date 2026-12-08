@@ -95,7 +95,7 @@ class _AppGatePlainTabState extends State<AppGatePlainTab> {
         _buildToolbar(context),
         Divider(height: 1, color: c.scheme.outlineVariant),
         Expanded(
-          child: _records.isEmpty
+          child: _visible.isEmpty
               ? _buildEmpty(context)
               : ListView.separated(
                   itemCount: _visible.length,
@@ -145,9 +145,17 @@ class _AppGatePlainTabState extends State<AppGatePlainTab> {
     );
   }
 
-  /// 空态：解释「为什么看不到明文」，给可执行的排查步骤。
+  /// 空态：无记录时给「为什么没有明文」排查指引；有记录但过滤无匹配时只说无匹配。
   Widget _buildEmpty(BuildContext context) {
     final c = context.colors;
+    if (_records.isNotEmpty) {
+      return Center(
+        child: Text(
+          '没有匹配「$_filter」的明文记录',
+          style: TextStyle(color: c.textMuted, fontSize: 13),
+        ),
+      );
+    }
     final plain = appGatePlainColor(context);
     return Center(
       child: Padding(

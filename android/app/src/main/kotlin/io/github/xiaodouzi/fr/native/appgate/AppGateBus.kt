@@ -126,12 +126,17 @@ object AppGateBus {
     @Synchronized
     fun emit(event: CaptureEvent) {
         seq++
+        // id 唯一化（反馈第 4 轮评审）：调用方传的 id 是 System.currentTimeMillis()，
+        // 并发突发时同毫秒两条记录会碰撞，明文 tab 的按 id 去重会静默丢行。
+        // 用进程内单调 seq 重编：tsMillis × 1000 + seq 低位，Long 容量足够，
+        // 且 < 2^53 可被 Flutter StandardMessageCodec 的 double 精确表示。
+        val unique = event.copy(id = event.tsMillis * 1000 + seq % 1000)
         packetsCaptured++
         bytesTotal += event.bytes
         if (event.blocked) packetsBlocked++
-        _recent.addLast(event)
+        _recent.addLast(unique)
         while (_recent.size > MAX_CAPTURES) _recent.removeFirst()
-        listeners.forEach { runCatching { it(event) } }
+        listeners.forEach { runCatching { it(unique) } }
     }
 
     fun onCapture(listener: (CaptureEvent) -> Unit) {
