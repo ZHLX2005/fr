@@ -135,16 +135,6 @@ class _HomePageState extends State<HomePage>
   /// 甩动判定速度（dp/s）：松手速度超过它按甩动方向开合，否则按位置过半。
   static const double _flingVelocity = 500;
 
-  /// 收起态允许起手「右滑拉出」的最左区域：屏幕左 20% 与 64dp 取大。
-  ///
-  /// 为什么不是 24dp 窄条：① Android 手势导航的系统返回手势正好占最左约
-  /// 24dp，从那里起手会被系统抢走；② 贴边起手本身就很难触发（反馈第 4 轮
-  /// 「必须点击才能出现侧边栏」）。为什么不是整页：整页横拖会和页面内横滑
-  /// 内容抢手势竞技场（反馈第 3 轮的抖动成因）。区域之外 + 反方向一律不接管
-  /// 手势，见 [_ShellDragGestureRecognizer]。
-  static const double _edgeZoneRatio = 0.2;
-  static const double _edgeZoneMinWidth = 64;
-
   late final AnimationController _ctrl = AnimationController(
     vsync: this,
     duration: _animDuration,
@@ -167,9 +157,6 @@ class _HomePageState extends State<HomePage>
   double _dragStartT = 0;
   double _dragStartX = 0;
 
-  /// 外壳根节点 key：把指针全局坐标换算成外壳内局部坐标（算左缘起手区）。
-  final GlobalKey _shellKey = GlobalKey();
-
   /// 各助手内嵌页（构建一次复用；IndexedStack 按位置匹配保状态）。
   late final List<Widget> _entryPages = [
     for (final e in kAssistantEntries) _safeEntryPage(e),
@@ -184,22 +171,6 @@ class _HomePageState extends State<HomePage>
 
   double _sidebarWidth(BuildContext context) =>
       math.min(MediaQuery.sizeOf(context).width * 0.86, 420.0);
-
-  /// 左缘起手区宽度（收起态右滑拉出的合法起点范围）。
-  double _edgeZoneWidth() {
-    final width =
-        _shellKey.currentContext?.size?.width ?? MediaQuery.sizeOf(context).width;
-    return math.max(_edgeZoneMinWidth, width * _edgeZoneRatio);
-  }
-
-  /// 起点闸门：收起态只放行左缘起手区（其余位置**不进竞技场**，页面内容
-  /// 自己的手势零竞争）；展开态整屏可起手（左滑推回）。
-  bool _allowDragStart(Offset globalPosition) {
-    if (_open) return true;
-    final box = _shellKey.currentContext?.findRenderObject() as RenderBox?;
-    if (box == null || !box.hasSize) return false;
-    return box.globalToLocal(globalPosition).dx <= _edgeZoneWidth();
-  }
 
   /// 方向闸门：收起态只认右滑（+1），展开态只认左滑（-1）。
   double _dragDirection() => _open ? -1 : 1;
@@ -296,16 +267,15 @@ class _HomePageState extends State<HomePage>
     return Scaffold(
       backgroundColor: scheme.surface,
       // 侧滑手势挂在整个外壳上（父级 translucent：子内容照常命中、点击不被挡）。
-      // 收起态 = 左缘起手区的右滑拉出；展开态 = 任意位置左滑推回。
+      // 主页面**任意位置右滑**拉出侧边栏（与展开态任意位置左滑推回对称，
+      // 反馈第 5 轮）；方向/横向占优由识别器把关，不抢页面内容自己的手势。
       body: RawGestureDetector(
-        key: _shellKey,
         behavior: HitTestBehavior.translucent,
         gestures: {
           _ShellDragGestureRecognizer:
               GestureRecognizerFactoryWithHandlers<_ShellDragGestureRecognizer>(
             () => _ShellDragGestureRecognizer(
               debugOwner: this,
-              allowStart: _allowDragStart,
               direction: _dragDirection,
             ),
             (instance) {
@@ -524,23 +494,24 @@ class _HomePageState extends State<HomePage>
   }
 }
 
-/// 外壳侧滑手势识别器：收起态右滑拉出侧边栏、展开态左滑推回。
+/// 外壳侧滑手势识别器：主页面右滑拉出侧边栏、展开态左滑推回。
 ///
-/// 两个闸门让它「只在该认的时候认」，其余时候完全不进手势竞技场——反馈第 3 轮
-/// 的抖动成因之一就是整页横拖与页面内容互抢、抢到一半易主时页面横跳：
+/// 两个闸门让它「只在该认的时候认」，不抢页面内容自己的手势（反馈第 3 轮
+/// 抖动成因之一是整页横拖与页面内容互抢、抢到一半易主时页面横跳）：
 ///
-/// 1. **起点闸门**：[allowStart] 返回 false 的按下点直接不接管（连
-///    `addAllowedPointer` 都不调），页面内容自己的识别器照常工作，零竞争。
-///    收起态只放行左缘起手区（同时避开 Android 系统返回手势占的最左 24dp）。
-/// 2. **方向闸门**：只有净位移朝 [direction] 方向越过 touch slop 才认领；
-///    反方向（pi 列表 Dismissible 的左滑删除、胶囊条回滚）与竖向滚动一律不认，
-///    交给页面内容自己的识别器。
+/// 1. **方向闸门**：只有净位移朝 [direction] 方向越过 touch slop 才认领；
+///    反方向（pi 列表 Dismissible 的左滑删除、胶囊条回滚）一律不认。
+/// 2. **横向占优闸门**：累计横向位移必须压过累计纵向位移——斜滑 / 竖滑
+///    交给页面内容自己的滚动识别器，避免「只是想滚列表，页面却跟着横移」。
 ///
-/// 拖动进度由 [_HomePageState._onShellDragUpdate] 用「起手 x → 当前全局 x」的
+/// 起手位置不限（第 5 轮：主页面右滑要与侧边栏左滑对称，不能只在左缘生效）。
+/// 页面内真正的横向滚动内容（Format 胶囊条）与本识别器同时越过阈值时，
+/// 内层识别器先加入竞技场、先 resolve，稳赢——外壳不接管。
+///
+/// 拖动进度由 [_HomePageState._onShellDragUpdate] 用「按下 x → 当前全局 x」的
 /// 总位移驱动（裸 value 1:1 跟手，不用 primaryDelta 增量）。
 class _ShellDragGestureRecognizer extends HorizontalDragGestureRecognizer {
   _ShellDragGestureRecognizer({
-    required this.allowStart,
     required this.direction,
     super.debugOwner,
   }) {
@@ -548,16 +519,33 @@ class _ShellDragGestureRecognizer extends HorizontalDragGestureRecognizer {
     dragStartBehavior = DragStartBehavior.down;
   }
 
-  /// 起点闸门：返回 false 的按下点不接管。
-  final bool Function(Offset globalPosition) allowStart;
-
   /// 方向闸门：+1 = 只认右滑；-1 = 只认左滑。
   final double Function() direction;
 
+  /// 自己记账的累计横/纵向位移（判「横向是否压过纵向」）。
+  double _dx = 0;
+  double _dy = 0;
+  Offset? _lastPosition;
+
   @override
   void addAllowedPointer(PointerDownEvent event) {
-    if (!allowStart(event.position)) return;
+    _dx = 0;
+    _dy = 0;
+    _lastPosition = event.position;
     super.addAllowedPointer(event);
+  }
+
+  @override
+  void handleEvent(PointerEvent event) {
+    if (event is PointerMoveEvent) {
+      final last = _lastPosition;
+      if (last != null) {
+        _dx += event.position.dx - last.dx;
+        _dy += event.position.dy - last.dy;
+      }
+      _lastPosition = event.position;
+    }
+    super.handleEvent(event);
   }
 
   @override
@@ -567,7 +555,9 @@ class _ShellDragGestureRecognizer extends HorizontalDragGestureRecognizer {
   ) {
     final double slop = computeHitSlop(pointerDeviceKind, gestureSettings);
     final double moved = globalDistanceMoved;
-    return direction() > 0 ? moved > slop : moved < -slop;
+    if (direction() > 0 ? moved <= slop : moved >= -slop) return false;
+    // 横向必须压过纵向：斜滑 / 竖滑交给页面内容自己的识别器。
+    return _dx.abs() > _dy.abs();
   }
 }
 
