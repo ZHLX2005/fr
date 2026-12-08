@@ -124,10 +124,11 @@ class HomePage extends StatefulWidget {
   const HomePage({super.key});
 
   @override
-  State<HomePage> createState() => _HomePageState();
+  State<HomePage> createState() => HomePageState();
 }
 
-class _HomePageState extends State<HomePage>
+/// 公开状态类：测试钩子（@visibleForTesting）只有在类可见时才能被测试跨库触达。
+class HomePageState extends State<HomePage>
     with SingleTickerProviderStateMixin {
   static const Duration _animDuration = Duration(milliseconds: 320);
   static const Curve _animCurve = Curves.easeOutCubic;
@@ -293,19 +294,11 @@ class _HomePageState extends State<HomePage>
             final sbWidth = math.min(constraints.maxWidth * 0.86, 420.0);
             return Stack(
               children: [
-                // 侧边栏：从左侧滑入，停在主页面之下。
-                AnimatedBuilder(
-                  animation: _ctrl,
-                  builder: (context, child) {
-                    // 拖动段用裸 value（1:1 跟手指，不套曲线——套了曲线
-                    // 页面会比手指「抢跑」，观感即抖动；曲线只用于
-                    // animateTo 的补间，由 _settleCurve 驱动）。
-                    final t = _ctrl.value;
-                    return Transform.translate(
-                      offset: Offset(-sbWidth * (1 - t), 0),
-                      child: child,
-                    );
-                  },
+                // 侧边栏：固定铺在下层、不参与拖动（豆包式卡片堆叠——上层主卡
+                // 右滑时先露出它的**左缘**；此前它自己从左滑入，拖动前半段先
+                // 看见的反而是它的右侧）。RepaintBoundary 缓存光栅层：拖动全程
+                // 它的像素不变，零重绘（第 7 轮卡顿主因之一就是它每帧重绘）。
+                RepaintBoundary(
                   child: SizedBox(
                     width: sbWidth,
                     height: constraints.maxHeight,
@@ -325,12 +318,18 @@ class _HomePageState extends State<HomePage>
                     ),
                   ),
                 ),
-                // 主页面：展开时整页右移（不缩宽——缩宽会把内嵌对话挤爆溢出），
-                // 左侧圆角 + 向左投影，超出屏幕的部分由 Stack 裁掉（原型 overflow: hidden）。
+                // 主页面：上层卡片，展开时整页右移（不缩宽——缩宽会把内嵌对话
+                // 挤爆溢出），左侧圆角 + 向左投影，超出屏幕的部分由 Stack 裁掉。
+                // 投影参数固定（alpha/blur 不随 t 变）：逐帧重算 blur 是第 7 轮
+                // 卡顿的另一主因；可见性只在 t=0 边界翻转一次，无观感跳变。
+                // ClipRRect 内的 RepaintBoundary 让页面内容的光栅缓存住——
+                // 每帧只有圆角裁剪层和阴影重录，不再重录整页内容。
                 AnimatedBuilder(
                   animation: _ctrl,
                   builder: (context, child) {
-                    // 同上：拖动段裸 value 1:1 跟手，不套曲线。
+                    // 拖动段裸 value 1:1 跟手，不套曲线——套了曲线页面会比
+                    // 手指「抢跑」（第 3 轮抖动根因）；曲线只用于 animateTo
+                    // 的补间（由 _animCurve 驱动）。
                     final t = _ctrl.value;
                     final radius = BorderRadius.horizontal(
                       left: Radius.circular(AppRadius.xxl * t),
@@ -346,19 +345,22 @@ class _HomePageState extends State<HomePage>
                               : [
                                   BoxShadow(
                                     color: scheme.shadow
-                                        .withValues(alpha: 0.12 * t),
-                                    blurRadius: 28 * t,
-                                    offset: Offset(-8 * t, 0),
+                                        .withValues(alpha: 0.14),
+                                    blurRadius: 28,
+                                    offset: const Offset(-8, 0),
                                   ),
                                   BoxShadow(
                                     color: scheme.shadow
-                                        .withValues(alpha: 0.06 * t),
-                                    blurRadius: 8 * t,
-                                    offset: Offset(-2 * t, 0),
+                                        .withValues(alpha: 0.06),
+                                    blurRadius: 8,
+                                    offset: const Offset(-2, 0),
                                   ),
                                 ],
                         ),
-                        child: ClipRRect(borderRadius: radius, child: child),
+                        child: ClipRRect(
+                          borderRadius: radius,
+                          child: RepaintBoundary(child: child),
+                        ),
                       ),
                     );
                   },
@@ -508,7 +510,7 @@ class _HomePageState extends State<HomePage>
 /// 页面内真正的横向滚动内容（Format 胶囊条）与本识别器同时越过阈值时，
 /// 内层识别器先加入竞技场、先 resolve，稳赢——外壳不接管。
 ///
-/// 拖动进度由 [_HomePageState._onShellDragUpdate] 用「按下 x → 当前全局 x」的
+/// 拖动进度由 [HomePageState._onShellDragUpdate] 用「按下 x → 当前全局 x」的
 /// 总位移驱动（裸 value 1:1 跟手，不用 primaryDelta 增量）。
 class _ShellDragGestureRecognizer extends HorizontalDragGestureRecognizer {
   _ShellDragGestureRecognizer({
