@@ -97,7 +97,10 @@ void main() {
 
   test('P-2：PiComposer maxLines=null + ConstrainedBox.maxHeight=140',
       () async {
-    final src = File('lib/core/ai_chat/pi/pi_chat_ui.dart').readAsStringSync();
+    // 任务 #65：输入条实现收敛到全局 ChatComposer（lib/core/ui/ai_chat/chat/），
+    // PiComposer 只剩参数壳——不变式跟着实现走。
+    final src =
+        File('lib/core/ui/ai_chat/chat/chat_composer.dart').readAsStringSync();
     expect(src.contains('maxLines: null'), isTrue,
         reason: 'TextField 必须支持无限行（与外层 maxHeight 配合内滚）');
     expect(src.contains('maxHeight: 140'), isTrue,

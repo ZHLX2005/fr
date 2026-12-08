@@ -101,15 +101,18 @@ void main() {
   });
 
   test('P-2：输入区 maxHeight=140 + maxLines=null 仍在', () async {
-    final src = File('lib/core/ai_chat/pi/pi_chat_ui.dart').readAsStringSync();
+    // 任务 #65：输入条实现收敛到全局 ChatComposer（lib/core/ui/ai_chat/chat/），
+    // PiComposer 只剩参数壳——不变式（maxLines/maxHeight/无嵌套滚动）跟着实现走。
+    final src =
+        File('lib/core/ui/ai_chat/chat/chat_composer.dart').readAsStringSync();
     expect(src.contains('maxLines: null'), isTrue,
         reason: 'TextField 必须支持无限行');
     expect(src.contains('maxHeight: 140'), isTrue,
         reason: '输入框必须封顶');
-    // PiComposer 子树内（class PiComposer 行 120 起 → 下一个 class _*）
-    // 必须没有 SingleChildScrollView 包裹 TextField —— 这就是 P-2
+    // ChatComposer 子树内（class ChatComposer → 下一个 class）必须没有
+    // SingleChildScrollView 包裹 TextField —— 这就是 P-2
     // 注释漂移的实质：声称有但没写。
-    final composerStart = src.indexOf('class PiComposer');
+    final composerStart = src.indexOf('class ChatComposer');
     final afterComposer = src.substring(composerStart);
     final nextClass = afterComposer.indexOf('\nclass ');
     final composerScope = nextClass < 0
@@ -120,6 +123,6 @@ void main() {
       return !t.startsWith('//') && !t.startsWith('///') && !t.startsWith('*');
     }).join('\n');
     expect(liveComposer.contains('SingleChildScrollView'), isFalse,
-        reason: 'PiComposer 活跃代码里不能有 SingleChildScrollView 包裹 TextField');
+        reason: 'ChatComposer 活跃代码里不能有 SingleChildScrollView 包裹 TextField');
   });
 }

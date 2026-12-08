@@ -1,13 +1,15 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
+import '../../ui/ai_chat/chat/chat_composer.dart';
 import '../../ui/ai_chat/chat/main.dart';
 
 /// 自绘输入区：一体式胶囊（无 Material 的 OutlineInputBorder 方框感）。
 ///
-/// 设计要点：整个输入区是一个圆角容器，输入框与附件/发送按钮**内嵌**其中，
-/// 没有独立边框 —— 这是 ChatGPT/Claude 输入区不做成"表单框"的关键。
+/// 任务 #65 起只是全局 [ChatComposer] 的 pi 侧壳——行为（回车语义/IME 守卫/
+/// 附件长按拍照/停止键）与视觉（胶囊、36dp 圆钮）都收敛到聊天域组件里，
+/// 这里保留类与参数是为了 pi_chat_page 的调用点不动。
 class PiComposer extends StatelessWidget {
   final TextEditingController controller;
   final FocusNode? focusNode;
@@ -37,199 +39,18 @@ class PiComposer extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final t = Theme.of(context);
-    final cs = t.colorScheme;
-    final colors = PiChatColors.of(t);
-    final busy = sending || creating;
-
-    return Container(
-      decoration: BoxDecoration(
-        color: colors.composerSurface,
-        borderRadius: BorderRadius.circular(PiChatTokens.rLg),
-        border: Border.all(color: colors.bubbleBorder),
-      ),
-      padding: const EdgeInsets.fromLTRB(PiChatTokens.s2, PiChatTokens.s2,
-          PiChatTokens.s2, PiChatTokens.s2),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.end,
-        children: [
-          _ComposerIconButton(
-            icon: Icons.add_photo_alternate_outlined,
-            // 点击=相册；长按=相机（第 14 次复评：此前只有相册入口）
-            tooltip: '添加图片（长按拍照）',
-            onTap: busy ? null : onAttach,
-            onLongPress: busy ? null : onAttachCamera,
-          ),
-          Expanded(
-            child: ConstrainedBox(
-              // 单行时与按钮等高（垂直居中），多行时自增高。
-              // maxHeight=140：超长输入由 TextField 自身的 EditableText
-              // scrollController 在 140px 容器内做内滚（不再依赖外层
-              // SingleChildScrollView —— 第 17 次复评 P-2 自查：嵌套滚动
-              // 容易触发双滚动 bug；TextField 自带的滚动已足够）。
-              constraints: const BoxConstraints(
-                  minHeight: 36, maxHeight: 140),
-              child: Focus(
-                // ★ 回车的语义（重构时误删，复评 P1）：桌面/外接键盘
-                // Enter 发送、Shift+Enter 换行；软键盘仍是换行键。
-                onKeyEvent: (node, event) {
-                  if (event is KeyDownEvent &&
-                      event.logicalKey == LogicalKeyboardKey.enter &&
-                      !HardwareKeyboard.instance.isShiftPressed) {
-                    // ★ IME composing 守卫（第 14 次复评前置 5）：中文输入法
-                    // 组合期间按 Enter 是「确认候选词」，不是发送 —— 否则
-                    // 会把半成品拼音直发出去（中文 App 的真实受众）。
-                    if (controller.value.composing != TextRange.empty) {
-                      return KeyEventResult.ignored;
-                    }
-                    onSend?.call();
-                    return KeyEventResult.handled;
-                  }
-                  return KeyEventResult.ignored;
-                },
-                child: TextField(
-                controller: controller,
-                focusNode: focusNode,
-                // ★ 进页面即可打字（重构时误删，复评 P1）
-                autofocus: true,
-                // maxLines=null + ConstrainedBox(maxHeight:140)：TextField
-                // 自带 EditableText 内部 scrollController 在父层 maxHeight
-                // 内做内滚——无需外层 SingleChildScrollView。
-                maxLines: null,
-                minLines: 1,
-                keyboardType: TextInputType.multiline,
-                textInputAction: TextInputAction.newline,
-                onSubmitted: (_) => onSend?.call(),
-                onChanged: (_) {
-                  // 第 17 次复评 P-2：触顶震动条件改用「光标到首段 + 文本
-                  // 超过视高能装下的字符数」—— 用换行数近似（折行越多越
-                  // 可能顶到上限）+ 选中起始 < 30 表示用户主动回到顶部。
-                  if (controller.text.length > 200 &&
-                      controller.selection.baseOffset < 30) {
-                    HapticFeedback.selectionClick();
-                  }
-                },
-                cursorColor: cs.primary,
-                cursorRadius: const Radius.circular(2),
-                style: t.textTheme.bodyMedium?.copyWith(height: 1.45),
-                decoration: InputDecoration(
-                  isCollapsed: true,
-                  border: InputBorder.none,
-                  enabledBorder: InputBorder.none,
-                  focusedBorder: InputBorder.none,
-                  contentPadding: const EdgeInsets.symmetric(
-                      horizontal: PiChatTokens.s2, vertical: PiChatTokens.s2 + 1),
-                  hintText: '发消息…',
-                  hintStyle: t.textTheme.bodyMedium?.copyWith(
-                    color: colors.metaText.withValues(alpha: 0.7),
-                  ),
-                ),
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(width: PiChatTokens.s1),
-          _SendButton(
-            sending: sending,
-            creating: creating,
-            onSend: onSend,
-            onStop: onStop,
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// 输入区内的圆形按钮（比 IconButton 轻，无 ink 涟漪的方框感）。
-class _ComposerIconButton extends StatelessWidget {
-  final IconData icon;
-  final String tooltip;
-  final VoidCallback? onTap;
-  final VoidCallback? onLongPress;
-
-  const _ComposerIconButton({
-    required this.icon,
-    required this.tooltip,
-    this.onTap,
-    this.onLongPress,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final t = Theme.of(context);
-    return Tooltip(
-      message: tooltip,
-      child: InkWell(
-        onTap: onTap,
-        onLongPress: onLongPress,
-        borderRadius: BorderRadius.circular(PiChatTokens.rPill),
-        child: Padding(
-          padding: const EdgeInsets.all(PiChatTokens.s2),
-          child: Icon(
-            icon,
-            size: 20,
-            color: onTap == null
-                ? t.colorScheme.onSurface.withValues(alpha: 0.3)
-                : t.colorScheme.onSurface.withValues(alpha: 0.7),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// 发送/停止按钮：一次点击语义随状态切换。
-class _SendButton extends StatelessWidget {
-  final bool sending;
-  final bool creating;
-  final VoidCallback? onSend;
-  final VoidCallback? onStop;
-
-  const _SendButton({
-    required this.sending,
-    required this.creating,
-    this.onSend,
-    this.onStop,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final busy = sending || creating;
-    // 生成中 → 停止键（可点）；创建中 → 转圈（不可点）
-    final showStop = sending && onStop != null;
-    return AnimatedContainer(
-      duration: PiChatTokens.fast,
-      curve: PiChatTokens.ease,
-      width: 36,
-      height: 36,
-      decoration: BoxDecoration(
-        color: busy ? cs.onSurface.withValues(alpha: 0.08) : cs.primary,
-        shape: BoxShape.circle,
-      ),
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          onTap: showStop ? onStop : (busy ? null : onSend),
-          customBorder: const CircleBorder(),
-          child: Center(
-            child: showStop
-                ? Icon(Icons.stop_rounded, size: 20, color: cs.onSurface)
-                : busy
-                    ? SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: cs.onSurface.withValues(alpha: 0.5),
-                        ),
-                      )
-                    : Icon(Icons.arrow_upward_rounded,
-                        size: 20, color: cs.onPrimary),
-          ),
-        ),
-      ),
+    return ChatComposer(
+      controller: controller,
+      focusNode: focusNode,
+      hintText: '发消息…',
+      onSend: onSend,
+      onAttach: onAttach,
+      onAttachCamera: onAttachCamera,
+      onStop: onStop,
+      sending: sending,
+      busy: creating,
+      // ★ 进页面即可打字（重构时误删，复评 P1）
+      autofocus: true,
     );
   }
 }

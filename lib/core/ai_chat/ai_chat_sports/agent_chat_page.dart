@@ -8,6 +8,7 @@ import '../../../services/message_strategy/data/data.dart';
 import '../../../services/message_strategy/factory/factory.dart';
 import '../../ui/global/dialog/main.dart';
 import '../../ui/global/notification/main.dart';
+import '../../ui/ai_chat/chat/chat_composer.dart';
 import '../ai_chat_settings_page.dart';
 
 /// Agent 聊天页面 - 事件记录 Agent
@@ -294,71 +295,16 @@ class _AgentChatPageState extends State<AgentChatPage> {
   }
 
   Widget _buildInputArea() {
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surface,
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.05),
-            blurRadius: 10,
-            offset: const Offset(0, -2),
-          ),
-        ],
-      ),
+    // 全局 ChatComposer（任务 #65：与 pi 共用一体式胶囊输入条）——
+    // 不再自带底色带/投影，外壳画布直接透出来。
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
       child: SafeArea(
-        child: Row(
-          children: [
-            Expanded(
-              child: TextField(
-                controller: _inputController,
-                decoration: InputDecoration(
-                  hintText: '描述你的事件...',
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(24),
-                    borderSide: BorderSide.none,
-                  ),
-                  filled: true,
-                  // §0.1：输入框 fillColor 用 lerp 浅主题色
-                  fillColor: Color.lerp(
-                    Theme.of(context).colorScheme.surface,
-                    Theme.of(context).colorScheme.primaryContainer,
-                    0.2,
-                  ),
-                  contentPadding: const EdgeInsets.symmetric(
-                    horizontal: 20,
-                    vertical: 12,
-                  ),
-                ),
-                maxLines: 4,
-                minLines: 1,
-                textInputAction: TextInputAction.send,
-                onSubmitted: (value) => _handleSend(value),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Container(
-              decoration: BoxDecoration(
-                color: Theme.of(context).colorScheme.secondary,
-                shape: BoxShape.circle,
-              ),
-              child: IconButton(
-                onPressed: _isSending
-                    ? null
-                    : () => _handleSend(_inputController.text),
-                icon: _isSending
-                    ? const SizedBox(
-                        width: 20,
-                        height: 20,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: Colors.white,
-                        ),
-                      )
-                    : const Icon(Icons.send, color: Colors.white),
-              ),
-            ),
-          ],
+        child: ChatComposer(
+          controller: _inputController,
+          hintText: '描述你的事件...',
+          sending: _isSending,
+          onSend: () => _handleSend(_inputController.text),
         ),
       ),
     );
