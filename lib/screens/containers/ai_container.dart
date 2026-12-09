@@ -11,7 +11,6 @@ import '../../core/ai_chat/system_messages/system_events_controller.dart';
 import '../../core/ai_chat/system_messages/system_messages_panel.dart';
 import '../../core/ui/global/dialog/main.dart';
 import '../../core/ui/global/nav/main.dart';
-import '../../design_tokens/radius.dart';
 import 'ai_assistant_settings_hub.dart';
 import 'ai_assistant_sidebar.dart';
 
@@ -109,6 +108,28 @@ final List<AssistantEntry> kAssistantEntries = [
   ),
 ];
 
+/// 把 [key] 所在子树里每个 Scrollable 的惯性滚动就地停住。
+///
+/// `jumpTo(当前像素)` 走的是 `goIdle()` + 原像素写回：只取消滚动活动，不产生
+/// 位移、不触发重排。没有这一步时「甩完列表立刻横拖」列表会继续滑行，观感上
+/// 就是右侧没被冻结（反馈第 9 轮第 3 条）。
+///
+/// 顶层函数而不是私有方法：临时测试要拿真实列表的真实惯性滚来验证它。
+@visibleForTesting
+void stopScrollBallistics(GlobalKey key) {
+  final root = key.currentContext;
+  if (root == null) return;
+  void visit(Element e) {
+    if (e is StatefulElement && e.state is ScrollableState) {
+      final pos = (e.state as ScrollableState).position;
+      if (pos.hasPixels) pos.jumpTo(pos.pixels);
+    }
+    e.visitChildren(visit);
+  }
+
+  root.visitChildElements(visit);
+}
+
 /// 「AI 助手」外壳：左侧内嵌侧边栏 + 右侧主页面。
 ///
 /// 主页面 = 侧边栏选中的助手对应的页面（第 2 轮反馈更正）：
@@ -136,8 +157,16 @@ class HomePageState extends State<HomePage>
   /// 甩动判定速度（dp/s）：松手速度超过它按甩动方向开合，否则按位置过半。
   static const double _flingVelocity = 500;
 
-  /// 侧边栏入场自底部的总上移量（随进度 t 二次缓动消耗）。
-  static const double _sidebarRise = 36;
+  /// 侧边栏入场「向四周增大」的总收缩量（px，四边等距；随进度 t 二次缓动消耗）。
+  ///
+  /// 第 9 轮更正：上一轮是「自底部上移 36px」，方向不对且距离过大；现改为
+  /// 以中心为锚点四边等距向内收缩 12px，展开时向四周增大到位。
+  static const double _sidebarInset = 12;
+
+  /// 主页面卡片展开时的左侧圆角。拖到 50% 进度即达全量——滑动过程中圆角
+  /// 就要明显够大（反馈第 9 轮：此前 24·t 拖动中途只有十几 px，看不出卡片感）。
+  static const double _mainRadius = 32;
+  static const double _mainRadiusRamp = 2;
 
   late final AnimationController _ctrl = AnimationController(
     vsync: this,
@@ -146,6 +175,13 @@ class HomePageState extends State<HomePage>
 
   /// 整页 push 返回后 bump 一次，让侧边栏「最近」重拉。
   final ValueNotifier<int> _recentRefresh = ValueNotifier<int>(0);
+
+  /// 拖动期间为 true：冻结主页面——它仍横向跟手，但纵向滚动与内部手势锁住
+  /// （反馈第 9 轮第 3 条）。只在真实拖动段置位，程序化开合动画不冻结。
+  final ValueNotifier<bool> _frozen = ValueNotifier<bool>(false);
+
+  /// 主页面内容子树根：冻结时遍历其中的 Scrollable 停掉惯性滚动。
+  final GlobalKey _mainKey = GlobalKey();
 
   bool _open = false;
 
@@ -170,6 +206,7 @@ class HomePageState extends State<HomePage>
   void dispose() {
     _ctrl.dispose();
     _recentRefresh.dispose();
+    _frozen.dispose();
     super.dispose();
   }
 
@@ -188,6 +225,7 @@ class HomePageState extends State<HomePage>
   void _onShellDragStart(DragStartDetails details) {
     _ctrl.stop();
     _dragStartT = _ctrl.value;
+    _freezeMain();
   }
 
   void _onShellDragUpdate(DragUpdateDetails details) {
@@ -197,6 +235,7 @@ class HomePageState extends State<HomePage>
   }
 
   void _onShellDragEnd(DragEndDetails details) {
+    _unfreezeMain();
     final v = details.primaryVelocity ?? 0;
     final bool open;
     if (v.abs() > _flingVelocity) {
@@ -208,10 +247,19 @@ class HomePageState extends State<HomePage>
   }
 
   void _onShellDragCancel() {
+    _unfreezeMain();
     // 手势被页面内容抢走时的兜底：把进度补间回当前开合态。
     // 正常情况下我们只在越过阈值（已认领）后才动控制器，这里只是防御。
     _ctrl.animateTo(_open ? 1 : 0, duration: _animDuration, curve: _animCurve);
   }
+
+  /// 冻结主页面（拖动开始）：先停掉进行中的惯性滚动，再锁住内部手势。
+  void _freezeMain() {
+    stopScrollBallistics(_mainKey);
+    _frozen.value = true;
+  }
+
+  void _unfreezeMain() => _frozen.value = false;
 
   void _setOpen(bool open) {
     if (_open == open) {
@@ -298,11 +346,12 @@ class HomePageState extends State<HomePage>
             return Stack(
               children: [
                 // 侧边栏：固定铺在下层、不参与拖动（豆包式卡片堆叠——上层主卡
-                // 右滑时先露出它的**左缘**；此前它自己从左滑入，拖动前半段先
-                // 看见的反而是它的右侧）。入场动效（第 8 轮）：渐显 + 自底部
-                // 上移——套在 RepaintBoundary **外**，只动合成参数不重录光栅，
-                // 保有第 7 轮「拖动全程侧栏零重绘」的成果；上移按 t 二次缓动
-                // （前快后缓的落定感），位移期顶部缝隙由下面同色底衬垫住。
+                // 右滑时先露出它的**左缘**）。入场动效（第 9 轮更正）：渐显 +
+                // **向四周增大**——以中心为锚点、四边等距向内收缩 12px，展开时
+                // 向四周撑开到位；收缩量按 t 二次缓动消耗（前快后缓的落定感）。
+                // 动效套在 RepaintBoundary **外**，只动合成参数不重录光栅，保有
+                // 第 7 轮「拖动全程侧栏零重绘」的成果；四边露出的缝隙由下面同色
+                // 底衬垫住（侧栏底色与衬底同为 surface）。
                 Positioned.fill(
                   child: ColoredBox(color: scheme.surface),
                 ),
@@ -310,11 +359,17 @@ class HomePageState extends State<HomePage>
                   animation: _ctrl,
                   builder: (context, child) {
                     final t = _ctrl.value;
-                    final rise = (1 - t) * (1 - t) * _sidebarRise;
+                    final inset = (1 - t) * (1 - t) * _sidebarInset;
+                    final h = constraints.maxHeight;
+                    // 四边等距 ⇒ 横向/纵向缩放系数分别按各自尺寸折算。
+                    final sx = sbWidth > 0 ? 1 - 2 * inset / sbWidth : 1.0;
+                    final sy = h > 0 && h.isFinite ? 1 - 2 * inset / h : 1.0;
                     return Opacity(
                       opacity: (0.2 + 0.8 * t).clamp(0.0, 1.0),
-                      child: Transform.translate(
-                        offset: Offset(0, rise),
+                      child: Transform.scale(
+                        scaleX: sx,
+                        scaleY: sy,
+                        alignment: Alignment.center,
                         child: child,
                       ),
                     );
@@ -353,8 +408,13 @@ class HomePageState extends State<HomePage>
                     // 手指「抢跑」（第 3 轮抖动根因）；曲线只用于 animateTo
                     // 的补间（由 _animCurve 驱动）。
                     final t = _ctrl.value;
+                    // 圆角在 50% 进度就到位（不是线性跟到全开）：滑动途中
+                    // 卡片感要足够明显（反馈第 9 轮第 1 条）。
                     final radius = BorderRadius.horizontal(
-                      left: Radius.circular(AppRadius.xxl * t),
+                      left: Radius.circular(
+                        _mainRadius *
+                            (t * _mainRadiusRamp).clamp(0.0, 1.0),
+                      ),
                     );
                     return Transform.translate(
                       offset: Offset(sbWidth * t, 0),
@@ -394,7 +454,22 @@ class HomePageState extends State<HomePage>
                         ? HitTestBehavior.opaque
                         : HitTestBehavior.translucent,
                     onTap: _open ? () => _setOpen(false) : null,
-                    child: _buildMain(context, reserve),
+                    // 拖动期间冻结（反馈第 9 轮第 3 条）：AbsorbPointer 只挡
+                    // 主页面子树的新命中（内部手势、列表滚动、点击），外壳根上
+                    // 的 RawGestureDetector 是祖先且 translucent，拖动照常跟手。
+                    // 已在滑行的惯性滚动由 _onShellDragStart 里的
+                    // stopScrollBallistics 先行停住。
+                    child: ValueListenableBuilder<bool>(
+                      valueListenable: _frozen,
+                      builder: (context, frozen, child) => AbsorbPointer(
+                        absorbing: frozen,
+                        child: child,
+                      ),
+                      child: KeyedSubtree(
+                        key: _mainKey,
+                        child: _buildMain(context, reserve),
+                      ),
+                    ),
                   ),
                 ),
               ],
@@ -541,6 +616,12 @@ class _ShellDragGestureRecognizer extends HorizontalDragGestureRecognizer {
   }) {
     // 基准点取按下位置：越阈前的位移也计入总位移，页面从手指按下起就 1:1 跟手。
     dragStartBehavior = DragStartBehavior.down;
+    // 竞技场里只有本识别器一个成员时（手指落在页面里没有任何竞争识别器的
+    // 区域），竞技场会在**按下瞬间**直接判它赢——此时不设这个开关的话
+    // onStart 会在手指还没动的时候就派发，下面的两道闸门被整个跳过：竖滑 /
+    // 斜滑 / 反方向滑都会拖动主页面，冻结也会在「只是碰了一下」时误触发。
+    // 置 true 后无论怎么赢下竞技场，都必须先过闸门才会开始拖动。
+    onlyAcceptDragOnThreshold = true;
   }
 
   /// 方向闸门：+1 = 只认右滑；-1 = 只认左滑。
