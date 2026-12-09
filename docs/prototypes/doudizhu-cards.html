@@ -1,0 +1,784 @@
+<!doctype html>
+<html lang="zh-CN" data-skin="classic">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="claude:viewport-fit-sides" content="cover">
+<title>斗地主牌面原型</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700;900&family=Outfit:wght@500;600;700;800&display=swap" rel="stylesheet">
+<style>
+/* ═══════════════════════════════════════════════════════════════
+   斗地主 · 卡牌原型 v1
+   ─────────────────────────────────────────────────────────────
+   设计计划（token 层）
+   色彩：页面纸感中性（暖灰纸 / 墨夜），accent 松针绿；
+         牌桌与牌面由皮肤 token 驱动（classic / ink / bean 三套）。
+   字体：Outfit（牌面数字/字母，800） + Noto Sans SC（中文正文）。
+   布局：单列「牌桌 → 牌面全览 → 牌型 → 牌背与皮肤规范」，
+         牌桌居中、牌面按花色分组、评审要点收尾。
+   ═══════════════════════════════════════════════════════════════ */
+
+:root {
+  color-scheme: light;
+  --bg: #F5F3EC;
+  --panel: #FFFFFF;
+  --panel2: #EDEAE2;
+  --line: rgba(34, 38, 32, .12);
+  --text: #22251F;
+  --muted: #6F736A;
+  --accent: #2E6B4F;
+  --accent-soft: rgba(46, 107, 79, .10);
+  --warn-soft: rgba(176, 122, 22, .12);
+  --warn-text: #7A5410;
+  --font-cn: "Noto Sans SC", -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-num: "Outfit", "Noto Sans SC", sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* 皮肤默认（classic）——由 [data-skin] 覆盖 */
+  --felt-1: #2E6B4F;
+  --felt-2: #173F2E;
+  --face: #FCFBF7;
+  --ink: #23262B;
+  --red: #C0322C;
+  --back-a: #2E5E93;
+  --back-b: #1B3A5C;
+  --gold: #D9B45B;
+  --face-edge: rgba(0, 0, 0, .10);
+  --felt-line: rgba(255, 255, 255, .10);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #0F1210;
+    --panel: #161A17;
+    --panel2: #1D221E;
+    --line: rgba(255, 255, 255, .10);
+    --text: #E8EAE4;
+    --muted: #9AA096;
+    --accent: #7FC39B;
+    --accent-soft: rgba(127, 195, 155, .12);
+    --warn-soft: rgba(214, 164, 66, .14);
+    --warn-text: #E0B45E;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0F1210;
+  --panel: #161A17;
+  --panel2: #1D221E;
+  --line: rgba(255, 255, 255, .10);
+  --text: #E8EAE4;
+  --muted: #9AA096;
+  --accent: #7FC39B;
+  --accent-soft: rgba(127, 195, 155, .12);
+  --warn-soft: rgba(214, 164, 66, .14);
+  --warn-text: #E0B45E;
+}
+
+/* ── 皮肤 token ─────────────────────────────────────────────── */
+:root[data-skin="ink"] {
+  --felt-1: #20242B;
+  --felt-2: #0C0E12;
+  --face: #262A31;
+  --ink: #EFEDE4;
+  --red: #E2685C;
+  --back-a: #3B414C;
+  --back-b: #1D2027;
+  --gold: #D8B65A;
+  --face-edge: rgba(255, 255, 255, .10);
+  --felt-line: rgba(255, 255, 255, .06);
+}
+:root[data-skin="bean"] {
+  --felt-1: #2E5B44;
+  --felt-2: #1B3B2C;
+  --face: #FDF9EE;
+  --ink: #2C3A2F;
+  --red: #B94A36;
+  --back-a: #3A6B4F;
+  --back-b: #20402F;
+  --gold: #C9A227;
+  --face-edge: rgba(43, 58, 46, .14);
+  --felt-line: rgba(255, 255, 255, .09);
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+html { scroll-behavior: smooth; }
+body {
+  background: var(--bg);
+  color: var(--text);
+  font: 400 14.5px/1.6 var(--font-cn);
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 0 56px;
+  -webkit-font-smoothing: antialiased;
+}
+.wrap { max-width: 1020px; margin: 0 auto; }
+
+/* ── 页头 ──────────────────────────────────────────────────── */
+header { padding-block: 34px 10px; }
+.brandline {
+  font: 600 11px/1 var(--mono);
+  letter-spacing: .16em; text-transform: uppercase;
+  color: var(--accent);
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+}
+.brandline .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+h1 {
+  font-size: clamp(26px, 4.4vw, 38px);
+  font-weight: 900; letter-spacing: -.02em; line-height: 1.18;
+  margin-top: 10px; text-wrap: balance;
+}
+h1 em { font-style: normal; color: var(--accent); }
+.sub { margin-top: 10px; color: var(--muted); max-width: 58ch; font-size: 14px; }
+
+.meta-chips { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 16px; }
+.chip {
+  font-size: 12px; font-weight: 500; color: var(--muted);
+  border: 1px solid var(--line); background: var(--panel);
+  padding: 5px 11px; border-radius: 999px;
+}
+.chip b { color: var(--text); font-weight: 700; }
+
+.callout {
+  margin-top: 16px; border: 1px solid color-mix(in srgb, var(--warn-text) 26%, transparent);
+  background: var(--warn-soft); color: var(--warn-text);
+  font-size: 13px; line-height: 1.55; padding: 10px 14px; border-radius: 12px;
+}
+.callout b { font-weight: 700; }
+
+/* ── 皮肤切换 ───────────────────────────────────────────────── */
+.skinbar {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  margin-top: 20px; padding: 6px; border: 1px solid var(--line);
+  background: var(--panel); border-radius: 14px; width: fit-content;
+}
+.skinbar .lbl {
+  font: 600 10.5px/1 var(--mono); letter-spacing: .14em;
+  text-transform: uppercase; color: var(--muted); padding: 0 8px;
+}
+.skin-pill {
+  display: inline-flex; align-items: center; gap: 7px;
+  border: 1px solid transparent; background: transparent; cursor: pointer;
+  font: 500 13px/1 var(--font-cn); color: var(--muted);
+  padding: 8px 13px; border-radius: 10px; transition: background .15s, color .15s;
+}
+.skin-pill i { width: 13px; height: 13px; border-radius: 4px; display: inline-block; }
+.skin-pill[aria-pressed="true"] {
+  background: var(--accent-soft); color: var(--text);
+  border-color: color-mix(in srgb, var(--accent) 35%, transparent);
+}
+.skin-pill:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.skin-pill:nth-of-type(1) i { background: linear-gradient(135deg, #2E6B4F, #1B3A5C); }
+.skin-pill:nth-of-type(2) i { background: linear-gradient(135deg, #262A31, #0C0E12); }
+.skin-pill:nth-of-type(3) i { background: linear-gradient(135deg, #3A6B4F, #FDF9EE); }
+
+/* ── 区块骨架 ───────────────────────────────────────────────── */
+section { margin-top: 40px; }
+.sec-head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+.sec-no {
+  font: 600 11px/1 var(--mono); letter-spacing: .14em;
+  color: var(--accent); text-transform: uppercase;
+}
+h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; }
+.sec-desc { color: var(--muted); font-size: 13px; margin-left: auto; }
+
+/* ── 牌桌 ───────────────────────────────────────────────────── */
+.stage {
+  position: relative; overflow: hidden;
+  background:
+    radial-gradient(130% 100% at 50% -10%, var(--felt-1), var(--felt-2) 72%);
+  border-radius: 22px;
+  padding: clamp(16px, 3.4vw, 30px) clamp(14px, 3vw, 28px) clamp(18px, 3vw, 28px);
+  box-shadow: 0 30px 60px -34px rgba(10, 20, 14, .55);
+}
+.stage::before {
+  content: ""; position: absolute; inset: 0; pointer-events: none;
+  background-image:
+    repeating-linear-gradient(0deg, var(--felt-line) 0 1px, transparent 1px 4px),
+    repeating-linear-gradient(90deg, var(--felt-line) 0 1px, transparent 1px 4px);
+  opacity: .5;
+}
+.stage-inner { position: relative; }
+
+.table-top {
+  display: grid; grid-template-columns: 1fr auto 1fr;
+  align-items: start; gap: 12px;
+}
+.seat {
+  display: flex; align-items: center; gap: 9px;
+  color: #fff; min-width: 0;
+}
+.seat.right { justify-content: flex-end; }
+.avatar {
+  width: 40px; height: 40px; border-radius: 50%; flex: none;
+  display: flex; align-items: center; justify-content: center;
+  font: 800 15px/1 var(--font-num); color: #fff;
+  background: rgba(255, 255, 255, .16);
+  border: 1.5px solid rgba(255, 255, 255, .35);
+}
+.seat .who { min-width: 0; }
+.seat .name { font-size: 13px; font-weight: 600; color: #fff; white-space: nowrap; }
+.seat .role {
+  display: inline-flex; align-items: center; gap: 4px;
+  font-size: 10.5px; font-weight: 600; line-height: 1;
+  padding: 3px 7px; border-radius: 999px; margin-top: 3px;
+  background: rgba(255, 255, 255, .14); color: rgba(255, 255, 255, .92);
+}
+.seat .role.landlord { background: var(--gold); color: #241C05; }
+.seat .cards-left {
+  font: 600 11px/1 var(--mono); color: rgba(255, 255, 255, .72); margin-top: 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+.bottom-cards { text-align: center; }
+.bottom-cards .cap {
+  font: 600 10px/1 var(--mono); letter-spacing: .16em;
+  color: rgba(255, 255, 255, .62); margin-bottom: 6px;
+}
+.bottom-cards .row { display: flex; gap: 5px; justify-content: center; }
+.bottom-cards .card { --cw: 40px; }
+
+.table-mid { margin-top: clamp(22px, 5vw, 40px); text-align: center; }
+.table-mid .cap {
+  font: 600 10px/1 var(--mono); letter-spacing: .16em;
+  color: rgba(255, 255, 255, .62); margin-bottom: 8px;
+}
+.table-mid .played { display: flex; gap: 6px; justify-content: center; flex-wrap: wrap; }
+.table-mid .played .card { --cw: clamp(46px, 6vw, 62px); }
+
+.table-hand { margin-top: clamp(26px, 5.5vw, 46px); }
+.table-hand .cap {
+  font: 600 10px/1 var(--mono); letter-spacing: .16em;
+  color: rgba(255, 255, 255, .62); margin-bottom: 26px; text-align: center;
+}
+.hand {
+  --cw: clamp(46px, 5.6vw + 18px, 88px);
+  display: flex; justify-content: center; align-items: flex-end;
+  padding-bottom: 4px;
+}
+.hand .card {
+  margin-left: calc(var(--cw) * -.5);
+  transform-origin: 50% 135%;
+  transform: rotate(var(--r, 0deg)) translateY(var(--y, 0px));
+  cursor: pointer;
+}
+.hand .card:first-child { margin-left: 0; }
+.hand .card:last-child { margin-right: 0; }
+.hand .card.sel { --y: -18px; --r: 0deg; }
+@media (max-width: 560px) {
+  .hand .card { margin-left: calc(var(--cw) * -.78); }
+  .table-hand { margin-top: 22px; }
+  .table-hand .cap { margin-bottom: 18px; }
+}
+
+/* ── 卡牌 ───────────────────────────────────────────────────── */
+.card {
+  --cw: 74px;
+  position: relative; width: var(--cw); flex: none;
+  aspect-ratio: 5 / 7;
+  background: var(--face);
+  color: var(--ink);
+  border: 1px solid var(--face-edge);
+  border-radius: calc(var(--cw) * .085);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, .35),
+    0 7px 16px -9px rgba(0, 0, 0, .55);
+  font-family: var(--font-num);
+  transition: transform .18s ease, box-shadow .18s ease;
+  will-change: transform;
+}
+.card.red { color: var(--red); }
+.card:hover { box-shadow: inset 0 1px 0 rgba(255, 255, 255, .35), 0 12px 22px -10px rgba(0, 0, 0, .6); }
+
+.idx {
+  position: absolute; top: 4%; left: 5%;
+  display: flex; flex-direction: column; align-items: center;
+  line-height: .84; gap: 1px;
+}
+.idx .rank { font-size: calc(var(--cw) * .26); font-weight: 800; letter-spacing: -.03em; }
+.idx .suit { font-size: calc(var(--cw) * .19); }
+.idx.br { top: auto; left: auto; bottom: 4%; right: 5%; transform: rotate(180deg); }
+
+.pips {
+  position: absolute; inset: 20% 16%;
+  display: grid; grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(5, 1fr);
+}
+.pips i {
+  display: flex; align-items: center; justify-content: center;
+  font-style: normal; font-size: calc(var(--cw) * .205); line-height: 1;
+}
+.pips i.ace { font-size: calc(var(--cw) * .46); }
+
+.court {
+  position: absolute; inset: 17% 13%;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 1%;
+  border-radius: calc(var(--cw) * .06);
+  border: 1px solid color-mix(in srgb, currentColor 26%, transparent);
+  background:
+    linear-gradient(135deg, color-mix(in srgb, currentColor 7%, transparent), transparent 55%);
+}
+.court .letter { font-size: calc(var(--cw) * .44); font-weight: 800; line-height: 1; letter-spacing: -.02em; }
+.court .glyph { font-size: calc(var(--cw) * .22); line-height: 1; }
+
+/* 大小王 */
+.card.joker { color: var(--gold); border-color: transparent; }
+.card.joker::before {
+  content: ""; position: absolute; inset: 0; border-radius: inherit;
+  background: linear-gradient(155deg, var(--jf1), var(--jf2));
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .22);
+}
+.card.joker.big { --jf1: #A62B2B; --jf2: #641313; }
+.card.joker.small { --jf1: #4A5568; --jf2: #272E3C; }
+.jidx {
+  position: absolute; top: 6%; left: 7%;
+  writing-mode: vertical-rl;
+  font: 700 calc(var(--cw) * .088)/1 var(--font-num);
+  letter-spacing: .16em; color: rgba(255, 255, 255, .88);
+}
+.jidx.br { top: auto; left: auto; bottom: 6%; right: 7%; transform: rotate(180deg); }
+.jcenter {
+  position: absolute; inset: 0;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 4%;
+}
+.jcenter .stars { font-size: calc(var(--cw) * .13); letter-spacing: .1em; }
+.jcenter .glyph-big {
+  font-family: var(--font-cn); font-weight: 900;
+  font-size: calc(var(--cw) * .46); line-height: 1;
+  color: var(--gold); text-shadow: 0 1px 3px rgba(0, 0, 0, .4);
+}
+
+/* 牌背 */
+.card.back {
+  background: linear-gradient(150deg, var(--back-a), var(--back-b));
+  border-color: rgba(255, 255, 255, .16);
+  color: #fff;
+}
+.card.back::before {
+  content: ""; position: absolute; inset: 5%;
+  border-radius: calc(var(--cw) * .06);
+  border: 1px solid rgba(255, 255, 255, .3);
+  background-image:
+    repeating-linear-gradient(45deg, rgba(255, 255, 255, .10) 0 1.5px, transparent 1.5px 8px),
+    repeating-linear-gradient(-45deg, rgba(255, 255, 255, .10) 0 1.5px, transparent 1.5px 8px);
+}
+.card.back .pod {
+  position: absolute; left: 50%; top: 50%;
+  width: 30%; aspect-ratio: .52;
+  transform: translate(-50%, -50%) rotate(18deg);
+  border: 1.5px solid rgba(255, 255, 255, .85);
+  border-radius: 999px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 6%;
+}
+.card.back .pod i {
+  width: 24%; aspect-ratio: 1; border-radius: 50%;
+  background: rgba(255, 255, 255, .88);
+}
+
+/* ── 牌面全览 ───────────────────────────────────────────────── */
+.deck { display: flex; flex-direction: column; gap: 18px; }
+.suit-group .suit-label {
+  display: flex; align-items: center; gap: 8px;
+  font-size: 12.5px; font-weight: 600; color: var(--muted);
+  margin-bottom: 8px;
+}
+.suit-group .suit-label .g { font-size: 16px; color: var(--ink); }
+.suit-group .suit-label .g.red { color: var(--red); }
+.suit-group .cards { display: flex; flex-wrap: wrap; gap: 7px; }
+.suit-group .card { --cw: 54px; }
+.suit-group.jokers { padding-top: 2px; }
+
+/* ── 牌型示例 ───────────────────────────────────────────────── */
+.combos { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 10px; }
+.combo {
+  border: 1px solid var(--line); background: var(--panel);
+  border-radius: 14px; padding: 14px;
+  display: flex; flex-direction: column; gap: 10px;
+}
+.combo .row { display: flex; gap: 5px; min-height: 78px; align-items: center; }
+.combo .card { --cw: 52px; }
+.combo .tagline { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.combo .tagline b { font-size: 13px; font-weight: 700; }
+.combo .tagline span { font-size: 11.5px; color: var(--muted); font-family: var(--mono); }
+
+/* ── 牌背与皮肤规范 ─────────────────────────────────────────── */
+.skin-spec { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+.backcard { border: 1px solid var(--line); background: var(--panel); border-radius: 14px; padding: 14px; }
+.backcard h3 { font-size: 13px; font-weight: 700; margin-bottom: 10px; }
+.backcard .row { display: flex; gap: 14px; align-items: center; }
+.backcard .card { --cw: 84px; }
+.backcard p { font-size: 12px; color: var(--muted); line-height: 1.5; }
+
+table.keys {
+  width: 100%; border-collapse: collapse; font-size: 12.5px;
+}
+table.keys th, table.keys td {
+  text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--line);
+  vertical-align: top;
+}
+table.keys th {
+  font: 600 10.5px/1 var(--mono); letter-spacing: .12em; text-transform: uppercase;
+  color: var(--muted);
+}
+table.keys td code {
+  font-family: var(--mono); font-size: 11.5px;
+  background: var(--panel2); padding: 2px 6px; border-radius: 5px;
+}
+.table-scroll { overflow-x: auto; }
+
+/* ── 评审要点 ───────────────────────────────────────────────── */
+.review {
+  border: 1px solid var(--line); background: var(--panel);
+  border-radius: 14px; padding: 16px 18px;
+}
+.review ol { margin: 0; padding-left: 0; list-style: none; counter-reset: q; display: grid; gap: 10px; }
+.review li {
+  counter-increment: q; position: relative; padding-left: 30px;
+  font-size: 13.5px; color: var(--text); line-height: 1.55;
+}
+.review li::before {
+  content: counter(q, decimal-leading-zero);
+  position: absolute; left: 0; top: 1px;
+  font: 700 11px/1.5 var(--mono); color: var(--accent);
+}
+.review li span { color: var(--muted); }
+
+footer {
+  margin-top: 44px; padding-top: 18px; border-top: 1px solid var(--line);
+  color: var(--muted); font-size: 12px; line-height: 1.7;
+}
+footer b { color: var(--text); font-weight: 600; }
+
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header>
+    <div class="brandline"><span class="dot"></span>fr · 游戏中心 · 新增游戏</div>
+    <h1>斗地主 · <em>牌面原型</em></h1>
+    <p class="sub">标准 54 张牌组的卡面设计、牌桌场景与三套皮肤演示。牌面全部程序化绘制，可整体替换为远程皮肤资源。请先过目视觉方向，确认后再进入 Relay-v3 Lua 实现。</p>
+    <div class="meta-chips">
+      <span class="chip"><b>54</b> 张标准牌组</span>
+      <span class="chip"><b>3</b> 人 · 17+17+17+3</span>
+      <span class="chip"><b>3</b> 套皮肤演示</span>
+      <span class="chip"><b>GameSkinMeta</b> 接入规范</span>
+    </div>
+    <div class="callout"><b>牌数确认：</b>任务书写「43 张卡牌」，标准斗地主为 54 张（52 张正牌 + 大小王）。本原型按标准 54 张出全套；如果你要的是 43 张的自定义牌组，评审时圈掉要剔除的牌即可，同一套卡面组件会按牌组重新排布。</div>
+
+    <div class="skinbar" role="group" aria-label="皮肤切换">
+      <span class="lbl">皮肤</span>
+      <button type="button" class="skin-pill" data-skin-btn="classic" aria-pressed="true">经典白</button>
+      <button type="button" class="skin-pill" data-skin-btn="ink" aria-pressed="false">墨夜</button>
+      <button type="button" class="skin-pill" data-skin-btn="bean" aria-pressed="false">豆青</button>
+    </div>
+  </header>
+
+  <!-- ① 牌桌场景 -->
+  <section id="table">
+    <div class="sec-head">
+      <span class="sec-no">01 / 牌桌</span>
+      <h2>一局的典型画面</h2>
+      <span class="sec-desc">点击手牌可抬起查看选中态</span>
+    </div>
+
+    <div class="stage">
+      <div class="stage-inner">
+        <div class="table-top">
+          <div class="seat">
+            <div class="avatar">农</div>
+            <div class="who">
+              <div class="name">左邻</div>
+              <div class="role">农民</div>
+              <div class="cards-left">17 张</div>
+            </div>
+          </div>
+
+          <div class="bottom-cards">
+            <div class="cap">底牌</div>
+            <div class="row" id="bottomCards"></div>
+          </div>
+
+          <div class="seat right">
+            <div class="who" style="text-align:right">
+              <div class="name">右舍</div>
+              <div class="role landlord">地主</div>
+              <div class="cards-left">20 张</div>
+            </div>
+            <div class="avatar">地</div>
+          </div>
+        </div>
+
+        <div class="table-mid">
+          <div class="cap">上一手 · 三带一</div>
+          <div class="played" id="playedCombo"></div>
+        </div>
+
+        <div class="table-hand">
+          <div class="cap">我的手牌 · 17 张</div>
+          <div class="hand" id="hand"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ② 牌面全览 -->
+  <section id="deck">
+    <div class="sec-head">
+      <span class="sec-no">02 / 牌面</span>
+      <h2>全套牌面</h2>
+      <span class="sec-desc">按花色分组 · 点数 3 → 2</span>
+    </div>
+    <div class="deck" id="deckGrid"></div>
+  </section>
+
+  <!-- ③ 牌型示例 -->
+  <section id="combos">
+    <div class="sec-head">
+      <span class="sec-no">03 / 牌型</span>
+      <h2>常用牌型的排布</h2>
+      <span class="sec-desc">同组内按点数排序、紧凑成手</span>
+    </div>
+    <div class="combos" id="combosGrid"></div>
+  </section>
+
+  <!-- ④ 牌背与皮肤规范 -->
+  <section id="skins">
+    <div class="sec-head">
+      <span class="sec-no">04 / 皮肤</span>
+      <h2>牌背设计与接入规范</h2>
+      <span class="sec-desc">程序化兜底 · 远程皮肤可整套替换</span>
+    </div>
+
+    <div class="skin-spec">
+      <div class="backcard">
+        <h3>牌背（随皮肤换色）</h3>
+        <div class="row">
+          <div class="card back" aria-hidden="true"><span class="pod"><i></i><i></i><i></i></span></div>
+          <p>菱形纹底 + 内描边。中央豆荚徽记沿用 FR 品牌图形（三颗豆），换肤时随牌桌与牌面主色联动。</p>
+        </div>
+      </div>
+      <div class="backcard">
+        <h3>皮肤资产键（对齐 GameSkinMeta）</h3>
+        <p style="margin-bottom:8px">复用 <code style="font-family:var(--mono)">lib/core/game_kit/skin/GameSkinMeta</code> 的 <code style="font-family:var(--mono)">pieces</code> 映射：缺省全部程序化绘制，远程皮肤按 key 覆盖单片牌面即可，无需整包替换。</p>
+        <div class="table-scroll">
+          <table class="keys">
+            <thead><tr><th>key</th><th>内容</th><th>缺省</th></tr></thead>
+            <tbody>
+              <tr><td><code>back</code></td><td>牌背图</td><td>程序化</td></tr>
+              <tr><td><code>face-s-3</code> …</td><td>单张牌面覆盖（花色-点数）</td><td>程序化</td></tr>
+              <tr><td><code>table</code></td><td>桌面底图</td><td>纯色渐变</td></tr>
+              <tr><td><code>badge-landlord</code></td><td>地主徽标</td><td>文字胶囊</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ⑤ 评审要点 -->
+  <section id="review">
+    <div class="sec-head">
+      <span class="sec-no">05 / 评审</span>
+      <h2>请确认这四点</h2>
+    </div>
+    <div class="review">
+      <ol>
+        <li>牌面风格：现在偏经典扑克（角标 + 中心点数排布 + 花牌字母框）。<span>如果更想要「大角标 + 大数字」的移动端卡牌风，我按同组件另出一版。</span></li>
+        <li>皮肤方向：经典白 / 墨夜 / 豆青三套哪套作为默认？<span>默认套会同时决定牌桌、牌背、徽标色。</span></li>
+        <li>牌数：确认是标准 54 张，还是 43 张自定义牌组（要剔除哪些牌）。</li>
+        <li>牌桌信息层级：左下/右上玩家、顶部底牌、中部出牌区、底部手牌。<span>需要旁观席位或记牌器入口的话一并说。</span></li>
+      </ol>
+    </div>
+  </section>
+
+  <footer>
+    <b>实现备注</b><br>
+    规则引擎参考 <code style="font-family:var(--mono)">onestraw/doudizhu</code>（37 种牌型枚举 + O(1) 判定）与 <code style="font-family:var(--mono)">svzdev/doudizhu</code>（Phaser 客户端 rule.ts），两者已克隆到 <code style="font-family:var(--mono)">.claude/repo/</code> 作为移植参考。联机侧按 Relay-v3「服务端权威状态」实现：洗牌、发牌、出牌合法性判定与胜负全部在 Lua 侧裁决，客户端只读 snapshot。<br>
+    牌面尺寸按 5:7 比例，圆角 = 宽 × 8.5%，字号与点数均随牌宽等比缩放，Flutter 侧同一套比例常量即可复现。
+  </footer>
+
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  var SUITS = [
+    { k: 's', g: '♠', red: false, name: '黑桃' },
+    { k: 'h', g: '♥', red: true,  name: '红心' },
+    { k: 'c', g: '♣', red: false, name: '梅花' },
+    { k: 'd', g: '♦', red: true,  name: '方块' }
+  ];
+  var RANKS = ['3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K', 'A', '2'];
+
+  // 点数排布：[行, 列]（3 列 × 5 行网格）
+  var LAYOUT = {
+    'A':  [[2, 1]],
+    '2':  [[0, 1], [4, 1]],
+    '3':  [[0, 1], [2, 1], [4, 1]],
+    '4':  [[0, 0], [0, 2], [4, 0], [4, 2]],
+    '5':  [[0, 0], [0, 2], [2, 1], [4, 0], [4, 2]],
+    '6':  [[0, 0], [0, 2], [2, 0], [2, 2], [4, 0], [4, 2]],
+    '7':  [[0, 0], [0, 2], [1, 1], [2, 0], [2, 2], [4, 0], [4, 2]],
+    '8':  [[0, 0], [0, 2], [1, 1], [2, 0], [2, 2], [3, 1], [4, 0], [4, 2]],
+    '9':  [[0, 0], [0, 2], [1, 0], [1, 2], [2, 1], [3, 0], [3, 2], [4, 0], [4, 2]],
+    '10': [[0, 0], [0, 2], [1, 0], [1, 2], [2, 0], [2, 2], [3, 0], [3, 2], [4, 0], [4, 2]]
+  };
+
+  function el(tag, cls, html) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (html != null) e.innerHTML = html;
+    return e;
+  }
+
+  function idxHTML(rank, glyph) {
+    return '<span class="idx"><span class="rank">' + rank + '</span>' +
+           '<span class="suit">' + glyph + '</span></span>' +
+           '<span class="idx br"><span class="rank">' + rank + '</span>' +
+           '<span class="suit">' + glyph + '</span></span>';
+  }
+
+  function cardEl(rank, suitKey) {
+    var suit = SUITS.filter(function (s) { return s.k === suitKey; })[0];
+    var c = el('div', 'card' + (suit.red ? ' red' : ''));
+    var center;
+    if (rank === 'J' || rank === 'Q' || rank === 'K') {
+      center = '<span class="court"><span class="letter">' + rank + '</span>' +
+               '<span class="glyph">' + suit.g + '</span></span>';
+    } else {
+      var ace = rank === 'A' ? ' ace' : '';
+      var cells = LAYOUT[rank].map(function (p) {
+        return '<i class="' + (ace ? 'ace' : '') + '" style="grid-row:' + (p[0] + 1) +
+               ';grid-column:' + (p[1] + 1) + '">' + suit.g + '</i>';
+      }).join('');
+      center = '<span class="pips">' + cells + '</span>';
+    }
+    c.innerHTML = idxHTML(rank, suit.g) + center;
+    return c;
+  }
+
+  function jokerEl(big) {
+    var c = el('div', 'card joker ' + (big ? 'big' : 'small'));
+    c.innerHTML =
+      '<span class="jidx">JOKER</span>' +
+      '<span class="jidx br">JOKER</span>' +
+      '<span class="jcenter">' +
+        '<span class="stars">★</span>' +
+        '<span class="glyph-big">王</span>' +
+        '<span class="stars">★</span>' +
+      '</span>';
+    return c;
+  }
+
+  function backEl() {
+    var c = el('div', 'card back');
+    c.innerHTML = '<span class="pod"><i></i><i></i><i></i></span>';
+    c.setAttribute('aria-hidden', 'true');
+    return c;
+  }
+
+  // ① 牌桌：底牌 / 上一手 / 手牌 ---------------------------------
+  var bottom = document.getElementById('bottomCards');
+  ['sK', 'h7', 'c2'].forEach(function (id) {
+    bottom.appendChild(backEl());
+  });
+
+  var played = document.getElementById('playedCombo');
+  [['9', 's'], ['9', 'h'], ['9', 'c'], ['4', 'd']].forEach(function (p) {
+    played.appendChild(cardEl(p[0], p[1]));
+  });
+
+  var HAND = [
+    ['3', 's'], ['3', 'h'], ['4', 's'], ['4', 'd'], ['5', 'c'],
+    ['5', 's'], ['6', 'h'], ['6', 'd'], ['7', 's'], ['8', 'd'], ['9', 's'],
+    ['10', 'h'], ['J', 'c'], ['Q', 's'], ['K', 'h'], ['A', 's'],
+    ['2', 'c']
+  ];
+  var hand = document.getElementById('hand');
+  var narrow = window.matchMedia('(max-width: 560px)').matches;
+  var angleStep = narrow ? 1.7 : 2.6;
+  var liftK = narrow ? 0.22 : 0.34;
+  HAND.forEach(function (p, i) {
+    var c = cardEl(p[0], p[1]);
+    var mid = (HAND.length - 1) / 2;
+    var off = i - mid;
+    c.style.setProperty('--r', (off * angleStep).toFixed(2) + 'deg');
+    c.style.setProperty('--y', (Math.abs(off) * Math.abs(off) * liftK).toFixed(1) + 'px');
+    c.setAttribute('role', 'button');
+    c.setAttribute('tabindex', '0');
+    c.setAttribute('aria-label', p[0] + ' ' + p[1]);
+    function toggle() { c.classList.toggle('sel'); }
+    c.addEventListener('click', toggle);
+    c.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); toggle(); }
+    });
+    hand.appendChild(c);
+  });
+
+  // ② 牌面全览 ----------------------------------------------------
+  var deckGrid = document.getElementById('deckGrid');
+  SUITS.forEach(function (suit) {
+    var group = el('div', 'suit-group');
+    group.innerHTML = '<div class="suit-label"><span class="g' + (suit.red ? ' red' : '') + '">' +
+      suit.g + '</span>' + suit.name + ' · 13 张</div>';
+    var cards = el('div', 'cards');
+    RANKS.forEach(function (r) { cards.appendChild(cardEl(r, suit.k)); });
+    group.appendChild(cards);
+    deckGrid.appendChild(group);
+  });
+  var jokerGroup = el('div', 'suit-group jokers');
+  jokerGroup.innerHTML = '<div class="suit-label"><span class="g">王</span>王 · 2 张</div>';
+  var jokerCards = el('div', 'cards');
+  jokerCards.appendChild(jokerEl(false));
+  jokerCards.appendChild(jokerEl(true));
+  jokerGroup.appendChild(jokerCards);
+  deckGrid.appendChild(jokerGroup);
+
+  // ③ 牌型示例 ----------------------------------------------------
+  var COMBOS = [
+    { name: '单张', note: '单 2', cards: [['2', 'c']] },
+    { name: '对子', note: '对 K', cards: [['K', 's'], ['K', 'h']] },
+    { name: '顺子', note: '3–7', cards: [['3', 's'], ['4', 'h'], ['5', 'c'], ['6', 'd'], ['7', 's']] },
+    { name: '三带一', note: '999 + 4', cards: [['9', 's'], ['9', 'h'], ['9', 'c'], ['4', 'd']] },
+    { name: '炸弹', note: '四个 8', cards: [['8', 's'], ['8', 'h'], ['8', 'c'], ['8', 'd']] },
+    { name: '王炸', note: '双王', cards: [['BJ'], ['CJ']] }
+  ];
+  var combosGrid = document.getElementById('combosGrid');
+  COMBOS.forEach(function (combo) {
+    var box = el('div', 'combo');
+    var tagline = el('div', 'tagline', '<b>' + combo.name + '</b><span>' + combo.note + '</span>');
+    var row = el('div', 'row');
+    combo.cards.forEach(function (p) {
+      row.appendChild(p[0] === 'BJ' ? jokerEl(false) : p[0] === 'CJ' ? jokerEl(true) : cardEl(p[0], p[1]));
+    });
+    box.appendChild(tagline);
+    box.appendChild(row);
+    combosGrid.appendChild(box);
+  });
+
+  // 皮肤切换 ------------------------------------------------------
+  var root = document.documentElement;
+  var pills = Array.prototype.slice.call(document.querySelectorAll('[data-skin-btn]'));
+  function setSkin(id) {
+    root.setAttribute('data-skin', id);
+    pills.forEach(function (b) {
+      b.setAttribute('aria-pressed', b.getAttribute('data-skin-btn') === id ? 'true' : 'false');
+    });
+  }
+  pills.forEach(function (b) {
+    b.addEventListener('click', function () { setSkin(b.getAttribute('data-skin-btn')); });
+  });
+})();
+</script>
+</body>
+</html>

@@ -185,6 +185,14 @@ const Map<String, GameMeta> kGameMeta = {
     mode: '联机多人',
     pattern: GameArtPattern.dots,
   ),
+  'doudizhu-lua': GameMeta(
+    categories: {GameCategory.multiplayer, GameCategory.party},
+    icon: Icons.casino_rounded,
+    // 主题豁免：牌桌绒绿（与卡牌皮肤 classic 同一套 felt 色）
+    gradient: [Color(0xFF2E6B4F), Color(0xFF173F2E)],
+    mode: '联机三人',
+    pattern: GameArtPattern.dots,
+  ),
   'reversi-lua': GameMeta(
     categories: {GameCategory.multiplayer, GameCategory.board},
     icon: Icons.cached_rounded,

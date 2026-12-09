@@ -47,6 +47,7 @@ import 'demos/cowrite_lua_demo.dart';
 import 'demos/go_lua_demo.dart';
 import 'demos/tetris_lua_demo.dart';
 import 'demos/coup_lua_demo.dart';
+import 'demos/doudizhu_lua_demo.dart';
 import 'demos/recorder_demo.dart' show registerRecorderDemo;
 import 'demos/relation_calc_demo.dart';
 import 'demos/chess_online_demo.dart';
@@ -107,6 +108,7 @@ void registerAllDemos() {
   registerCoWriteLuaDemo();
   registerTetrisLuaDemo();
   registerCoupLuaDemo();
+  registerDdzLuaDemo();
   registerRecorderDemo();
   registerRelationCalcDemo();
   registerChessOnlineDemo();
