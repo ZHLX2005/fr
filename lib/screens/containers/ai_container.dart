@@ -163,10 +163,11 @@ class HomePageState extends State<HomePage>
   /// 以中心为锚点四边等距向内收缩 12px，展开时向四周增大到位。
   static const double _sidebarInset = 12;
 
-  /// 主页面卡片展开时的左侧圆角。拖到 50% 进度即达全量——滑动过程中圆角
-  /// 就要明显够大（反馈第 9 轮：此前 24·t 拖动中途只有十几 px，看不出卡片感）。
-  static const double _mainRadius = 32;
-  static const double _mainRadiusRamp = 2;
+  /// 主页面卡片展开时的左侧圆角。拖到 40% 进度即达全量——滑动过程中圆角
+  /// 就要明显够大（反馈第 9 轮：此前 24·t 拖动中途只有十几 px，看不出卡片感；
+  /// 第 10 轮再加大一档：32 → 44，接近豆包卡片堆叠的圆润感）。
+  static const double _mainRadius = 44;
+  static const double _mainRadiusRamp = 2.5;
 
   late final AnimationController _ctrl = AnimationController(
     vsync: this,

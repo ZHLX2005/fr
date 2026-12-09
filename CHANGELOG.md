@@ -9,12 +9,17 @@
 
 ## 2026-12-09
 
+### 斗地主联机（doudizhu）
+
+- **feat** **游戏新增「斗地主（联机）」**（任务 #72）：标准三人斗地主，Relay-v3 Lua 服务端权威状态机（`lib/lab/demos/doudizhu_lua/`）。规则：54 张牌（17×3 + 底牌 3）、叫分 1/2/3（3 分立即定地主，三家不叫重新发牌）、地主拿底牌先出、两家连续不要由上一手出牌者重新领出、地主 / 农民先出完者获胜；牌型覆盖单张 / 对子 / 三张 / 三带一 / 三带二 / 顺子 / 连对 / 飞机（带单 / 带对）/ 四带二 / 四带两对 / 炸弹 / 王炸，同型同长比大小、炸弹压非炸弹、王炸最大，合法性（含「这张牌在不在你手里」）全部在 Lua 侧判定。UI：牌桌绒绿渐变 + 角标卡面、扇射手牌点击抬起、对手剩余张数与地主 / 农民徽标、底牌定地主后翻开、叫分记录、上一手出牌展示、本地牌型即时提示（提示 / 不出 / 出牌按钮按 `DdzRules` 预判禁用，服务端仍兜底）；卡牌皮肤「经典白 / 墨夜 / 豆青」三套（`DdzCardStyle` 色板 + SharedPreferences 记忆），对应评审通过的原型 `docs/prototypes/doudizhu-cards.html`。入口：游戏中心「联机 · 派对」三人房（`kDdzLobbySpec` smartMatch，房主满 3 人开局），`RoomSession` 托管、pop 不断连、重进 reattach。验证：`flutter analyze` 涉及文件零问题；Dart 规则镜像单测 4 组全过（牌型识别 / 压牌 / 非法牌型 / 提示）；Lua 脚本用 gopher-lua（与服务端同引擎）跑通全部断言——14 种牌型识别、6 组压牌、完整对局自动打到终局（65 步，农民获胜）、非法轮次 / 死牌 / 非房主开局均被拒、三家不叫重发、中途离开判中断、RESET 回大厅。
+
 ### Lab（lab）
 
 - **refactor** **APPGate 整体迁出 fr**（任务 #69）：APPgate（VpnService 抓包 + 分应用联网控制，Kotlin 原生核心 16 文件 + Dart 13 文件 + BouncyCastle 9MB 依赖）迁移至姊妹项目 **fr-bg（大豆子，github.com/joke-lx/fr-bg）**，fr 保持轻量。随迁出同步：① `lab_bootstrap` 摘掉 `registerAppGateDemo()` 与 `AppGateSessionBridge` 启动桥，Lab 列表不再出现 APPGate；② `MainActivity` 摘掉 `AppGateChannel` 注册与 `REQ_PREPARE_VPN` 授权回填分支；③ Manifest 摘掉 `BIND_VPN_SERVICE` / `QUERY_ALL_PACKAGES` / `FOREGROUND_SERVICE_SPECIAL_USE` 三权限与 `AppGateVpnService` 服务声明（`QUERY_ALL_PACKAGES` 是 Play 政策强管控项，摘掉后 fr 少一个上架被拒理由）；④ Gradle 摘掉 BouncyCastle（bcprov/bcpkix）与 JUnit 依赖，debug 构建摘掉专为解密链路服务的 `network_security_config`（信任用户 CA）；⑤ 删除 appgate 三个 Dart 测试与 5 个 Kotlin 单测、`docs/appgate-https-mitm.md` 等两篇文档。验证：`flutter analyze` 零 error；`build_runner` 通过；后续随 1.14.0 发版。fr 侧「会话托管监视」面板不再出现网关条目（桥已随迁走），其余功能不受影响。
 
 ### AI 助手（ai）
 
+- **fix** AI 助手外壳**反馈第 10 轮**——主页面卡片圆角再加大一档：展开时的左侧圆角 `32` → `44`（约 1.4 倍，接近豆包卡片堆叠的圆润感），到位进度由 50% 提前到 40%（`t·2.5`），拖动刚开始就能看出明显的卡片圆角。投影参数、拖动 1:1 跟手、侧栏「向四周增大」入场、拖动期冻结等前几轮成果均不变（只改一个常量与其斜率）。验证：`flutter analyze lib/screens/containers` 零问题；数值改动为纯常量，渲染路径与第 9 轮一致（几何链：`BorderRadius.horizontal(left: Radius.circular(44·min(1, 2.5t)))` → Container decoration + ClipRRect 同源）。
 - **fix** AI 助手外壳**反馈第 9 轮**三项：① **主页面卡片圆角加大**——左侧圆角由 `24·t` 改为 `32·min(1, 2t)`，拖到 50% 进度即达全量，滑动途中卡片感就足够明显（此前拖动中途只有十几 px）；② **侧栏入场方向更正**——上一轮的「自底部上移 36px」方向不对且距离过大，改为**向四周增大**：以中心为锚点、四边等距向内收缩 `(1-t)²·12px`，展开时向四周撑开到位（渐显 0.2→1 与二次缓动保留；动效仍套在第 7 轮的 RepaintBoundary 光栅缓存外，只动合成参数不重录内容，四边缝隙由同色底衬垫住）；③ **拖动期间冻结主页面**——横拖开始时先把主页面子树里每个 Scrollable 的惯性滚动就地停住（`stopScrollBallistics`：`jumpTo(当前像素)` = `goIdle()`，不产生位移），并用 `AbsorbPointer` 锁住主页面内部手势与新触点的纵向滚动；主页面横向仍 1:1 跟手，松手即解冻（程序化开合动画不冻结）。附带修掉一个既有隐患：手指落在页面里没有任何竞争识别器的区域时，竞技场只有外壳一个成员会在**按下瞬间**直接判它赢，两道闸门被整个跳过——竖滑 / 纵向占优斜滑 / 反方向滑都会拖动主页面（冻结也会在「只是碰了一下」时误触发）；识别器加 `onlyAcceptDragOnThreshold = true`，无论怎么赢下竞技场都必须先过闸门。验证：flutter analyze `lib/screens/containers` 与全仓零新增问题；临时部件测试 6 条全过——圆角四档进度（0/16/32/32/32）、侧栏四边等距 `(1-t)²·12`、拖动中 `AbsorbPointer` 生效且松手解冻、真实列表的真实惯性滚动被停住且不产生位移、手势回归（1:1 跟手 / 过半展开 / 左滑收起 / 收起态左滑不认 / 竖滑与纵向占优斜滑不认 / 菜单钮可点）、四档 golden 帧目检，测完已删。
 
 ## 2026-12-08
