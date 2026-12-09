@@ -13,7 +13,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/nav/nav_entry.dart';
 import '../../core/nav/nav_route.dart';
 import '../../lab/lab_container.dart';
-import '../../services/lab_image_cache_service.dart';
 import '../../core/ui/global/nav/main.dart';
 import '../profile/lab/demo_detail_page.dart';
 import '../profile/lab/demo_grid/demo_reveal_grid.dart';
@@ -22,8 +21,6 @@ import '../profile/lab/lab_panel/lab_panel_content.dart';
 import '../profile/lab/lab_panel/lab_panel_gesture.dart';
 import '../profile/lab/lab_panel/lab_panel_state_machine.dart';
 import '../profile/lab/lab_perf_log.dart';
-import '../../core/ui/global/notification/main.dart';
-import '../../core/utils/format/main.dart';
 
 class LabPage extends ConsumerStatefulWidget {
   /// 是否排除游戏类 demo。默认 true：实验室语义下游戏统一由游戏中心承载。
@@ -45,10 +42,10 @@ class _LabPageState extends ConsumerState<LabPage>
   /// 缓存一次即可，避免面板拖拽每帧 setState 时 getAll().toList() 重新分配。
   late final List<MapEntry<String, DemoPage>> _demos;
 
-  late final AnimationController _anim = AnimationController(
-    vsync: this,
-    duration: kLabPanelAnimationDuration,
-  )..addStatusListener(_onAnimationStatusChanged);
+  /// 面板展开动画。必须在 initState 显式初始化：late 惰性初始化会让
+  /// 「从未拉动面板就被销毁」的页面在 dispose 里才首次创建控制器 ——
+  /// 此时元素已失活，TickerProvider 的祖先查找抛断言（widget 测试必现）。
+  late final AnimationController _anim;
 
   Animation<double>? _progressAnim;
   double? _pendingAnimationTarget;
@@ -76,9 +73,23 @@ class _LabPageState extends ConsumerState<LabPage>
   /// 可滚动性、返回键拦截这些非每帧变化的东西）。
   LabPullPanelState _publishedState = LabPullPanelState.collapsed;
 
+  // ── 顶部搜索框 ──
+  // 布局参考（美团首页搜索条）：胶囊输入框 + 右端内嵌「搜索」按钮；
+  // 颜色不参考，全部走主题 token。输入即过滤 demo 网格（标题 / 描述 / slug）。
+  static const double _kSearchBarHeight = 56;
+  static const double _kSearchPillHeight = 44;
+
+  final TextEditingController _searchController = TextEditingController();
+  final FocusNode _searchFocus = FocusNode();
+  String _searchQuery = '';
+
   @override
   void initState() {
     super.initState();
+    _anim = AnimationController(
+      vsync: this,
+      duration: kLabPanelAnimationDuration,
+    )..addStatusListener(_onAnimationStatusChanged);
     // demos 在 main.dart bootstrapLab() 同步注册完成、早于本页构建，
     // 缓存一次即可，避免面板拖拽每帧 setState 时 getAll().toList() 重新分配。
     //
@@ -103,6 +114,23 @@ class _LabPageState extends ConsumerState<LabPage>
     // 避免 Lab 面板铺满 IndexedStack 区域后被底栏遮挡。
     _progressNotifier.addListener(_syncBottomBarVisibility);
     _syncBottomBarVisibility();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // 覆盖 initState 的那次同步；被 deactivate 后重新插回树时也会走到这里，
+    // 保证底栏隐匿请求与面板进度重新对齐。
+    _syncBottomBarVisibility();
+  }
+
+  @override
+  void deactivate() {
+    // 底栏隐匿请求的撤销不能放 dispose：dispose 期 riverpod 已禁用 ref，
+    // 运行时抛 "Cannot use ref after the widget was disposed"（IndexedStack
+    // 常驻页面掩盖了它，widget 测试整树卸载时必现）。deactivate 期 ref 仍可用。
+    ref.read(bottomBarVisibilityProvider.notifier).setHidden(null);
+    super.deactivate();
   }
 
   void _syncBottomBarVisibility() {
@@ -135,12 +163,13 @@ class _LabPageState extends ConsumerState<LabPage>
       SchedulerBinding.instance.removeTimingsCallback(_timingsCallback);
     }
     _progressNotifier.removeListener(_syncBottomBarVisibility);
-    // 退出页面后撤掉本页的底栏隐匿请求，避免残留到其它页。
-    ref.read(bottomBarVisibilityProvider.notifier).setHidden(null);
+    // 底栏隐匿请求的撤销已移到 deactivate()（dispose 期 riverpod 已禁用 ref）。
     _progressAnim?.removeListener(_onAnimTick);
     _anim.dispose();
     _gridScrollController.dispose();
     _panelScrollController.dispose();
+    _searchController.dispose();
+    _searchFocus.dispose();
     _progressNotifier.dispose();
     super.dispose();
   }
@@ -260,8 +289,13 @@ class _LabPageState extends ConsumerState<LabPage>
     // 它们在一次 build 里各造一个实例，随后每帧的 ValueListenableBuilder 都把
     // **同一个实例**传下去 —— Element.update 遇到 identical(newWidget, oldWidget)
     // 直接短路，子树不进 build。这是"拖拽不再整页重建"的关键。
+    final filteredDemos = _filterDemos(demos, _searchQuery);
     final mainContent = RepaintBoundary(
-      child: demos.isEmpty ? _buildEmptyState(theme) : _buildDemoGrid(demos),
+      child: demos.isEmpty
+          ? _buildEmptyState(theme)
+          : filteredDemos.isEmpty
+          ? _buildNoResultState(theme)
+          : _buildDemoGrid(filteredDemos),
     );
 
     final panelBackground = DecoratedBox(
@@ -288,7 +322,7 @@ class _LabPageState extends ConsumerState<LabPage>
       child: Scaffold(
         backgroundColor: theme.scaffoldBackgroundColor,
         appBar: PreferredSize(
-          preferredSize: const Size.fromHeight(48),
+          preferredSize: const Size.fromHeight(48 + _kSearchBarHeight),
           child: RepaintBoundary(
             child: ValueListenableBuilder<double>(
               valueListenable: _progressNotifier,
@@ -309,17 +343,17 @@ class _LabPageState extends ConsumerState<LabPage>
                 toolbarHeight: 48,
                 automaticallyImplyLeading: navCanPop(context),
                 title: const Text('Lab'),
-                actions: [
-                  IconButton(
-                    icon: Icon(Icons.cleaning_services_outlined),
-                    onPressed: () => _showCacheInfo(context),
-                    tooltip: '缓存',
+                bottom: PreferredSize(
+                  preferredSize: const Size.fromHeight(_kSearchBarHeight),
+                  child: _LabSearchBar(
+                    controller: _searchController,
+                    focusNode: _searchFocus,
+                    query: _searchQuery,
+                    pillHeight: _kSearchPillHeight,
+                    onChanged: _onSearchChanged,
+                    onSearch: _commitSearch,
                   ),
-                  IconButton(
-                    icon: Icon(Icons.info_outline),
-                    onPressed: () => _showLabInfo(context),
-                  ),
-                ],
+                ),
               ),
             ),
           ),
@@ -437,84 +471,147 @@ class _LabPageState extends ConsumerState<LabPage>
     );
   }
 
-  void _showLabInfo(BuildContext context) {
-    showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Row(
-          children: [Icon(Icons.science), SizedBox(width: 8), Text('关于 Lab')],
-        ),
-        content: const Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('这里存放各类 demo 与实验性功能。'),
-            SizedBox(height: 12),
-            Text('· 每个 demo 独立运行'),
-            Text('· 由 lab 注册表统一管理'),
-            Text('· 可随意迭代，不影响主流程'),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('关闭'),
-          ),
-        ],
-      ),
-    );
+  // ── 搜索 ──
+
+  /// 按 标题 / 描述 / slug 不区分大小写过滤；空串返回原列表（不重建）。
+  List<MapEntry<String, DemoPage>> _filterDemos(
+    List<MapEntry<String, DemoPage>> demos,
+    String raw,
+  ) {
+    final q = raw.trim().toLowerCase();
+    if (q.isEmpty) return demos;
+    return demos.where((e) {
+      final d = e.value;
+      return d.title.toLowerCase().contains(q) ||
+          d.description.toLowerCase().contains(q) ||
+          e.key.toLowerCase().contains(q);
+    }).toList();
   }
 
-  void _showCacheInfo(BuildContext context) async {
-    final cacheService = LabImageCacheService();
-    await cacheService.init();
-    final cacheSize = await cacheService.getCacheSize();
+  void _onSearchChanged(String value) {
+    setState(() => _searchQuery = value);
+    // 结果集收缩后视口可能落在已不存在的范围，回到顶部对准最新结果。
+    if (_gridScrollController.hasClients) {
+      _gridScrollController.jumpTo(0);
+    }
+  }
 
-    if (!context.mounted) return;
+  /// 「搜索」按钮 / 键盘搜索键：收起键盘（过滤是即时的，无需二次触发）。
+  void _commitSearch() {
+    _searchFocus.unfocus();
+  }
 
-    showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Row(
-          children: [
-            Icon(Icons.cleaning_services),
-            SizedBox(width: 8),
-            Text('图片缓存'),
-          ],
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('缓存大小：${formatFileSize(cacheSize)}'),
-            const SizedBox(height: 8),
-            const Text('缩略图用于加速大图加载。'),
-            const SizedBox(height: 12),
-            const Text('清空后预览图会重新生成。'),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('取消'),
+  Widget _buildNoResultState(ThemeData theme) {
+    return Center(
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(
+            Icons.search_off_rounded,
+            size: 64,
+            color: theme.colorScheme.outline,
           ),
-          OutlinedButton(
-            onPressed: () async {
-              await cacheService.clearCache();
-              if (context.mounted) {
-                Navigator.pop(context);
-                AppNotification.show(context, '缓存已清空', type: AppNotificationType.success);
-              }
-            },
-            style: OutlinedButton.styleFrom(
-              foregroundColor: Theme.of(context).colorScheme.error,
-              side: BorderSide(color: Theme.of(context).colorScheme.error.withValues(alpha: 0.5)),
+          const SizedBox(height: 16),
+          Text(
+            '没有匹配「${_searchQuery.trim()}」的 demo',
+            style: theme.textTheme.titleMedium?.copyWith(
+              color: theme.colorScheme.outline,
             ),
-            child: const Text('清空缓存'),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            '换个关键词试试（标题 / 描述 / slug）',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.outline,
+            ),
           ),
         ],
       ),
     );
   }
+}
 
+/// 顶部搜索条 —— 布局参考美团首页搜索胶囊（只取结构，不取配色）：
+/// 一条圆角胶囊，左端搜索图标 + 输入区，右端内嵌「搜索」按钮。
+/// 颜色走主题 token：中性浅底 + 细描边，强调由右侧主色按钮承载。
+class _LabSearchBar extends StatelessWidget {
+  final TextEditingController controller;
+  final FocusNode focusNode;
+  final String query;
+  final double pillHeight;
+  final ValueChanged<String> onChanged;
+  final VoidCallback onSearch;
+
+  const _LabSearchBar({
+    required this.controller,
+    required this.focusNode,
+    required this.query,
+    required this.pillHeight,
+    required this.onChanged,
+    required this.onSearch,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final hasText = query.trim().isNotEmpty;
+
+    return Container(
+      height: pillHeight + 12,
+      padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
+      child: Container(
+        height: pillHeight,
+        padding: const EdgeInsets.fromLTRB(12, 0, 4, 0),
+        decoration: BoxDecoration(
+          color: cs.onSurface.withValues(alpha: 0.05),
+          borderRadius: BorderRadius.circular(pillHeight / 2),
+          border: Border.all(color: cs.onSurface.withValues(alpha: 0.12)),
+        ),
+        child: Row(
+          children: [
+            Icon(Icons.search_rounded, size: 18, color: cs.onSurfaceVariant),
+            const SizedBox(width: 8),
+            Expanded(
+              child: TextField(
+                controller: controller,
+                focusNode: focusNode,
+                onChanged: onChanged,
+                onSubmitted: (_) => onSearch(),
+                textInputAction: TextInputAction.search,
+                textAlignVertical: TextAlignVertical.center,
+                style: Theme.of(context).textTheme.bodyMedium,
+                decoration: const InputDecoration.collapsed(
+                  hintText: '搜索 demo',
+                ),
+              ),
+            ),
+            if (hasText)
+              IconButton(
+                icon: Icon(Icons.cancel_rounded,
+                    size: 18, color: cs.onSurfaceVariant),
+                tooltip: '清空',
+                visualDensity: VisualDensity.compact,
+                onPressed: () {
+                  controller.clear();
+                  onChanged('');
+                },
+              ),
+            const SizedBox(width: 4),
+            FilledButton(
+              onPressed: onSearch,
+              style: FilledButton.styleFrom(
+                minimumSize: const Size(56, 36),
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                shape: const StadiumBorder(),
+                backgroundColor: cs.primary,
+                foregroundColor: cs.onPrimary,
+                elevation: 0,
+              ),
+              child: const Text('搜索'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
