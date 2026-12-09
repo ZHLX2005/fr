@@ -155,6 +155,10 @@ class _SortableGrid extends ConsumerWidget {
                     entry: entries[i],
                     isHome: i == 0,
                     onTap: () {
+                      // push 形态 =「路由壳」：带自带回退栈的入口页（如 AI
+                      // 外壳）在 pop 回调里按 Navigator.canPop() 识别出
+                      // 路由壳形态，回退时 pop 自己落回本页（而非切主壳
+                      // tab）——见 ai_container.dart _onShellPopInvoked。
                       Navigator.of(
                         context,
                       ).push(MaterialPageRoute(builder: entries[i].builder));
