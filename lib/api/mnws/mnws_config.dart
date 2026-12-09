@@ -14,7 +14,7 @@ class MnWsConfig {
   /// mn-ws server 半的对外地址。
   ///
   /// 与 mn-ws 自己的 `MN_WS_*` 配置逐字一致；换部署就改这里一处。
-  static const String baseUrl = 'http://1.94.101.189:7777';
+  static const String baseUrl = 'http://43.143.58.89:7777';
 
   /// 认证中心地址。与 auth-hub 的 IDP_ISSUER 逐字一致。
   ///

@@ -14,7 +14,7 @@
 class RemoteTypeConfig {
   RemoteTypeConfig._();
 
-  static const String serverBaseUrl = 'http://1.94.101.189:8790';
+  static const String serverBaseUrl = 'http://43.143.58.89:8790';
 
   /// mn-rt 与认证中心同处一个生态，但它是**独立后端**：自己的响应形状
   /// （裸对象，没有 goframe 那层 `code/data` 信封）、自己的凭据（本服务签发的
