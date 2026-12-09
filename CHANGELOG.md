@@ -9,6 +9,10 @@
 
 ## 2026-12-09
 
+### Lab（lab）
+
+- **refactor** **APPGate 整体迁出 fr**（任务 #69）：APPgate（VpnService 抓包 + 分应用联网控制，Kotlin 原生核心 16 文件 + Dart 13 文件 + BouncyCastle 9MB 依赖）迁移至姊妹项目 **fr-bg（大豆子，github.com/joke-lx/fr-bg）**，fr 保持轻量。随迁出同步：① `lab_bootstrap` 摘掉 `registerAppGateDemo()` 与 `AppGateSessionBridge` 启动桥，Lab 列表不再出现 APPGate；② `MainActivity` 摘掉 `AppGateChannel` 注册与 `REQ_PREPARE_VPN` 授权回填分支；③ Manifest 摘掉 `BIND_VPN_SERVICE` / `QUERY_ALL_PACKAGES` / `FOREGROUND_SERVICE_SPECIAL_USE` 三权限与 `AppGateVpnService` 服务声明（`QUERY_ALL_PACKAGES` 是 Play 政策强管控项，摘掉后 fr 少一个上架被拒理由）；④ Gradle 摘掉 BouncyCastle（bcprov/bcpkix）与 JUnit 依赖，debug 构建摘掉专为解密链路服务的 `network_security_config`（信任用户 CA）；⑤ 删除 appgate 三个 Dart 测试与 5 个 Kotlin 单测、`docs/appgate-https-mitm.md` 等两篇文档。验证：`flutter analyze` 零 error；`build_runner` 通过；后续随 1.14.0 发版。fr 侧「会话托管监视」面板不再出现网关条目（桥已随迁走），其余功能不受影响。
+
 ### AI 助手（ai）
 
 - **fix** AI 助手外壳**反馈第 9 轮**三项：① **主页面卡片圆角加大**——左侧圆角由 `24·t` 改为 `32·min(1, 2t)`，拖到 50% 进度即达全量，滑动途中卡片感就足够明显（此前拖动中途只有十几 px）；② **侧栏入场方向更正**——上一轮的「自底部上移 36px」方向不对且距离过大，改为**向四周增大**：以中心为锚点、四边等距向内收缩 `(1-t)²·12px`，展开时向四周撑开到位（渐显 0.2→1 与二次缓动保留；动效仍套在第 7 轮的 RepaintBoundary 光栅缓存外，只动合成参数不重录内容，四边缝隙由同色底衬垫住）；③ **拖动期间冻结主页面**——横拖开始时先把主页面子树里每个 Scrollable 的惯性滚动就地停住（`stopScrollBallistics`：`jumpTo(当前像素)` = `goIdle()`，不产生位移），并用 `AbsorbPointer` 锁住主页面内部手势与新触点的纵向滚动；主页面横向仍 1:1 跟手，松手即解冻（程序化开合动画不冻结）。附带修掉一个既有隐患：手指落在页面里没有任何竞争识别器的区域时，竞技场只有外壳一个成员会在**按下瞬间**直接判它赢，两道闸门被整个跳过——竖滑 / 纵向占优斜滑 / 反方向滑都会拖动主页面（冻结也会在「只是碰了一下」时误触发）；识别器加 `onlyAcceptDragOnThreshold = true`，无论怎么赢下竞技场都必须先过闸门。验证：flutter analyze `lib/screens/containers` 与全仓零新增问题；临时部件测试 6 条全过——圆角四档进度（0/16/32/32/32）、侧栏四边等距 `(1-t)²·12`、拖动中 `AbsorbPointer` 生效且松手解冻、真实列表的真实惯性滚动被停住且不产生位移、手势回归（1:1 跟手 / 过半展开 / 左滑收起 / 收起态左滑不认 / 竖滑与纵向占优斜滑不认 / 菜单钮可点）、四档 golden 帧目检，测完已删。

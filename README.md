@@ -36,7 +36,7 @@ Flutter 多功能个人应用：时间管理、AI 对话、块编辑笔记、多
 
 ### Lab 实验室
 
-- **49 个实验性 Demo**，经 IoC 容器（`lab_container`）统一注册，覆盖工具、游戏、UI 原型、网络、AI 等类别
+- **57 个实验性 Demo**（APPGate 已迁出至姊妹项目 fr-bg「大豆子」），经 IoC 容器（`lab_container`）统一注册，覆盖工具、游戏、UI 原型、网络、AI 等类别
 - **可钉选 / 可重排 / 可搜索的快捷底栏**：钉选 demo 直达，钉选未溢出时末位槽直连设置
 - **DemoSessionHost 会话托管**：退出页面不断连、回前台自动重连、空闲回收协程
 - 48 张主题化 SVG demo 图标（主色 / 强调色随主题重染，启动期预热）
@@ -105,9 +105,9 @@ lib/
 │   └── share_receive/ storage/ word_drag/ design/ color/
 ├── lab/                         # 实验室框架
 │   ├── lab_container.dart       # IoC 容器 + DemoPage 注册契约
-│   ├── lab_bootstrap.dart       # 49 个 demo 集中注册
+│   ├── lab_bootstrap.dart       # 57 个 demo 集中注册
 │   ├── demo_session_host.dart   # demo 会话托管（不断连 / 空闲回收）
-│   └── demos/                   # 49 个 demo 页面
+│   └── demos/                   # 57 个 demo 页面
 ├── native/                      # 原生桥接（home_widget 桌面小组件 / overlay 悬浮窗）
 ├── screens/                     # 壳层页面（chat / profile / settings，游戏中心与 Lab 入口在此）
 ├── services/                    # 业务服务（AI 聊天 provider / 远程输入 / 消息策略 / 节拍器 / APK 下载）

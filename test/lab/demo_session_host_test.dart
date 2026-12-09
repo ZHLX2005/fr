@@ -159,12 +159,12 @@ void main() {
       final host = DemoSessionHost(maintenance: false);
       var disposed = 0;
       host.attach(
-        'appgate',
+        'external-native',
         Object.new,
         onDispose: () async => disposed += 1,
         ownedByHost: false,
       );
-      host.detach('appgate', now: t0);
+      host.detach('external-native', now: t0);
       final reaped = await host.reapIdle(
         timeout: const Duration(minutes: 15),
         now: t0.add(const Duration(hours: 24)),

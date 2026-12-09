@@ -58,9 +58,6 @@ import 'demos/mnws/mnws_demo.dart' show registerMnWsDemo;
 import 'demos/auth_login_demo.dart';
 import 'demos/ai_gallery_demo.dart';
 import 'demos/notification_pull/notification_pull_demo.dart';
-import 'demos/appgate_demo.dart' show registerAppGateDemo;
-import 'demos/appgate/appgate_service.dart';
-import 'demos/appgate/appgate_session.dart' show AppGateSessionBridge;
 
 // 注册所有 Demo 页面
 void registerAllDemos() {
@@ -120,13 +117,12 @@ void registerAllDemos() {
   registerMnWsDemo();
   registerAiGalleryDemo();
   registerNotificationPullDemo();
-  registerAppGateDemo();
 }
 
 // 初始化 Lab 模块
+//
+// 注：APPGate（VpnService 抓包 + 分应用联网控制）已整体迁出至姊妹项目
+// fr-bg（大豆子，github.com/joke-lx/fr-bg）——重实验不再进 fr。
 void bootstrapLab() {
   registerAllDemos();
-  // APPGate 会话镜像桥：把原生 VPN 运行态同步进 DemoSessionHost，
-  // 让「会话托管监视」面板能看到运行中的网关（非 Android no-op）。
-  AppGateSessionBridge.start(AppGateService.instance);
 }

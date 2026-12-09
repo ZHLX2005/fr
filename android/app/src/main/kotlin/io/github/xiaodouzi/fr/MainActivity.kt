@@ -10,7 +10,6 @@ import android.os.Build
 import android.os.Bundle
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
-import io.github.xiaodouzi.fr.native.appgate.AppGateChannel
 import io.github.xiaodouzi.fr.native.clock.ClockChannel
 import io.github.xiaodouzi.fr.native.crash.CrashLogChannel
 import io.github.xiaodouzi.fr.native.crash.CrashLogHandler
@@ -37,7 +36,6 @@ class MainActivity : FlutterActivity() {
     private lateinit var floatingChannel: FloatingChannel
     private lateinit var volumeChannel: VolumeChannel
     private lateinit var novelVolumeKeyChannel: NovelVolumeKeyChannel
-    private lateinit var appGateChannel: AppGateChannel
 
     private var mediaProjectionManager: MediaProjectionManager? = null
     private var regionCaptureReceiver: BroadcastReceiver? = null
@@ -201,11 +199,6 @@ class MainActivity : FlutterActivity() {
 
         // Novel Reader Volume Key Channel
         novelVolumeKeyChannel = NovelVolumeKeyChannel(messenger)
-
-        // APPGate VPN 抓包/拦截 Channel
-        appGateChannel = AppGateChannel(messenger, this).apply {
-            setMethodCallHandler()
-        }
     }
 
     private fun notifyFlutter(method: String, args: Any?) {
@@ -241,11 +234,6 @@ class MainActivity : FlutterActivity() {
         when (requestCode) {
             OVERLAY_SCREEN_CAPTURE_REQUEST_CODE -> handleScreenCaptureResult(resultCode, data, "overlay")
             PIGMENT_SCREEN_CAPTURE_REQUEST_CODE -> handleScreenCaptureResult(resultCode, data, "pigment")
-            AppGateChannel.REQ_PREPARE_VPN -> {
-                if (::appGateChannel.isInitialized) {
-                    appGateChannel.onPrepareResult(resultCode == Activity.RESULT_OK)
-                }
-            }
         }
     }
 
