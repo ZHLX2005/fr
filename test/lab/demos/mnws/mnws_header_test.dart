@@ -7,7 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:xiaodouzi_fr/lab/demos/mnws/mnws_demo.dart';
-import 'package:xiaodouzi_fr/screens/profile/lab/demo_detail_page.dart';
+import 'package:xiaodouzi_fr/screens/lab/demo_detail_page.dart';
 
 void main() {
   testWidgets('mn-ws 首页只长一条头部，标题就是底栏那颗 tab 的名字', (tester) async {

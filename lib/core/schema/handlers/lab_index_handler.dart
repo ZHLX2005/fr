@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-import '../../../screens/containers/lab_container.dart';
+import '../../../screens/lab/lab_container.dart';
 import '../fr_route_handler.dart';
 
 /// fr://lab → LabPage 首页

@@ -14,11 +14,11 @@ description: FR Lab registry、DemoPage、收藏面板和游戏中心的真实�
 | 改动目标 | 当前实现入口 | 下一步 |
 |---|---|---|
 | DemoPage/slug/type/session scope | `lib/lab/lab_container.dart` | 阅读 `DemoPage` 与 `DemoRegistry`；新增 demo 后在 `lab_bootstrap.dart` 注册 |
-| Lab 列表、收藏面板装配 | `lib/screens/containers/lab_container.dart` | 找对应 builder/Provider，确认重建边界 |
-| 下拉收藏面板状态/metrics | `lib/screens/profile/lab/lab_panel/lab_panel_state_machine.dart` | 纯状态转移尽量在此测试，不把手势条件塞回页面 |
-| 指针/滚动/把手的输入协调 | `lib/screens/profile/lab/lab_panel/lab_panel_gesture.dart` | 修改某一路输入时核对其他路径及 cancel 收尾 |
-| Demo 网格与卡片 | `lib/screens/profile/lab/demo_grid/` | 检查 instance 去重、item builder 与重绘范围 |
-| 游戏中心 | `lib/screens/containers/game_center_container.dart`、`game_center/` | 新游戏必须同步 kGameMeta、Demo 注册和 kGameCenterCatalog；发布目录流程见 [[A05-游戏中心扩展]] |
+| Lab 列表、收藏面板装配 | `lib/screens/lab/lab_container.dart` | 找对应 builder/Provider，确认重建边界 |
+| 下拉收藏面板状态/metrics | `lib/screens/lab/lab_panel/lab_panel_state_machine.dart` | 纯状态转移尽量在此测试，不把手势条件塞回页面 |
+| 指针/滚动/把手的输入协调 | `lib/screens/lab/lab_panel/lab_panel_gesture.dart` | 修改某一路输入时核对其他路径及 cancel 收尾 |
+| Demo 网格与卡片 | `lib/screens/lab/demo_grid/` | 检查 instance 去重、item builder 与重绘范围 |
+| 游戏中心 | `lib/screens/game_center/game_center_container.dart`、`lib/screens/game_center/` | 新游戏必须同步 kGameMeta、Demo 注册和 kGameCenterCatalog；发布目录流程见 [[A05-游戏中心扩展]] |
 | Demo 详情页/共享封面 | `demo_detail_page.dart`、`demo_cover_image.dart` | Lab/游戏中心共用外壳，先复用现有组件 |
 
 上述文件路径是当前入口导航，不表示目录下每个文件职责永不变化；修改前确认符号仍存在。
@@ -73,6 +73,6 @@ Demo 默认单文件，不以目录树整洁为由先拆文件。超过约 400 �
 ## 验证出口
 
 - 跑与本页改动对应的测试：新增/改动 demo 后运行相应 registry/slug 测试；动游戏目录后运行 `test/lab/game_center_catalog_test.dart`（目录 ↔ 注册表 ↔ kGameMeta 双向一致）。
-- 按本页改动范围跑 `flutter analyze lib/lab lib/screens/profile/lab`。
+- 按本页改动范围跑 `flutter analyze lib/lab lib/screens/lab lib/screens/game_center`。
 - 面板交互改动按 §3 清单回归：展开、半途松手、取消指针、快速重复操作、滚动及收藏管理。
 - 通用交付门槛见 [[A00-FR模块开发路由]] 动线收尾。

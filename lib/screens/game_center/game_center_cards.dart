@@ -10,10 +10,10 @@
 
 import 'package:flutter/material.dart';
 
-import '../../../../core/game_kit/skin/game_center_skin_spec.dart';
-import '../../../../lab/lab_container.dart';
-import '../providers/lab_card_provider.dart';
-import '../../../../core/game_center/game_meta.dart';
+import '../../../core/game_kit/skin/game_center_skin_spec.dart';
+import '../../../lab/lab_container.dart';
+import '../lab/providers/lab_card_provider.dart';
+import '../../../core/game_center/game_meta.dart';
 import 'game_center_artwork.dart';
 
 // ══════════════════════════════════════════════════════════════

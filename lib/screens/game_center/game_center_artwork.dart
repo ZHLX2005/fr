@@ -14,9 +14,9 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
-import '../../../../core/ui/lab/icons/main.dart';
-import '../demo_cover_image.dart';
-import '../../../../core/game_center/game_meta.dart';
+import '../../../core/ui/lab/icons/main.dart';
+import '../lab/demo_cover_image.dart';
+import '../../../core/game_center/game_meta.dart';
 
 class GameArtwork extends StatelessWidget {
   const GameArtwork({

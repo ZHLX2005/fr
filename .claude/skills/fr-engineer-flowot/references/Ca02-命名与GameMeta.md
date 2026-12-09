@@ -58,7 +58,7 @@ const Map<String, GameMeta> kGameMeta = {
 **发现失配的检查**：
 
 ```bash
-flutter analyze lib/lab/ lib/screens/profile/lab/
+flutter analyze lib/lab/ lib/screens/lab lib/screens/game_center
 # 看 GameMeta 的 key 列表，对照 demo 的 slug
 ```
 
@@ -84,7 +84,7 @@ flutter analyze lib/lab/ lib/screens/profile/lab/
 
 **新增分类**（极少发生）需同步改 3 处：
 
-1. `GameCategory` 加 `static const String`（lib/screens/profile/lab/game_center/`const_game_center.dart` 的 `GameCategory` 定义（按符号检索，行号会漂移））
+1. `GameCategory` 加 `static const String`（`lib/core/game_center/game_meta.dart` 的 `GameCategory` 定义（按符号检索，行号会漂移））
 2. `kGameCategoryTabs` 加一项（决定 tab 顺序）
 3. `kGameCategoryIcons` 加一个 `IconData` + `kGameCategoryLabels` 加一个标签
 
@@ -136,15 +136,15 @@ flutter analyze lib/lab/ lib/screens/profile/lab/
 grep -rn "title =>" lib/lab/demos/*_lua_demo.dart lib/lab/demos/reversi_demo.dart lib/lab/demos/chess_online_demo.dart
 
 # 列 kGameMeta 所有 key
-grep -nE "^\s+'[a-z-]+':" lib/screens/profile/lab/game_center/const_game_center.dart
+grep -nE "^\s+'[a-z-]+':" lib/core/game_center/game_meta.dart
 
 # diff：任何 demo slug 缺 kGameMeta 条目 = fallback
-flutter analyze lib/lab/ lib/screens/profile/lab/
+flutter analyze lib/lab/ lib/screens/lab lib/screens/game_center
 ```
 
 **对照表**（2026-08-30 当前状态）：
 
-> 注：以下为 2026-08-30 快照；联机条目持续新增（chess/draughts/go 等已 lobby spec 化），现状以 lib/screens/profile/lab/game_center/const_game_center.dart 的 kGameMeta 为准，命名落地由 core/game_kit/lobby/ 各 *_lobby_spec.dart 承接。
+> 注：以下为 2026-08-30 快照；联机条目持续新增（chess/draughts/go 等已 lobby spec 化），现状以 lib/core/game_center/game_meta.dart 的 kGameMeta 为准，命名落地由 core/game_kit/lobby/ 各 *_lobby_spec.dart 承接。
 
 | slug | title | 联机分类 | 备注 |
 |---|---|---|---|

@@ -13,7 +13,7 @@ description: 顶部 App Bar 样式 · 子类方案 —— 可拉伸 Banner + 圆
 
 视觉目标（一句话）：顶部一张可点击的大图/渐变 banner，下拉 overscroll 时整个 banner 区域被拉伸成弹性区域再回弹，banner 与下方列表之间是**无可见接缝的圆角过渡**，列表背景色"贴进"AppBar 下方。
 
-落地代码段参考 `lib/screens/containers/profile_container.dart`（search: `flexibleSpace`）。
+落地代码段参考 `lib/screens/profile/profile_container.dart`（search: `flexibleSpace`）。
 
 ---
 
@@ -236,5 +236,5 @@ SliverToBoxAdapter(
 ## 验证出口
 
 - 视觉与交互自检按上文「验收 checklist」逐条过：静止弧顶可见、下拉 stretch 回弹、上滑与下拉过程中接缝均无发丝线、点击 banner 触发回调、主题切换时三色一致。
-- 改动落在落地代码 `lib/screens/containers/profile_container.dart` 所在目录时，跑 `flutter analyze lib/screens/containers`。
+- 改动落在落地代码 `lib/screens/profile/profile_container.dart` 所在目录时，跑 `flutter analyze lib/screens/profile`。
 - 通用交付门槛见 [[E00-UI骨架地图]] pre-flight 六步收尾。

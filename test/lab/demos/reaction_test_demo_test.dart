@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:xiaodouzi_fr/core/theme/app_theme.dart';
 import 'package:xiaodouzi_fr/lab/demos/reaction_test_demo.dart';
-import 'package:xiaodouzi_fr/screens/profile/lab/demo_detail_page.dart';
+import 'package:xiaodouzi_fr/screens/lab/demo_detail_page.dart';
 
 /// WCAG 相对对比度。
 double _contrast(Color a, Color b) {

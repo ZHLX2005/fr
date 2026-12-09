@@ -6,7 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:xiaodouzi_fr/lab/demos/api_test_demo.dart';
-import 'package:xiaodouzi_fr/screens/profile/lab/demo_detail_page.dart';
+import 'package:xiaodouzi_fr/screens/lab/demo_detail_page.dart';
 
 void main() {
   testWidgets('API 测试 → 直接是 APK 下载页：没有 Tab、语音合成不再出现', (tester) async {

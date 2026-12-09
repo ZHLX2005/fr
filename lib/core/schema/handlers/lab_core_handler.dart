@@ -2,8 +2,8 @@ import 'package:flutter/material.dart';
 
 import 'package:xiaodouzi_fr/core/focus/focus_timer_page.dart';
 import 'package:xiaodouzi_fr/core/timetable/presentation/timetable_page.dart';
-import '../../../screens/containers/profile_container.dart';
-import '../../../screens/containers/ai_container.dart';
+import '../../../screens/profile/profile_container.dart';
+import '../../../screens/ai/ai_container.dart';
 import '../fr_route_handler.dart';
 
 /// fr://lab/core/{pageKey} → 核心页直连

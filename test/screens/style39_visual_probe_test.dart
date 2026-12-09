@@ -13,7 +13,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:xiaodouzi_fr/core/nav/nav_pins_notifier.dart';
 import 'package:xiaodouzi_fr/lab/lab_bootstrap.dart';
 import 'package:xiaodouzi_fr/lab/lab_container.dart';
-import 'package:xiaodouzi_fr/screens/profile/lab/demo_grid/demo_reveal_grid.dart';
+import 'package:xiaodouzi_fr/screens/lab/demo_grid/demo_reveal_grid.dart';
 import 'package:xiaodouzi_fr/screens/settings/app_settings_page.dart';
 
 void main() {

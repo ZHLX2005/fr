@@ -6,7 +6,7 @@ import 'package:photo_manager/photo_manager.dart';
 
 import '../../core/ui/global/notification/main.dart';
 import '../../services/gallery_service.dart';
-import '../../screens/profile/lab/reveal_item.dart';
+import '../../screens/lab/reveal_item.dart';
 import '../lab_container.dart';
 import 'ai_gallery/ai_gallery_detail_page.dart';
 import 'ai_gallery/ai_gallery_log.dart';

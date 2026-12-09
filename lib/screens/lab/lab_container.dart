@@ -14,13 +14,13 @@ import '../../core/nav/nav_entry.dart';
 import '../../core/nav/nav_route.dart';
 import '../../lab/lab_container.dart';
 import '../../core/ui/global/nav/main.dart';
-import '../profile/lab/demo_detail_page.dart';
-import '../profile/lab/demo_grid/demo_reveal_grid.dart';
-import '../profile/lab/lab_panel/lab_panel_colors.dart';
-import '../profile/lab/lab_panel/lab_panel_content.dart';
-import '../profile/lab/lab_panel/lab_panel_gesture.dart';
-import '../profile/lab/lab_panel/lab_panel_state_machine.dart';
-import '../profile/lab/lab_perf_log.dart';
+import 'demo_detail_page.dart';
+import 'demo_grid/demo_reveal_grid.dart';
+import 'lab_panel/lab_panel_colors.dart';
+import 'lab_panel/lab_panel_content.dart';
+import 'lab_panel/lab_panel_gesture.dart';
+import 'lab_panel/lab_panel_state_machine.dart';
+import 'lab_perf_log.dart';
 
 class LabPage extends ConsumerStatefulWidget {
   /// 是否排除游戏类 demo。默认 true：实验室语义下游戏统一由游戏中心承载。
@@ -76,8 +76,10 @@ class _LabPageState extends ConsumerState<LabPage>
   // ── 顶部搜索框 ──
   // 布局参考（美团首页搜索条）：胶囊输入框 + 右端内嵌「搜索」按钮；
   // 颜色不参考，全部走主题 token。输入即过滤 demo 网格（标题 / 描述 / slug）。
-  static const double _kSearchBarHeight = 56;
-  static const double _kSearchPillHeight = 44;
+  // 第 3 轮反馈：顶部不再有「Lab」title 行 —— 搜索条本身就是 AppBar 的
+  // toolbar；被 push 打开时 automaticallyImplyLeading 仍给出返回箭头。
+  static const double _kSearchBarHeight = 48;
+  static const double _kSearchPillHeight = 36;
 
   final TextEditingController _searchController = TextEditingController();
   final FocusNode _searchFocus = FocusNode();
@@ -322,7 +324,7 @@ class _LabPageState extends ConsumerState<LabPage>
       child: Scaffold(
         backgroundColor: theme.scaffoldBackgroundColor,
         appBar: PreferredSize(
-          preferredSize: const Size.fromHeight(48 + _kSearchBarHeight),
+          preferredSize: const Size.fromHeight(_kSearchBarHeight),
           child: RepaintBoundary(
             child: ValueListenableBuilder<double>(
               valueListenable: _progressNotifier,
@@ -340,19 +342,17 @@ class _LabPageState extends ConsumerState<LabPage>
                 );
               },
               child: AppBar(
-                toolbarHeight: 48,
+                toolbarHeight: _kSearchBarHeight,
                 automaticallyImplyLeading: navCanPop(context),
-                title: const Text('Lab'),
-                bottom: PreferredSize(
-                  preferredSize: const Size.fromHeight(_kSearchBarHeight),
-                  child: _LabSearchBar(
-                    controller: _searchController,
-                    focusNode: _searchFocus,
-                    query: _searchQuery,
-                    pillHeight: _kSearchPillHeight,
-                    onChanged: _onSearchChanged,
-                    onSearch: _commitSearch,
-                  ),
+                titleSpacing: 0,
+                centerTitle: false,
+                title: _LabSearchBar(
+                  controller: _searchController,
+                  focusNode: _searchFocus,
+                  query: _searchQuery,
+                  pillHeight: _kSearchPillHeight,
+                  onChanged: _onSearchChanged,
+                  onSearch: _commitSearch,
                 ),
               ),
             ),
@@ -590,7 +590,11 @@ class _LabSearchBar extends StatelessWidget {
                 icon: Icon(Icons.cancel_rounded,
                     size: 18, color: cs.onSurfaceVariant),
                 tooltip: '清空',
+                // 胶囊只有 36 高：显式收小点击区，避免默认 40+ 目标高度
+                // 在 Row 里撑爆产生纵向溢出条纹。
                 visualDensity: VisualDensity.compact,
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
                 onPressed: () {
                   controller.clear();
                   onChanged('');
@@ -600,8 +604,9 @@ class _LabSearchBar extends StatelessWidget {
             FilledButton(
               onPressed: onSearch,
               style: FilledButton.styleFrom(
-                minimumSize: const Size(56, 36),
+                minimumSize: const Size(52, 28),
                 padding: const EdgeInsets.symmetric(horizontal: 14),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 shape: const StadiumBorder(),
                 backgroundColor: cs.primary,
                 foregroundColor: cs.onPrimary,

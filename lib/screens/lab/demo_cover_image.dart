@@ -16,7 +16,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
-import '../../../services/lab_image_cache_service.dart';
+import '../../services/lab_image_cache_service.dart';
 
 class DemoCoverImage extends StatefulWidget {
   const DemoCoverImage({

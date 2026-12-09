@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'package:xiaodouzi_fr/lab/lab_container.dart';
-import '../../../screens/profile/lab/demo_detail_page.dart';
+import '../../../screens/lab/demo_detail_page.dart';
 import '../fr_route_handler.dart';
 
 /// fr://lab/demo/{demoKey} → DemoPage

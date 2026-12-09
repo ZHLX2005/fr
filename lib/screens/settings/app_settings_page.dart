@@ -17,7 +17,7 @@ import '../../core/ui/brand/fr_brand_lockup.dart';
 import '../../core/ui/brand/fr_wordmark.dart';
 import '../../core/ui/brand/pea_pod_palette.dart';
 import '../../core/ui/global/nav/main.dart';
-import '../containers/theme_container.dart';
+import '../theme/theme_page.dart';
 import '../profile/easter_egg_modal.dart';
 import 'const_settings.dart';
 import 'pin_editor_sheet.dart';

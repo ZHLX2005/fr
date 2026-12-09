@@ -55,7 +55,7 @@ Material(
 ```
 
 - **组内分隔**：用 hairline（`outline` @ 0.06）或竖向间距，**不要**给每行再描一圈边。
-- **`surfaceTintColor: Colors.transparent` 已被手抄多处**：全仓 12 处（`grep -rn "surfaceTintColor: Colors.transparent" lib/`），其中 10 处在 `lib/core/remotetype/`（`rt_page.dart`、`ui/rt_shortcut_bar.dart`、`ui/rt_input_view.dart`、`ui/rt_pairing_view.dart`、`ui/rt_connecting_overlay.dart`），另 2 处在 `lib/lab/demos/session_host_demo.dart` 与 `lib/screens/profile/lab/demo_detail_page.dart`。同一段浮卡配方重复这么多遍 → **建议抽一个 `ZenFloatCard` widget**（内含 `surface` 底 + `surfaceTintColor: transparent` + 圆角 18 + 阴影），新卡直接复用，别再复制粘贴。
+- **`surfaceTintColor: Colors.transparent` 已被手抄多处**：全仓 12 处（`grep -rn "surfaceTintColor: Colors.transparent" lib/`），其中 10 处在 `lib/core/remotetype/`（`rt_page.dart`、`ui/rt_shortcut_bar.dart`、`ui/rt_input_view.dart`、`ui/rt_pairing_view.dart`、`ui/rt_connecting_overlay.dart`），另 2 处在 `lib/lab/demos/session_host_demo.dart` 与 `lib/screens/lab/demo_detail_page.dart`。同一段浮卡配方重复这么多遍 → **建议抽一个 `ZenFloatCard` widget**（内含 `surface` 底 + `surfaceTintColor: transparent` + 圆角 18 + 阴影），新卡直接复用，别再复制粘贴。
 - **图标瓦**：`primaryContainer` 底 + `onPrimaryContainer` icon，圆角 ~14；在线态可叠 8–10px primary 圆点。
 - **整行可点**：功能列表/电脑列表不要再塞显式「连接」主按钮（见 RemoteType 统一登录路径）。
 
