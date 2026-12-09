@@ -59,9 +59,14 @@ class _SystemMessagesPanelState extends State<SystemMessagesPanel> {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           _scrollToBottom();
         });
+        // 底部留系统 inset（AI 外壳已不再给底栏占位，反馈第 11 轮）——
+        // 否则最后一条消息贴着手势条。
         return ListView.builder(
           controller: _scrollController,
-          padding: const EdgeInsets.symmetric(vertical: 8),
+          padding: EdgeInsets.only(
+            top: 8,
+            bottom: MediaQuery.paddingOf(context).bottom + 8,
+          ),
           itemCount: events.length,
           itemBuilder: (context, i) => factory.create(context, events[i]),
         );

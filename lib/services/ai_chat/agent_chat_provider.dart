@@ -116,7 +116,15 @@ class AgentChatProvider with ChangeNotifier {
     // 添加用户消息
     final userMessage = AIChatMessage.user(eventDescription);
     _messages.add(userMessage);
+    notifyListeners();
+    await _saveMessages();
 
+    await _requestReply(eventDescription);
+  }
+
+  /// 发起一次 Agent 请求：追加 loading 气泡 → 调 API → 用响应（或错误文案）
+  /// 替换 loading 气泡。sendEvent 与 [regenerate] 共用这条通路。
+  Future<void> _requestReply(String content) async {
     // 添加 loading 消息
     final loadingMessage = AIChatMessage.loading();
     _messages.add(loadingMessage);
@@ -129,7 +137,7 @@ class AgentChatProvider with ChangeNotifier {
 
     try {
       // 调用后端 Event Record API
-      final response = await _callEventRecordAPI(eventDescription);
+      final response = await _callEventRecordAPI(content);
 
       // 移除 loading 消息
       _messages.remove(loadingMessage);
@@ -155,6 +163,46 @@ class AgentChatProvider with ChangeNotifier {
     }
 
     _isLoading = false;
+    notifyListeners();
+    await _saveMessages();
+  }
+
+  /// 重新生成指定助手回复（对齐 pi 第 17 次复评 P-5 的招牌动作）：
+  /// 删掉该助手气泡，复用它前一条用户消息的原文重新请求——**不**重复追加
+  /// 一条一模一样的用户气泡。
+  Future<void> regenerate(String assistantId) async {
+    if (_isLoading) return;
+    final idx = _messages.indexWhere((m) => m.id == assistantId);
+    if (idx < 0) return;
+    String? prompt;
+    for (var i = idx - 1; i >= 0; i--) {
+      final m = _messages[i];
+      if (m.role == 'user' && m.content.isNotEmpty) {
+        prompt = m.content;
+        break;
+      }
+    }
+    if (prompt == null) return;
+    _messages.removeAt(idx);
+    notifyListeners();
+    await _saveMessages();
+    await _requestReply(prompt);
+  }
+
+  /// 点赞/点踩助手回复（反馈第 11 轮：气泡工具栏）。再点同值即取消；
+  /// null 直接清空。评价随消息一起持久化。
+  Future<void> setFeedback(String messageId, String? value) async {
+    final idx = _messages.indexWhere((m) => m.id == messageId);
+    if (idx < 0) return;
+    final current = _messages[idx];
+    final next = value != null && current.feedback == value ? null : value;
+    _messages[idx] = AIChatMessage(
+      id: current.id,
+      role: current.role,
+      content: current.content,
+      timestamp: current.timestamp,
+      feedback: next,
+    );
     notifyListeners();
     await _saveMessages();
   }

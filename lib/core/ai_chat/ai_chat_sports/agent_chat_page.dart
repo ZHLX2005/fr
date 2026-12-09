@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get_it/get_it.dart';
 import 'package:provider/provider.dart';
+import 'package:share_plus/share_plus.dart';
 import '../../../services/ai_chat/agent_chat_provider.dart';
 import '../../../services/ai_chat/ai_chat_models.dart';
 import '../../../services/message_strategy/data/data.dart';
@@ -323,6 +324,31 @@ class _MessageBubble extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // 助手消息 = 气泡 + 底部工具行（反馈第 11 轮，豆包参考图同款布局）：
+    // 工具行挂在气泡**下方**靠左对齐，重新生成独占行尾。
+    if (!isMe) {
+      return Align(
+        alignment: Alignment.centerLeft,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _bubble(context),
+            if (!message.isLoading && message.content.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              _AssistantToolbar(message: message),
+            ],
+          ],
+        ),
+      );
+    }
+
+    return Align(
+      alignment: Alignment.centerRight,
+      child: _bubble(context),
+    );
+  }
+
+  Widget _bubble(BuildContext context) {
     final theme = Theme.of(context);
 
     return GestureDetector(
@@ -331,36 +357,147 @@ class _MessageBubble extends StatelessWidget {
         AppNotification.show(context, '已复制到剪贴板',
             type: AppNotificationType.success);
       },
-      child: Align(
-        alignment: isMe ? Alignment.centerRight : Alignment.centerLeft,
-        child: Container(
-          margin: const EdgeInsets.symmetric(vertical: 4),
-          constraints: BoxConstraints(
-            maxWidth: MediaQuery.of(context).size.width * 0.95,
-          ),
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-          decoration: BoxDecoration(
-            color: isMe
-                ? theme.colorScheme.secondary
-                : theme.colorScheme.surfaceContainerHighest,
-            borderRadius: BorderRadius.only(
-              topLeft: const Radius.circular(16),
-              topRight: const Radius.circular(16),
-              bottomLeft: isMe ? const Radius.circular(16) : Radius.zero,
-              bottomRight: isMe ? Radius.zero : const Radius.circular(16),
+      child: Container(
+        margin: const EdgeInsets.symmetric(vertical: 4),
+        constraints: BoxConstraints(
+          maxWidth: MediaQuery.of(context).size.width * 0.95,
+        ),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        // 两侧气泡统一 20 全圆角（豆包参考图同款：不再带缺角尾巴）。
+        decoration: BoxDecoration(
+          color: isMe
+              ? theme.colorScheme.secondary
+              : theme.colorScheme.surfaceContainerHighest,
+          borderRadius: BorderRadius.circular(20),
+        ),
+        child: isMe
+            ? Text(
+                message.content,
+                style: const TextStyle(
+                  color: Colors.white,
+                  height: 1.5,
+                ),
+              )
+            : GetIt.instance<MessageWidgetFactory>().create(
+                context,
+                AutoTextMessageData(message.content),
+              ),
+      ),
+    );
+  }
+}
+
+/// 助手气泡下的工具行（反馈第 11 轮）：复制 / 有用 / 无用 / 分享 靠左，
+/// 重新生成靠右。芯片规格对齐 FR 规则——中性 onSurface 派生浅底 + 细描边，
+/// 选中态（点赞/点踩）强调只由描边与图标色承载，禁止 accent 派生浅底。
+class _AssistantToolbar extends StatelessWidget {
+  final AIChatMessage message;
+
+  const _AssistantToolbar({required this.message});
+
+  @override
+  Widget build(BuildContext context) {
+    final agent = context.read<AgentChatProvider>();
+    final feedback = message.feedback;
+
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _ToolChip(
+          icon: Icons.copy_outlined,
+          tooltip: '复制',
+          onTap: () {
+            Clipboard.setData(ClipboardData(text: message.content));
+            AppNotification.show(context, '已复制到剪贴板',
+                type: AppNotificationType.success);
+          },
+        ),
+        const SizedBox(width: 8),
+        _ToolChip(
+          icon: Icons.thumb_up_outlined,
+          tooltip: '有用',
+          selected: feedback == 'up',
+          onTap: () => agent.setFeedback(message.id, 'up'),
+        ),
+        const SizedBox(width: 8),
+        _ToolChip(
+          icon: Icons.thumb_down_outlined,
+          tooltip: '无用',
+          selected: feedback == 'down',
+          onTap: () => agent.setFeedback(message.id, 'down'),
+        ),
+        const SizedBox(width: 8),
+        _ToolChip(
+          icon: Icons.ios_share_outlined,
+          tooltip: '分享',
+          onTap: () => Share.share(message.content),
+        ),
+        const Spacer(),
+        _ToolChip(
+          icon: Icons.replay_outlined,
+          tooltip: agent.isLoading
+              ? '正在生成中，请稍候'
+              : '基于上一条提问重新生成助手回复',
+          enabled: !agent.isLoading,
+          onTap: () => agent.regenerate(message.id),
+        ),
+      ],
+    );
+  }
+}
+
+/// 工具行单颗芯片：36×30 圆角 10，中性浅底 + 细描边；选中态描边与图标
+/// 换主题色（底色不变）；禁用态整体降透明。
+class _ToolChip extends StatelessWidget {
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onTap;
+  final bool selected;
+  final bool enabled;
+
+  const _ToolChip({
+    required this.icon,
+    required this.tooltip,
+    required this.onTap,
+    this.selected = false,
+    this.enabled = true,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final fg = !enabled
+        ? scheme.onSurface.withValues(alpha: 0.3)
+        : selected
+            ? scheme.primary
+            : scheme.onSurfaceVariant;
+
+    return Tooltip(
+      message: tooltip,
+      child: Opacity(
+        opacity: enabled ? 1 : 0.6,
+        child: Material(
+          color: scheme.onSurface.withValues(alpha: 0.05),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(10),
+            side: BorderSide(
+              color: selected
+                  ? scheme.primary
+                  : scheme.outlineVariant.withValues(alpha: 0.6),
             ),
           ),
-          child: isMe
-              ? Text(
-                  message.content,
-                  style: TextStyle(
-                    color: isMe ? Colors.white : theme.colorScheme.onSurface,
-                  ),
-                )
-              : GetIt.instance<MessageWidgetFactory>().create(
-                  context,
-                  AutoTextMessageData(message.content),
-                ),
+          child: InkWell(
+            onTap: enabled ? onTap : null,
+            customBorder: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: SizedBox(
+              width: 36,
+              height: 30,
+              child: Icon(icon, size: 18, color: fg),
+            ),
+          ),
         ),
       ),
     );

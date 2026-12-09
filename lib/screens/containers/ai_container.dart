@@ -1,7 +1,10 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/ai_chat/ai_chat_format/format_compatibility_page.dart';
 import '../../core/ai_chat/ai_chat_sports/agent_chat_page.dart';
@@ -9,6 +12,9 @@ import '../../core/ai_chat/pi/pi_chat_entry_page.dart';
 import '../../core/ai_chat/receipt_ocr/receipt_ocr_page.dart';
 import '../../core/ai_chat/system_messages/system_events_controller.dart';
 import '../../core/ai_chat/system_messages/system_messages_panel.dart';
+import '../../core/nav/nav_catalog.dart';
+import '../../core/nav/nav_pins_notifier.dart';
+import '../../core/nav/nav_selection_request.dart';
 import '../../core/ui/global/dialog/main.dart';
 import '../../core/ui/global/nav/main.dart';
 import 'ai_assistant_settings_hub.dart';
@@ -141,15 +147,15 @@ void stopScrollBallistics(GlobalKey key) {
 /// - 侧边栏功能项 → 主页面**就地切换**为该助手的内嵌页
 ///   （IndexedStack 保各页状态，切换不丢输入/列表）
 /// - 侧边栏「最近」→ pi 真实会话；「设置」→ 多应用设置聚合页（Tab 切换）
-class HomePage extends StatefulWidget {
+class HomePage extends ConsumerStatefulWidget {
   const HomePage({super.key});
 
   @override
-  State<HomePage> createState() => HomePageState();
+  ConsumerState<HomePage> createState() => HomePageState();
 }
 
 /// 公开状态类：测试钩子（@visibleForTesting）只有在类可见时才能被测试跨库触达。
-class HomePageState extends State<HomePage>
+class HomePageState extends ConsumerState<HomePage>
     with SingleTickerProviderStateMixin {
   static const Duration _animDuration = Duration(milliseconds: 320);
   static const Curve _animCurve = Curves.easeOutCubic;
@@ -312,12 +318,12 @@ class HomePageState extends State<HomePage>
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    // 键盘弹起时主壳会隐藏浮动底栏，此时不预留占位。
-    final keyboardUp = MediaQuery.viewInsetsOf(context).bottom > 0;
-    final reserve =
-        keyboardUp ? 0.0 : QuickNavBottomBar.bodyBottomReserve(context);
+    // AI 中心入口 hidesBottomBar=true（反馈第 11 轮）：主壳不再画浮层底栏，
+    // 外壳不再给底栏留占位——内嵌页自己用 SafeArea 吃掉系统底部 inset，
+    // 输入条贴到真实底部（此前被 64+16 的底栏高度顶得「偏上」）。
+    final safeBottom = MediaQuery.paddingOf(context).bottom;
 
-    return Scaffold(
+    final scaffold = Scaffold(
       backgroundColor: scheme.surface,
       // 侧滑手势挂在整个外壳上（父级 translucent：子内容照常命中、点击不被挡）。
       // 主页面**任意位置右滑**拉出侧边栏（与展开态任意位置左滑推回对称，
@@ -391,7 +397,7 @@ class HomePageState extends State<HomePage>
                               .firstWhere((e) => e.title == '小助手'),
                         ),
                         recentRefresh: _recentRefresh,
-                        bottomReserve: reserve,
+                        bottomReserve: safeBottom,
                       ),
                     ),
                   ),
@@ -468,7 +474,7 @@ class HomePageState extends State<HomePage>
                       ),
                       child: KeyedSubtree(
                         key: _mainKey,
-                        child: _buildMain(context, reserve),
+                        child: _buildMain(context),
                       ),
                     ),
                   ),
@@ -479,9 +485,39 @@ class HomePageState extends State<HomePage>
         ),
       ),
     );
+
+    return PopScope(
+      // 回退栈（反馈第 11 轮）：点击进入 → 主页面；主页面回退 → 侧边栏；
+      // 侧边栏回退 → 退出外壳（切回首页；AI 已是首页时交回系统默认）。
+      // 设置页是普通 push 路由，pop 回外壳后继续沿用同一栈。
+      canPop: false,
+      onPopInvokedWithResult: _onShellPopInvoked,
+      child: scaffold,
+    );
   }
 
-  Widget _buildMain(BuildContext context, double reserve) {
+  /// 外壳回退栈（反馈第 11 轮）：
+  /// - 收起态回退 → 展开侧边栏（先见侧边栏，再见系统退出）；
+  /// - 展开态回退 → 退出外壳：主壳选中页切回首页（AI 不是首页时）；
+  ///   AI 已是首页时交回系统默认（Android 退出应用；iOS 系统不执行程序化退出）。
+  void _onShellPopInvoked(bool didPop, Object? result) {
+    if (didPop) return;
+    if (!_open) {
+      _setOpen(true);
+      return;
+    }
+    final homeId = ref.read(navPinsProvider).homeId;
+    // 离开前把侧边栏收起：外壳 State 在主壳 IndexedStack 里常驻，不收的话
+    // 重新进入会直接停在展开态（反馈第 11 轮「点击进入首先看到的是主页面」）。
+    if (_open) _setOpen(false);
+    if (homeId != kAiNavId) {
+      ref.read(navSelectionRequestProvider.notifier).request(homeId);
+      return;
+    }
+    unawaited(SystemNavigator.pop());
+  }
+
+  Widget _buildMain(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final entry = kAssistantEntries[_activeIndex];
@@ -516,13 +552,12 @@ class HomePageState extends State<HomePage>
           height: 1,
           color: scheme.outlineVariant.withValues(alpha: 0.6),
         ),
+        // 不再包底栏占位 Padding（反馈第 11 轮：底栏已隐）——内嵌页各自的
+        // SafeArea / 底部内边距直接贴到系统底部。
         Expanded(
-          child: Padding(
-            padding: EdgeInsets.only(bottom: reserve),
-            child: IndexedStack(
-              index: _activeIndex,
-              children: _entryPages,
-            ),
+          child: IndexedStack(
+            index: _activeIndex,
+            children: _entryPages,
           ),
         ),
       ],

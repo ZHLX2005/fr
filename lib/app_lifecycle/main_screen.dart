@@ -13,6 +13,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/nav/nav_catalog.dart';
 import '../core/nav/nav_pins_notifier.dart';
+import '../core/nav/nav_selection_request.dart';
 import '../core/ui/global/nav/main.dart';
 import '../core/ui/global/sheet/main.dart';
 import 'apk_auto_update_host.dart';
@@ -253,8 +254,23 @@ class _MainScreenState extends ConsumerState<MainScreen> {
     // 条件。请求按 nav id 记名，只有请求方是当前选中页才生效——IndexedStack
     // 里钉选页的 State 全部常驻，裸 bool 会把离场页面的请求泄漏到别的页。
     final hideRequest = ref.watch(bottomBarVisibilityProvider);
+    // 入口的静态隐匿属性（AI 助手外壳）：选中它就不画底栏，与动态请求并存。
+    final selectedEntry = navEntryById(selected);
     final shouldHide =
-        (hideRequest != null && hideRequest == selected) || keyboard > 0;
+        (hideRequest != null && hideRequest == selected) ||
+        keyboard > 0 ||
+        (selectedEntry?.hidesBottomBar ?? false);
+
+    // 页面的一次性「切选中页」请求（AI 外壳侧边栏回退 → 回首页）：
+    // 下一帧执行避免 build 期 setState，消费后立刻清空防常驻脏值。
+    ref.listen<String?>(navSelectionRequestProvider, (_, next) {
+      if (next == null) return;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _select(next);
+        ref.read(navSelectionRequestProvider.notifier).consume();
+      });
+    });
 
     return Stack(
       children: [

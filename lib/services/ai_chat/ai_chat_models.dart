@@ -8,17 +8,30 @@ class AIChatMessage {
   final DateTime timestamp;
   final bool isLoading; // 是否正在加载中
 
+  /// 用户对这条助手回复的评价：'up' / 'down' / null（未评）。
+  /// 随消息一起持久化（反馈第 11 轮：气泡工具栏点赞/点踩）。
+  final String? feedback;
+
   AIChatMessage({
     required this.id,
     required this.role,
     required this.content,
     required this.timestamp,
     this.isLoading = false,
+    this.feedback,
   });
+
+  static int _idSeq = 0;
+
+  /// 消息唯一 id：毫秒时间戳 + 进程内自增序号。
+  /// 纯毫秒时间戳在同毫秒内会串号（用户消息与 loading 气泡背靠背创建
+  /// 几乎必然同毫秒），导致反馈/重新生成按 id 命中错误消息。
+  static String _nextId() =>
+      '${DateTime.now().millisecondsSinceEpoch}_${_idSeq++}';
 
   factory AIChatMessage.user(String content) {
     return AIChatMessage(
-      id: DateTime.now().millisecondsSinceEpoch.toString(),
+      id: _nextId(),
       role: 'user',
       content: content,
       timestamp: DateTime.now(),
@@ -27,7 +40,7 @@ class AIChatMessage {
 
   factory AIChatMessage.assistant(String content) {
     return AIChatMessage(
-      id: DateTime.now().millisecondsSinceEpoch.toString(),
+      id: _nextId(),
       role: 'assistant',
       content: content,
       timestamp: DateTime.now(),
@@ -36,7 +49,7 @@ class AIChatMessage {
 
   factory AIChatMessage.loading() {
     return AIChatMessage(
-      id: DateTime.now().millisecondsSinceEpoch.toString(),
+      id: _nextId(),
       role: 'assistant',
       content: '',
       timestamp: DateTime.now(),
@@ -50,6 +63,7 @@ class AIChatMessage {
     String? content,
     DateTime? timestamp,
     bool? isLoading,
+    String? feedback,
   }) {
     return AIChatMessage(
       id: id ?? this.id,
@@ -57,6 +71,7 @@ class AIChatMessage {
       content: content ?? this.content,
       timestamp: timestamp ?? this.timestamp,
       isLoading: isLoading ?? this.isLoading,
+      feedback: feedback ?? this.feedback,
     );
   }
 
@@ -67,6 +82,7 @@ class AIChatMessage {
       'content': content,
       'timestamp': timestamp.toIso8601String(),
       'isLoading': isLoading,
+      if (feedback != null) 'feedback': feedback,
     };
   }
 
@@ -77,6 +93,7 @@ class AIChatMessage {
       content: json['content'] as String,
       timestamp: DateTime.parse(json['timestamp'] as String),
       isLoading: json['isLoading'] as bool? ?? false,
+      feedback: json['feedback'] as String?,
     );
   }
 

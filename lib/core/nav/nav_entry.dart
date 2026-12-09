@@ -11,6 +11,9 @@ enum NavGroup {
 /// bottomBarVisibilityProvider）。
 const kLabNavId = 'core-lab';
 
+/// 核心入口 id：AI 中心（AI 助手外壳）。外壳的离开路径（侧边栏回退）按 id 记名。
+const kAiNavId = 'core-ai';
+
 /// demo 的钉选 nav id。目录注册与页面内引用（如底栏隐匿请求）共用这份推导，
 /// 两处各写字面量会出现「请求挂在 id A、目录注册 id B」的静默失联。
 String demoNavId(String slug) => 'demo:$slug';
@@ -27,6 +30,7 @@ class NavEntry {
     required this.builder,
     this.subtitle,
     this.labIconAsset,
+    this.hidesBottomBar = false,
   });
 
   final String id;
@@ -43,6 +47,13 @@ class NavEntry {
   /// 非 null 时渲染处（底栏 / 设置钉选 / ⋯ 面板）优先用它替代 [icon]；
   /// null（核心入口 / 未登记 demo）走 [icon]。
   final String? labIconAsset;
+
+  /// 选中该单元时主壳**不画**浮层快捷底栏（页面自带宽屏布局 / 自带返回栈）。
+  ///
+  /// 与 [bottomBarVisibilityProvider] 的区别：那边是页面运行时按 nav id 动态
+  /// 请求（Lab 面板铺开才隐）；这里是入口的**静态属性**，主壳只在选中它时生效，
+  /// 不存在「两个常驻页互相覆盖请求」的竞争（AI 助手外壳即靠这条）。
+  final bool hidesBottomBar;
 
   String get groupLabel => switch (group) {
         NavGroup.core => '核心',
