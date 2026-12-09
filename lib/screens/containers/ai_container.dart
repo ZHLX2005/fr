@@ -496,20 +496,31 @@ class HomePageState extends ConsumerState<HomePage>
     );
   }
 
-  /// 外壳回退栈（反馈第 11 轮）：
-  /// - 收起态回退 → 展开侧边栏（先见侧边栏，再见系统退出）；
-  /// - 展开态回退 → 退出外壳：主壳选中页切回首页（AI 不是首页时）；
-  ///   AI 已是首页时交回系统默认（Android 退出应用；iOS 系统不执行程序化退出）。
+  /// 外壳回退栈（反馈第 11 轮，第 12 轮补路由壳分支）：
+  /// - 收起态回退 → 展开侧边栏（先见侧边栏，再见退出）；
+  /// - 展开态回退 → 退出外壳，按进入方式分两路：
+  ///   · 路由壳（设置页钉选格等 Navigator.push 进来）：直接 pop 自己，
+  ///     落回来源页——「切回首页 tab」只切底下主壳、顶上的外壳路由还在，
+  ///     表现为无法退出（反馈第 12 轮）；
+  ///   · 标签壳（快捷导航进入）：主壳选中页切回首页（AI 不是首页时）；
+  ///     AI 已是首页时交回系统默认（Android 退出应用；iOS 系统不执行程序化退出）。
   void _onShellPopInvoked(bool didPop, Object? result) {
     if (didPop) return;
     if (!_open) {
       _setOpen(true);
       return;
     }
-    final homeId = ref.read(navPinsProvider).homeId;
     // 离开前把侧边栏收起：外壳 State 在主壳 IndexedStack 里常驻，不收的话
     // 重新进入会直接停在展开态（反馈第 11 轮「点击进入首先看到的是主页面」）。
-    if (_open) _setOpen(false);
+    _setOpen(false);
+    // 导航器还能 pop = 下面压着来源页（路由壳）；pop 自己即退出外壳。
+    // 标签壳是主壳根路由，canPop 为 false，走下方 tab 切换/退出。
+    final navigator = Navigator.of(context);
+    if (navigator.canPop()) {
+      navigator.pop();
+      return;
+    }
+    final homeId = ref.read(navPinsProvider).homeId;
     if (homeId != kAiNavId) {
       ref.read(navSelectionRequestProvider.notifier).request(homeId);
       return;
