@@ -17,6 +17,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:xiaodouzi_fr/core/game_audio/card_play_sound.dart';
 import 'package:xiaodouzi_fr/core/game_audio/dealing_cards_sound.dart';
 import 'package:xiaodouzi_fr/core/theme/board/board_theme.dart'
     show BoardTheme, BoardThemeData;
@@ -24,6 +25,7 @@ import 'package:xiaodouzi_fr/core/ui/game/relay/main.dart';
 
 import 'ddz_card_view.dart';
 import 'ddz_engine.dart';
+import 'ddz_hand_geometry.dart';
 
 class DdzOnlinePage extends StatefulWidget {
   const DdzOnlinePage({
@@ -48,6 +50,7 @@ class _DdzOnlinePageState extends State<DdzOnlinePage> {
   final Set<int> _selection = <int>{};
   String _prevHandSig = '';
   String? _prevTurn;
+  String _prevPlaySig = '';
   DdzCardStyle _style = DdzCardStyle.classic;
 
   @override
@@ -55,7 +58,13 @@ class _DdzOnlinePageState extends State<DdzOnlinePage> {
     super.initState();
     _room = DdzRoom(widget.handle);
     _snap = widget.handle.latest;
+    // 中途进房：不补上一手出牌签名，否则入场第一份快照会凭空响一次出牌音。
+    final lp = DdzRoom.lastPlay(_snap);
+    _prevPlaySig = lp == null ? '' : '${lp.deviceId}|${lp.cards.join(',')}';
     _loadSkin();
+    // 预热出牌音效，消除首次出牌的加载延迟（失败不影响对局）。
+    // ignore: discarded_futures
+    CardPlaySound.preload();
     _sub = widget.handle.snapshots.listen((s) {
       if (!mounted) return;
       _onSnapshot(s);
@@ -91,7 +100,12 @@ class _DdzOnlinePageState extends State<DdzOnlinePage> {
 
   void _onSnapshot(Snapshot s) {
     final prev = _prevSnap;
-    if (prev != null && RoomHandle.isStateRegression(prev.state, s.state)) {
+    // 房主「再来一局」→ 服务端 RESET 把 ended 拉回 lobby，这是合法推进，
+    // 显式放行（详见 DdzRoom.isRematch）；否则房间会永远卡在终局。
+    final isRematch = DdzRoom.isRematch(prev, s, _room.deviceId);
+    if (prev != null &&
+        !isRematch &&
+        RoomHandle.isStateRegression(prev.state, s.state)) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('服务端快照状态倒退（${prev.state} → ${s.state}），已忽略。'),
@@ -101,6 +115,12 @@ class _DdzOnlinePageState extends State<DdzOnlinePage> {
       return;
     }
     _prevSnap = s;
+
+    // rematch：上一局的选牌 / 出牌签名全部作废
+    if (isRematch) {
+      _selection.clear();
+      _prevPlaySig = '';
+    }
 
     // 发牌音效：lobby → bidding（每局一次）
     if (prev != null && prev.state == 'lobby' && s.state == 'bidding') {
@@ -120,6 +140,17 @@ class _DdzOnlinePageState extends State<DdzOnlinePage> {
       _prevTurn = turn;
     }
 
+    // 出牌音效：last_play 换了新的一手就响一次（自己的牌同样响）。
+    final lp = DdzRoom.lastPlay(s);
+    final playSig = lp == null ? '' : '${lp.deviceId}|${lp.cards.join(',')}';
+    if (playSig != _prevPlaySig) {
+      _prevPlaySig = playSig;
+      if (playSig.isNotEmpty) {
+        // ignore: discarded_futures
+        CardPlaySound.play();
+      }
+    }
+
     setState(() => _snap = s);
   }
 
@@ -137,6 +168,18 @@ class _DdzOnlinePageState extends State<DdzOnlinePage> {
   void _toggleCard(int id) {
     setState(() {
       if (!_selection.remove(id)) _selection.add(id);
+    });
+  }
+
+  /// 滑动选牌：把 [id] 置为 [selected]（已处于目标态则不动，避免无谓重建）。
+  void _setSelected(int id, bool selected) {
+    if (selected == _selection.contains(id)) return;
+    setState(() {
+      if (selected) {
+        _selection.add(id);
+      } else {
+        _selection.remove(id);
+      }
     });
   }
 
@@ -276,7 +319,8 @@ class _DdzOnlinePageState extends State<DdzOnlinePage> {
                   hand: DdzRoom.handOf(snap, _room.deviceId),
                   style: _style,
                   selected: _selection,
-                  onTap: _toggleCard,
+                  onToggle: _toggleCard,
+                  onSetSelected: _setSelected,
                 ),
               ),
               _buildActionBar(theme, snap),
@@ -808,6 +852,18 @@ class _DdzOnlinePageState extends State<DdzOnlinePage> {
             secondary: true,
             onTap: () => _act(_room.pass),
           ),
+          const SizedBox(width: 4),
+          // 重选：一键清空已选（滑动取消之外的兜底，误滑一片时好用）。
+          IconButton(
+            onPressed: _selection.isEmpty
+                ? null
+                : () => setState(_selection.clear),
+            tooltip: '重选',
+            icon: const Icon(Icons.clear_all_rounded, size: 20),
+            color: _style.face,
+            disabledColor: _style.face.withValues(alpha: 0.3),
+            visualDensity: VisualDensity.compact,
+          ),
           const SizedBox(width: 8),
           _flexButton(
             '出牌',
@@ -934,35 +990,96 @@ class _DdzOnlinePageState extends State<DdzOnlinePage> {
 // 手牌扇形排布
 // ══════════════════════════════════════════════════════════════
 
-class _HandFan extends StatelessWidget {
+class _HandFan extends StatefulWidget {
   const _HandFan({
     required this.hand,
     required this.style,
     required this.selected,
-    required this.onTap,
+    required this.onToggle,
+    required this.onSetSelected,
   });
 
   final List<int> hand;
   final DdzCardStyle style;
   final Set<int> selected;
-  final ValueChanged<int> onTap;
+
+  /// 单点：切换一张牌。
+  final ValueChanged<int> onToggle;
+
+  /// 滑动：把一张牌置为选中 / 取消选中。
+  final void Function(int cardId, bool selected) onSetSelected;
+
+  @override
+  State<_HandFan> createState() => _HandFanState();
+}
+
+class _HandFanState extends State<_HandFan> {
+  /// 最近一次布局的几何（build 写入，手势回调做命中计算）。
+  DdzHandGeometry _geo = const DdzHandGeometry(
+    count: 0,
+    cardWidth: 0,
+    step: 0,
+    startX: 0,
+    totalWidth: 0,
+    lift: 0,
+    cardHeight: 0,
+  );
+
+  /// 本次滑动的模式：true = 沿途选中，false = 沿途取消；null = 未在滑动。
+  ///
+  /// 由「手指按下时那张牌」的当前状态决定 —— 从未选中的牌起手是连选，
+  /// 从已选中的牌起手是连取消，两种滑动共用一条轨迹。
+  bool? _dragMode;
+  int? _dragLast;
+
+  void _onTapUp(TapUpDetails d) {
+    final i = _geo.indexAt(d.localPosition.dx);
+    if (i == null) return;
+    widget.onToggle(widget.hand[i]);
+  }
+
+  void _onPanStart(DragStartDetails d) {
+    final i = _geo.indexAt(d.localPosition.dx);
+    if (i == null) return;
+    _dragMode = !widget.selected.contains(widget.hand[i]);
+    _dragLast = i;
+    widget.onSetSelected(widget.hand[i], _dragMode!);
+  }
+
+  void _onPanUpdate(DragUpdateDetails d) {
+    final mode = _dragMode;
+    final last = _dragLast;
+    if (mode == null || last == null) return;
+    final i = _geo.indexAt(d.localPosition.dx, clamp: true);
+    if (i == null || i == last) return;
+    // 一次 update 可能跨过好几张牌：把 last→i 之间全部补上（含跳过的牌）。
+    final lo = math.min(last, i);
+    final hi = math.max(last, i);
+    for (var k = lo; k <= hi; k++) {
+      widget.onSetSelected(widget.hand[k], mode);
+    }
+    _dragLast = i;
+  }
+
+  void _onPanEnd() {
+    _dragMode = null;
+    _dragLast = null;
+  }
 
   @override
   Widget build(BuildContext context) {
+    final hand = widget.hand;
+    final style = widget.style;
+    final selected = widget.selected;
     if (hand.isEmpty) return const SizedBox(height: 8);
     return LayoutBuilder(
       builder: (context, constraints) {
         final n = hand.length;
         final maxW = constraints.maxWidth;
-        final cw = (maxW / n * 1.55).clamp(30.0, 58.0);
-        var step = cw * 0.62;
-        if (n > 1) {
-          final maxStep = (maxW - cw) / (n - 1);
-          if (step > maxStep) step = maxStep;
-        }
-        final totalW = cw + step * (n - 1);
-        final lift = cw * 0.18;
-        final cardH = cw * 1.42;
+        final geo = DdzHandGeometry.of(maxW, n);
+        _geo = geo;
+        final cw = geo.cardWidth;
+        final lift = geo.lift;
 
         // 选中的牌最后绘制（抬起到最上层）
         final order = List<int>.generate(n, (i) => i)
@@ -973,17 +1090,24 @@ class _HandFan extends StatelessWidget {
             return a - b;
           });
 
-        return SizedBox(
-          height: cardH + lift,
-          child: Stack(
-            clipBehavior: Clip.none,
-            children: [
-              for (final i in order)
-                Positioned(
-                  left: (maxW - totalW) / 2 + i * step,
-                  bottom: 0,
-                  child: GestureDetector(
-                    onTap: () => onTap(hand[i]),
+        // 整条手牌区共用一个手势探测器：单点切换 + 横向滑动连选/连取消。
+        // （每张牌各自挂 GestureDetector 时滑动会被子组件抢断，只能单点。）
+        return GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTapUp: _onTapUp,
+          onPanStart: _onPanStart,
+          onPanUpdate: _onPanUpdate,
+          onPanEnd: (_) => _onPanEnd(),
+          onPanCancel: _onPanEnd,
+          child: SizedBox(
+            height: geo.cardHeight + lift,
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                for (final i in order)
+                  Positioned(
+                    left: geo.leftOf(i),
+                    bottom: 0,
                     child: Transform.translate(
                       offset: Offset(
                         0,
@@ -997,8 +1121,8 @@ class _HandFan extends StatelessWidget {
                       ),
                     ),
                   ),
-                ),
-            ],
+              ],
+            ),
           ),
         );
       },

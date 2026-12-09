@@ -85,6 +85,21 @@ class DdzRoom {
 
   static String? hostId(Snapshot? s) => s?.context['host_id']?.toString();
 
+  /// `ended → lobby` 是否是合法的「再来一局」推进（房主 RESET）。
+  ///
+  /// [RoomHandle.isStateRegression] 把任何 `ended → 非 ended` 都判定为服务端
+  /// 快照回退（防快照端点重跑 `on_init` 的 bug），而斗地主的 RESET 恰恰是
+  /// `ended → lobby` —— 不显式放行的话房间会永远卡在终局，且被忽略的快照
+  /// 不会写回上一页状态，后续每一份 lobby 快照都会被继续拒绝。
+  ///
+  /// 判据是「我仍在座位上」：RESET 只清牌局字段、保留 seats；而 `on_init`
+  /// 回退会把座位清成只剩一人 —— 那种仍按回退忽略并提示用户。
+  static bool isRematch(Snapshot? prev, Snapshot next, String deviceId) {
+    if (prev == null) return false;
+    if (prev.state != 'ended' || next.state != 'lobby') return false;
+    return seats(next).contains(deviceId);
+  }
+
   static Map<String, String> players(Snapshot? s) {
     final out = <String, String>{};
     final raw = s?.context['players'];
