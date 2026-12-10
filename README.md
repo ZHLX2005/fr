@@ -138,6 +138,9 @@ flutter analyze
 # Web release 构建（主要验证方式）
 flutter build web --release
 
+# 浏览器 UI 原型台（独立入口，热重载快速搭原型；假数据，不启动真实启动链）
+flutter run -d chrome -t lib/dev/ui_lab/main.dart
+
 # JSON / Hive 序列化代码生成
 dart run build_runner build
 

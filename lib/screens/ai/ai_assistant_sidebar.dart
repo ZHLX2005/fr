@@ -15,16 +15,17 @@ import 'ai_recent_sessions.dart';
 ///
 /// 结构（对齐交互原型）：
 /// - 头部：「fr·ai」品牌字标标题（语义仍「助手」）+ 搜索钮（就地过滤「最近」）
-/// - 功能列表：[kAssistantEntries] 的紧凑版，点选 → 主页面就地切换（由外壳执行）
+/// - 功能列表：[kAssistantEntries] 里 `inSidebarList` 的条目，点选 → 主页面
+///   就地切换（由外壳执行）
 /// - 「最近」：pi 真实会话（[AiRecentSessions]）
 /// - 「回到主对话」浮钮
-/// - 底部：系统消息（带未读数）+ 设置
+/// - 底部：系统消息（带未读数）+ 设置——都是正文主卡里的页，不另开路由
 ///
 /// 原型里没有真实落点的元素（用户信息「。。/免费体验」、底部对勾图标）不做。
 class AiAssistantSidebar extends ConsumerStatefulWidget {
   const AiAssistantSidebar({
     super.key,
-    required this.activeTitle,
+    required this.activeId,
     required this.onSelectEntry,
     required this.onBackToMain,
     required this.onOpenSettings,
@@ -33,8 +34,8 @@ class AiAssistantSidebar extends ConsumerStatefulWidget {
     required this.bottomReserve,
   });
 
-  /// 当前选中的功能标题（高亮用）。
-  final String activeTitle;
+  /// 当前选中的条目 id（高亮用）。
+  final String activeId;
 
   final ValueChanged<AssistantEntry> onSelectEntry;
   final VoidCallback onBackToMain;
@@ -194,13 +195,15 @@ class _AiAssistantSidebarState extends ConsumerState<AiAssistantSidebar> {
   Widget _buildFunctionList(ThemeData theme) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: kAssistantEntries
-          .map((entry) => _FunctionRow(
-                entry: entry,
-                active: entry.title == widget.activeTitle,
-                onTap: () => widget.onSelectEntry(entry),
-              ))
-          .toList(growable: false),
+      children: [
+        for (final entry in kAssistantEntries)
+          if (entry.inSidebarList)
+            _FunctionRow(
+              entry: entry,
+              active: entry.id == widget.activeId,
+              onTap: () => widget.onSelectEntry(entry),
+            ),
+      ],
     );
   }
 

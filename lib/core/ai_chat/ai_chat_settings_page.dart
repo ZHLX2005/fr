@@ -37,14 +37,19 @@ class _AIChatSettingsPageState extends State<AIChatSettingsPage> {
 
   @override
   void dispose() {
-    _apiKeyController.dispose();
-    _modelController.dispose();
-    _baseURLController.dispose();
-    _dbHostController.dispose();
-    _dbPortController.dispose();
-    _dbNameController.dispose();
-    _dbUserController.dispose();
-    _dbPasswordController.dispose();
+    // 控制器是惰性建的（首次拿到设置后才建）。作为外壳正文的一页被
+    // IndexedStack 预构建时，可能还没加载完设置就被销毁 —— 未初始化时
+    // 碰 late 字段会抛 LateInitializationError。
+    if (_isInit) {
+      _apiKeyController.dispose();
+      _modelController.dispose();
+      _baseURLController.dispose();
+      _dbHostController.dispose();
+      _dbPortController.dispose();
+      _dbNameController.dispose();
+      _dbUserController.dispose();
+      _dbPasswordController.dispose();
+    }
     super.dispose();
   }
 

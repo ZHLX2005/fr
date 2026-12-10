@@ -7,6 +7,24 @@
 
 ---
 
+## 2026-12-10
+
+### 界面 / 设置（ui / settings）
+
+- **feat** **浏览器 UI 原型台 + 左右滑外壳基础设施**（UI 快速开发）：新增独立 Web 入口 `lib/dev/ui_lab/main.dart`（`flutter run -d chrome -t lib/dev/ui_lab/main.dart`），只依赖 Flutter / 项目主题 / `core/ui`，不启动 Hive / SQLite / MethodChannel / Rive，支持热重载、7 套主题切换、全屏预览与比例 / 缩放工具栏（默认手机比例，自适应 / 9:16 / 3:4 / 1:1 / 16:9 / 自定义比例，50%–150%，可隐藏工具栏）与原型索引；首个原型 `swipe-shell` 用假数据覆盖长列表冻结、横向胶囊条内层优先、左滑删除方向闸门，并带实时调参面板（侧栏宽度 / 圆角 / 入场收缩 / 不透明度 / 投影 / 时长 / 甩动阈值 / 越界阻尼）。同时把 `lib/screens/ai/ai_container.dart` 的左右滑外壳抽为 `SwipeRevealShell`（`lib/core/ui/global/swipe_shell/`）：手感参数保持第 12 轮反馈（inset 12²、opacity .2+.8t、圆角 44（拖动一开始固定）、fling 500、320ms easeOutCubic），宽度改为按增长顺序分配（见 #26 / #27 条目），业务侧栏 / 回退栈 / 选页仍留在原文件，本轮不改 AI 入口。验证：`flutter analyze` 新增目录零问题；`flutter test test/core/ui/swipe_reveal_shell_test.dart` 8 条全过（程序化开合 / 方向闸门 / 横向占优 / 右滑展开 / 点按收起 / onOpenChanged / 越界阻尼截断 / 拖动圆角固定），`test/lab/ui_lab_test.dart` 3 条全过（首页 / 工具栏隐藏恢复 / 调参面板）；`flutter build web --release -t lib/dev/ui_lab/main.dart` 构建通过。文档：`docs/dev/ui-lab.md`。
+
+- **fix** UI 原型台**固定手机比例 + 屏幕外硬裁切**（任务 #21）：① 手机比例预览固定 390×844、按窗口高度最大化，手机屏幕加圆角边界，并用 `ClipRRect + ClipRect + FittedBox(hardEdge)` 双重硬裁切，主卡 / 侧栏 / 阴影超出手机比例的部分不再绘制；② 保持原交互设计——**左侧列表在下层、视觉次级，右侧主卡在上层、是主面板**；`SwipeRevealShell` 的 `Stack` 显式 `Clip.hardEdge`，主卡右移只露出下层列表，不把内容画到屏幕外；③ 侧栏补「收起侧栏」按钮。验证：`flutter analyze` 新增目录零问题；`test/core/ui/swipe_reveal_shell_test.dart` 7 条、`test/lab/ui_lab_test.dart` 3 条全过；`flutter build web --release --pwa-strategy=none -t lib/dev/ui_lab/main.dart` 构建通过。AI 外壳未迁移，仍保持原 push 交互。
+
+- **fix** 左右滑外壳**拖动时圆角不再变化**（任务 #23）：主卡左侧圆角从「随进度 0→44 渐变」改为「收起态 0 / 一开始拖动即固定 44」，拖动全程角形状不变；`SwipeRevealStyle.radiusRamp` 一并移除。验证：`flutter analyze` 新增目录零问题；`test/core/ui/swipe_reveal_shell_test.dart` 8 条（含新增「拖动圆角固定」）、`test/lab/ui_lab_test.dart` 3 条全过；`flutter build web --release --pwa-strategy=none -t lib/dev/ui_lab/main.dart` 构建通过。
+
+- **feat** 左右滑外壳**展开态变浅 + 冻结主卡**（任务 #24）：侧栏展开（含拖动中）时主卡随进度**变浅**——用 `ColorScheme.surface` 盖在主卡内容上（`SwipeRevealStyle.mainVeilAlpha`，默认 0.18，可调 0–0.4），内容向背景色靠拢而不是被压暗（参考豆包）；并用 `AbsorbPointer` 锁住主卡内部的滚动与点击，避免误操作；「点主卡收起」仍保留。遮罩不吃指针，变浅层随主卡圆角裁切。
+
+- **feat** 左右滑外壳**主卡抬升阴影**：主卡左缘两层投影（贴边小阴影 `shadowAlpha` 0.12 / blur 10 / offset 2，大而虚的抬升阴影 `shadowSecondaryAlpha` 0.16 / blur 40 / offset 16），表达「右侧正文在上、左侧列表在下」的层级；收起态不画阴影。验证：`flutter analyze` 新增目录零问题；`test/core/ui/swipe_reveal_shell_test.dart` 12 条、`test/lab/ui_lab_test.dart` 3 条全过；`flutter build web --release --pwa-strategy=none -t lib/dev/ui_lab/main.dart` 构建通过。
+
+- **feat** 左右滑外壳**侧栏宽度响应式（对齐豆包）**（任务 #26 / #27）：`SwipeRevealStyle` 去掉 `sideWidthFactor`，改为按「增长顺序」分配宽度——主卡永远先保底 `mainPeekWidth`（默认 56dp，只露左上角菜单钮一竖条）；窗口变宽时**先长侧栏**直到正常显示宽度 `maxSideWidth`（默认 420），到顶后剩余空间才全部给主卡。窄屏侧栏吃满、宽屏右侧全留，不再左右同时扩展。调参面板新增「侧栏正常宽度」「主卡最小露出」滑杆。验证：`flutter analyze` 新增目录零问题；`test/core/ui/swipe_reveal_shell_test.dart` 12 条（含窄屏 390 宽主卡露 56、400/460 宽侧栏先长、500/900 宽侧栏停在 420）、`test/lab/ui_lab_test.dart` 3 条全过；`flutter build web --release --pwa-strategy=none -t lib/dev/ui_lab/main.dart` 构建通过。
+
+- **refactor** **AI 助手外壳改用 `SwipeRevealShell`**（原型台定稿 → 正式业务）：`lib/screens/ai/ai_container.dart` 删掉本地那份 320 行的手势 / 动画实现，改为消费 `core/ui/global/swipe_shell`，视觉与手感直接取原型台定稿的标准值（豆包式宽度分配、展开态变浅 0.18、双层抬升阴影、拖动圆角固定）。数据模型同源：`AssistantEntry` 新增稳定 `id`、`inSidebarList`（是否进侧栏列表）与 `menu`（顶栏「更多」菜单，纯数据），`kAssistantEntries` 里新增只进正文的「设置」条目——侧栏底栏齿轮与 Agent / 小票 的「设置」都改为把正文主卡切到设置页（`AiAssistantSettingsHub(embedded: true)`），不再 push 独立路由，左右滑唤出侧栏对设置页同样生效。`AiAssistantSidebar` 改为按 `activeId` / `inSidebarList` 渲染。兼容处理：`SwipeRevealShellController` 补 `settle`（归位完成 future）与 debug 进度钩子，宿主测试钩子保留。顺带修 `AIChatSettingsPage` 作为正文页被预构建、未加载完设置即销毁时的 `LateInitializationError`。验证：`flutter analyze` 零新增（仅存量 deprecated info）；`test/core/ui/swipe_reveal_shell_test.dart` 14 条、`test/core/ui/ai_assistant_entries_test.dart` 6 条、`test/lab/ui_lab_test.dart` 3 条全过；本地冒烟（`test/screens`，不入库）确认菜单钮开合、设置入口切正文页。
+
 ## 2026-12-09
 
 ### 斗地主联机（doudizhu）
