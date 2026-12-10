@@ -245,15 +245,15 @@ void main() {
     controller.open();
     await tester.pumpAndSettle();
 
-    // 遮罩是 ColoredBox 且颜色为 surface（变浅），不是 scrim（变暗）。
+    // 遮罩取 surface 色（变浅），不是 scrim（变暗）；开合进度到 1 时 alpha 即配置值。
     final scheme = Theme.of(tester.element(find.byKey(const Key('main'))))
         .colorScheme;
-    final veil = tester
-        .widgetList<ColoredBox>(find.byType(ColoredBox))
-        .where((box) => box.color.a > 0 && box.color.a < 0.5)
-        .toList();
-    expect(veil, isNotEmpty);
-    expect(veil.first.color, scheme.surface.withValues(alpha: 0.2));
+    final veil = tester.widget<DecoratedBox>(
+      find.byKey(const Key('swipe-reveal-veil')),
+    );
+    final decoration = veil.decoration as BoxDecoration;
+    expect(decoration.color, scheme.surface.withValues(alpha: 0.2));
+    expect(decoration.borderRadius, isNotNull);
   });
 
   testWidgets('展开态主卡带抬升投影，收起态无投影', (tester) async {
@@ -262,24 +262,17 @@ void main() {
 
     await tester.pumpWidget(buildShell(controller: controller));
 
-    BoxDecoration mainDecoration() {
-      final container = tester.widget<Container>(
-        find
-            .ancestor(
-              of: find.byKey(const Key('main')),
-              matching: find.byType(Container),
-            )
-            .first,
-      );
-      return container.decoration! as BoxDecoration;
-    }
-
-    expect(mainDecoration().boxShadow, isNull);
+    // 投影层是独立于内容的一层 DecoratedBox（带固定 Key）。
+    expect(find.byKey(const Key('swipe-reveal-shadow')), findsNothing);
 
     controller.open();
     await tester.pumpAndSettle();
 
-    final shadows = mainDecoration().boxShadow!;
+    final shadowBox = tester.widget<DecoratedBox>(
+      find.byKey(const Key('swipe-reveal-shadow')),
+    );
+    final decoration = shadowBox.decoration as BoxDecoration;
+    final shadows = decoration.boxShadow!;
     expect(shadows, hasLength(2));
     // 两层都向主卡运动的反方向（左侧）投影。
     expect(shadows.every((s) => s.offset.dx < 0), isTrue);

@@ -6,8 +6,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/ai_chat/ai_chat_format/format_compatibility_page.dart';
 import '../../core/ai_chat/ai_chat_sports/agent_chat_page.dart';
-import '../../core/ai_chat/pi/pi_chat_entry_page.dart';
-import '../../core/ai_chat/receipt_ocr/receipt_ocr_page.dart';
 import '../../core/ai_chat/system_messages/system_events_controller.dart';
 import '../../core/ai_chat/system_messages/system_messages_panel.dart';
 import '../../core/nav/nav_catalog.dart';
@@ -115,15 +113,6 @@ final List<AssistantEntry> kAssistantEntries = [
     menu: const [AssistantMenuAction('reset', '重置面板')],
   ),
   AssistantEntry(
-    id: 'receipt',
-    icon: Icons.receipt_long,
-    title: '小票',
-    subtitle: 'OCR 识别 → 快速比价',
-    color: (context) => Theme.of(context).colorScheme.tertiary,
-    builder: (context) => const ReceiptOcrPage(embedded: true),
-    menu: const [AssistantMenuAction('settings', '设置')],
-  ),
-  AssistantEntry(
     id: kAssistantSystemId,
     icon: Icons.smart_toy,
     title: '小助手',
@@ -155,20 +144,12 @@ final List<AssistantEntry> kAssistantEntries = [
     ),
     menu: const [AssistantMenuAction('clear-system', '清空全部')],
   ),
-  AssistantEntry(
-    id: 'pi',
-    icon: Icons.forum_outlined,
-    title: 'pi',
-    subtitle: 'nx-as 对话（流式）',
-    color: (context) => Theme.of(context).colorScheme.primary,
-    builder: (context) => const PiChatEntryPage(embedded: true),
-  ),
   // 设置：只进正文主卡，不在侧栏列表里重复出现（由底栏齿轮进入）。
   AssistantEntry(
     id: kAssistantSettingsId,
     icon: Icons.settings_outlined,
     title: '设置',
-    subtitle: '通用 AI / pi 配置',
+    subtitle: 'Agent、Format 共用的模型配置',
     color: (context) => Theme.of(context).colorScheme.onSurfaceVariant,
     builder: (context) => const AiAssistantSettingsHub(embedded: true),
     inSidebarList: false,
@@ -190,7 +171,7 @@ AssistantEntry assistantEntryById(String id) {
 /// 「AI 助手」外壳：左侧内嵌侧边栏 + 右侧主页面。
 ///
 /// 交互内核已抽到基础设施容器 [SwipeRevealShell]（`core/ui/global/swipe_shell`），
-/// 本文件只保留业务：选页、回退栈、菜单、最近会话刷新。
+/// 本文件只保留业务：选页、回退栈、菜单。
 ///
 /// 交互：
 /// - **主页面右滑**（或菜单钮）→ 侧边栏滑出，主页面右移、左侧圆角 + 投影
@@ -198,7 +179,7 @@ AssistantEntry assistantEntryById(String id) {
 /// - 侧边栏展开时**左滑** / 点主页面 / 菜单钮 → 回到主页面
 /// - 侧边栏功能项 → 主页面**就地切换**为该助手的内嵌页
 ///   （IndexedStack 保各页状态，切换不丢输入/列表）
-/// - 侧边栏「最近」→ pi 真实会话；「设置」→ 正文里的设置页（不再是 push 路由）
+/// - 侧边栏「设置」→ 正文里的设置页（不再是 push 路由）
 class HomePage extends ConsumerStatefulWidget {
   const HomePage({super.key});
 
@@ -214,9 +195,6 @@ class HomePageState extends ConsumerState<HomePage> {
   /// 开合控制器：侧栏点选、菜单钮、回退栈都通过它驱动外壳。
   final SwipeRevealShellController _shell = SwipeRevealShellController();
 
-  /// 整页 push 返回后 bump 一次，让侧边栏「最近」重拉。
-  final ValueNotifier<int> _recentRefresh = ValueNotifier<int>(0);
-
   /// 正文主卡当前展示的条目下标（IndexedStack 保各页状态）。
   int _activeIndex = 0;
 
@@ -228,7 +206,6 @@ class HomePageState extends ConsumerState<HomePage> {
   @override
   void dispose() {
     _shell.dispose();
-    _recentRefresh.dispose();
     super.dispose();
   }
 
@@ -240,14 +217,9 @@ class HomePageState extends ConsumerState<HomePage> {
     if (entry.id == kAssistantSystemId) {
       SystemEventsController().markAllRead();
     }
-    final leavingSettings =
-        kAssistantEntries[_activeIndex].id == kAssistantSettingsId;
     if (_activeIndex != index) {
       setState(() => _activeIndex = index);
     }
-    // 只在离开设置页时重拉「最近」：pi 配置可能刚改过。普通切页不重拉，
-    // 避免每次点栏目都打一次远端。
-    if (leavingSettings) _recentRefresh.value++;
     _shell.close();
   }
 
@@ -284,7 +256,7 @@ class HomePageState extends ConsumerState<HomePage> {
         body: SwipeRevealShell(
           controller: _shell,
           style: _style,
-          // 侧栏：业务列表 + 最近会话 + 底栏动作，全部通过回调交给宿主。
+          // 侧栏：功能列表 + 底栏动作，全部通过回调交给宿主。
           sideBuilder: (context, controller) => AiAssistantSidebar(
             activeId: activeEntry.id,
             onSelectEntry: _selectEntry,
@@ -293,7 +265,6 @@ class HomePageState extends ConsumerState<HomePage> {
                 _selectEntry(assistantEntryById(kAssistantSettingsId)),
             onOpenSystemMessages: () =>
                 _selectEntry(assistantEntryById(kAssistantSystemId)),
-            recentRefresh: _recentRefresh,
             bottomReserve: safeBottom,
           ),
           // 主卡：外壳顶栏（菜单钮 + 标题 + 更多）+ 当前条目的内嵌页。
@@ -400,7 +371,7 @@ class HomePageState extends ConsumerState<HomePage> {
   void _onMenuSelected(BuildContext context, String value) {
     switch (value) {
       case 'settings':
-        // Agent / 小票 的「设置」都指向正文里的设置页（不再 push 路由）。
+        // Agent / Format 的「设置」都指向正文里的设置页（不再 push 路由）。
         _selectEntry(assistantEntryById(kAssistantSettingsId));
       case 'clear':
         AgentChatPage.showClearDialog(context);

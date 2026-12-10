@@ -91,10 +91,23 @@ SwipeRevealShell(
 主卡左缘带两层投影（贴边小阴影 + 大而虚的抬升阴影），表达「右侧正文在上、
 左侧列表在下」的层级，参数见 `SwipeRevealStyle.shadow*`。
 
+**每帧只做合成 + 一次纯色填充**（拖动 1:1 跟手必须 60fps）：
+
+- 投影 / 卡面内容各自一层 `RepaintBoundary`，光栅各生成一次——模糊投影
+  （blur 40）不再逐帧重画，这是原先掉帧的主因；
+- 每帧只改最外层 `Transform.translate`（位移）与遮罩的实色 alpha
+  （一次全屏圆角 fill，比 `Opacity` 的 `saveLayer` 便宜），侧栏用
+  `Opacity`+`Transform.scale` 做合成层动效；
+- 投影随 `t > 0` 整体显隐，**不做逐帧 Opacity**；
+- 各层带稳定 `Key`：投影 / 遮罩进出时卡面元素身份不变，不被迫重录光栅；
+- 主卡内容作为 `AnimatedBuilder` 的 `child` 只建一次，不进每帧重建；
+- 主卡外层刻意**不包** `RepaintBoundary`——遮罩每帧都在变，包边界等于
+  每帧上传一整张全屏纹理，反而更贵。
+
 ### 正式消费方：AI 助手
 
 `lib/screens/ai/ai_container.dart` 已改用 `SwipeRevealShell`，业务只剩选页、
-回退栈、菜单与「最近」刷新。内容模型同源：`kAssistantEntries` 每项同时描述
+回退栈与菜单。内容模型同源：`kAssistantEntries` 每项同时描述
 「侧栏怎么列」与「正文渲染什么」。
 
 | 字段 | 作用 |
@@ -120,9 +133,9 @@ SwipeRevealShell(
 展开态变浅、侧栏入场收缩、最低不透明度、投影强度、归位时长、甩动阈值、越界阻尼、
 归位曲线、主题。
 
-沙箱起点与容器默认一致（`maxSideWidth` 420 / `mainPeekWidth` 56），
-`SwipeRevealStyle` 的其余手感参数逐项保持 `lib/screens/ai/ai_container.dart`
-第 12 轮反馈后的值。
+沙箱起点与容器默认一致（`maxSideWidth` 420 / `mainPeekWidth` 56）：
+`SwipeRevealStyle` 的默认值就是原型台定稿的标准，AI 外壳直接取默认值，
+不再各自维护一份「第 N 轮反馈」的常量。
 
 ## 约束
 

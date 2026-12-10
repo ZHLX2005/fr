@@ -16,8 +16,8 @@ abstract final class HiveTypeIds {
   /// 身体记录
   static const int bodyRecord = 0;
 
-  /// pi 聊天消息（lib/core/ai_chat/pi/）
-  static const int piChatMessage = 1;
+  // 1 曾分配给 pi 聊天消息（lib/core/ai_chat/pi/）；pi 模块已下线，typeId 释放。
+  // 复用前确认旧安装里的 `pi_chat_messages` box 已不再打开。
 
   // ── lab 区段 80-99 ────────────────────────────
   // 此前 90/91 分配给 calendar v2 (untyped Map) 与 Person Adapter；

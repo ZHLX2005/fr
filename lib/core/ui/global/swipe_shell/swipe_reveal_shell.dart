@@ -93,10 +93,11 @@ class SwipeRevealShellController extends ChangeNotifier {
 }
 
 /// 侧栏 / 主卡的构建签名。controller 可直接用来开合。
-typedef SwipeRevealBuilder = Widget Function(
-  BuildContext context,
-  SwipeRevealShellController controller,
-);
+typedef SwipeRevealBuilder =
+    Widget Function(
+      BuildContext context,
+      SwipeRevealShellController controller,
+    );
 
 /// 左右滑外壳：下层侧栏 + 上层主卡。
 ///
@@ -173,7 +174,8 @@ class _SwipeRevealShellState extends State<SwipeRevealShell>
   /// 本次归位动画的完成回调（[SwipeRevealShellController.settle] 的数据源）。
   Completer<void>? _settleCompleter;
 
-  Future<void> get _settleFuture => _settleCompleter?.future ?? Future<void>.value();
+  Future<void> get _settleFuture =>
+      _settleCompleter?.future ?? Future<void>.value();
 
   @override
   void initState() {
@@ -273,12 +275,12 @@ class _SwipeRevealShellState extends State<SwipeRevealShell>
           curve: widget.style.curve,
         )
         .whenCompleteOrCancel(() {
-      // 被新的 animateTo 打断时，旧的 completer 已经换掉；只有仍是本轮才收尾。
-      if (identical(_settleCompleter, completer)) {
-        _settleCompleter = null;
-        if (!completer.isCompleted) completer.complete();
-      }
-    });
+          // 被新的 animateTo 打断时，旧的 completer 已经换掉；只有仍是本轮才收尾。
+          if (identical(_settleCompleter, completer)) {
+            _settleCompleter = null;
+            if (!completer.isCompleted) completer.complete();
+          }
+        });
   }
 
   void _completeSettle() {
@@ -367,10 +369,8 @@ class _SwipeRevealShellState extends State<SwipeRevealShell>
       onTap: tapToClose && _open ? () => _setOpen(false) : null,
       child: ValueListenableBuilder<bool>(
         valueListenable: _frozen,
-        builder: (context, frozen, child) => AbsorbPointer(
-          absorbing: frozen || !interactive,
-          child: child,
-        ),
+        builder: (context, frozen, child) =>
+            AbsorbPointer(absorbing: frozen || !interactive, child: child),
         child: KeyedSubtree(
           key: _mainKey,
           child: SizedBox.expand(
@@ -416,9 +416,12 @@ class _SwipeRevealShellState extends State<SwipeRevealShell>
             final sy = height > 0
                 ? (1 - 2 * inset / height).clamp(0.0, 1.0)
                 : 1.0;
-            final opacity = (widget.style.sideMinOpacity +
-                    (1 - widget.style.sideMinOpacity) * t)
-                .clamp(0.0, 1.0);
+            final opacity =
+                (widget.style.sideMinOpacity +
+                        (1 - widget.style.sideMinOpacity) * t)
+                    .clamp(0.0, 1.0);
+            // Opacity 套在 RepaintBoundary 外层：面板光栅只录一次，每帧只是
+            // 合成层的 opacity + scale 变化，不重画面板内容。
             return IgnorePointer(
               // 收起态侧栏完全被主卡盖住；禁止命中，避免动画尾帧误触。
               ignoring: t <= 0.001,
@@ -436,6 +439,17 @@ class _SwipeRevealShellState extends State<SwipeRevealShell>
         ),
       ),
       // 主卡：整卡右移，露出下层侧栏；左侧圆角 + 向左投影。
+      //
+      // 性能结构（拖动 1:1 跟手时每帧只做合成 + 一次纯色填充）：
+      // - 投影 / 卡面内容各自包一层 RepaintBoundary，光栅只生成一次；
+      // - 模糊投影（blur 40）不再逐帧重画 —— 这是「掉帧」的主因；
+      // - 每帧只改最外层 Transform（位移，合成层变换）与遮罩的实色 alpha
+      //   （一次全屏圆角 fill，比 Opacity 的 saveLayer 便宜得多）；
+      // - 各层都带稳定 Key：投影按 t>0 进出时，卡面元素的身份不变，
+      //   不会因为 Stack children 下标位移而被迫重建、重录光栅。
+      // - 主卡内容作为 AnimatedBuilder 的 child 只建一次，不进每帧重建。
+      // - 主卡外层刻意**不包** RepaintBoundary：遮罩每帧都在变，包边界等于
+      //   每帧上传一整张全屏纹理，反而更贵。
       Positioned.fill(
         child: AnimatedBuilder(
           animation: _progress,
@@ -457,57 +471,85 @@ class _SwipeRevealShellState extends State<SwipeRevealShell>
             final radius = BorderRadius.horizontal(
               left: Radius.circular(radiusValue),
             );
+            final hasShadow =
+                widget.style.shadowAlpha > 0 ||
+                widget.style.shadowSecondaryAlpha > 0;
+            // 投影只在 t>0 时出现（与旧行为一致：拖动一开始就固定、不渐显），
+            // 不做逐帧 Opacity —— 全屏 saveLayer 是拖动掉帧的头号开销。
+            final showShadow = hasShadow && t > 0;
             return Transform.translate(
               offset: Offset(sideWidth * translateT, 0),
-              child: Container(
-                decoration: BoxDecoration(
-                  color: scheme.surface,
-                  borderRadius: radius,
-                  // 投影参数固定（不逐帧重算 blur/alpha）：可见性只在
-                  // t=0 边界翻转，拖动途中只重录裁剪层与阴影。
-                  boxShadow: t <= 0
-                      ? null
-                      : [
-                          BoxShadow(
-                            color: scheme.shadow.withValues(
-                              alpha: widget.style.shadowAlpha,
-                            ),
-                            blurRadius: widget.style.shadowBlur,
-                            offset: Offset(-widget.style.shadowOffset, 0),
+              child: Stack(
+                // 投影向主卡左侧溢出，不能被这层裁掉；屏幕边界由外层 Stack 裁。
+                clipBehavior: Clip.none,
+                children: [
+                  // 1) 投影层：只画模糊阴影（无底色），光栅缓存一次。
+                  if (showShadow)
+                    Positioned.fill(
+                      key: const Key('swipe-reveal-shadow-layer'),
+                      child: RepaintBoundary(
+                        child: DecoratedBox(
+                          key: const Key('swipe-reveal-shadow'),
+                          decoration: BoxDecoration(
+                            borderRadius: radius,
+                            boxShadow: [
+                              BoxShadow(
+                                color: scheme.shadow.withValues(
+                                  alpha: widget.style.shadowAlpha,
+                                ),
+                                blurRadius: widget.style.shadowBlur,
+                                offset: Offset(-widget.style.shadowOffset, 0),
+                              ),
+                              BoxShadow(
+                                color: scheme.shadow.withValues(
+                                  alpha: widget.style.shadowSecondaryAlpha,
+                                ),
+                                blurRadius: widget.style.shadowSecondaryBlur,
+                                offset: Offset(
+                                  -widget.style.shadowSecondaryOffset,
+                                  0,
+                                ),
+                              ),
+                            ],
                           ),
-                          BoxShadow(
-                            color: scheme.shadow.withValues(
-                              alpha: widget.style.shadowSecondaryAlpha,
-                            ),
-                            blurRadius: widget.style.shadowSecondaryBlur,
-                            offset: Offset(
-                              -widget.style.shadowSecondaryOffset,
-                              0,
-                            ),
-                          ),
-                        ],
-                ),
-                child: ClipRRect(
-                  borderRadius: radius,
-                  // 展开态主卡整体「变浅」：用表面色盖在主卡内容上，随进度渐显，
-                  // 亮色主题下把内容洗淡、向背景靠拢（参考豆包），而不是压暗。
-                  // 遮罩不吃指针（IgnorePointer），点主卡收起仍由外层
-                  // GestureDetector 接管。
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      RepaintBoundary(child: child),
-                      if (widget.style.mainVeilAlpha > 0)
-                        IgnorePointer(
-                          child: ColoredBox(
+                        ),
+                      ),
+                    ),
+                  // 2) 卡面 + 内容层：圆角裁剪、底色与内容一起缓存。
+                  Positioned.fill(
+                    key: const Key('swipe-reveal-card-layer'),
+                    child: RepaintBoundary(
+                      child: ClipRRect(
+                        borderRadius: radius,
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(color: scheme.surface),
+                          child: child,
+                        ),
+                      ),
+                    ),
+                  ),
+                  // 3) 展开态主卡「变浅」：表面色盖在内容上。
+                  //    刻意不包 RepaintBoundary、也不套 Opacity：
+                  //    · 内容每帧都变（alpha 随进度），包边界只会多一次全屏纹理
+                  //      上传，毫无缓存收益；
+                  //    · 直接改实色 alpha 就是一次全屏圆角 fill，比 saveLayer 便宜；
+                  //    卡面内容在下一层自己的 RepaintBoundary 里，不会被带着重画。
+                  if (widget.style.mainVeilAlpha > 0 && t > 0)
+                    Positioned.fill(
+                      key: const Key('swipe-reveal-veil-layer'),
+                      child: IgnorePointer(
+                        child: DecoratedBox(
+                          key: const Key('swipe-reveal-veil'),
+                          decoration: BoxDecoration(
                             color: scheme.surface.withValues(
                               alpha: widget.style.mainVeilAlpha * t,
                             ),
+                            borderRadius: radius,
                           ),
                         ),
-                    ],
-                  ),
-                ),
+                      ),
+                    ),
+                ],
               ),
             );
           },
@@ -538,20 +580,22 @@ class _SwipeRevealShellState extends State<SwipeRevealShell>
           behavior: HitTestBehavior.translucent,
           gestures: {
             _SwipeRevealDragRecognizer:
-                GestureRecognizerFactoryWithHandlers<_SwipeRevealDragRecognizer>(
-              () => _SwipeRevealDragRecognizer(
-                debugOwner: this,
-                direction: _dragDirection,
-              ),
-              (instance) {
-                instance
-                  ..onDown = _onShellDragDown
-                  ..onStart = _onShellDragStart
-                  ..onUpdate = _onShellDragUpdate
-                  ..onEnd = _onShellDragEnd
-                  ..onCancel = _onShellDragCancel;
-              },
-            ),
+                GestureRecognizerFactoryWithHandlers<
+                  _SwipeRevealDragRecognizer
+                >(
+                  () => _SwipeRevealDragRecognizer(
+                    debugOwner: this,
+                    direction: _dragDirection,
+                  ),
+                  (instance) {
+                    instance
+                      ..onDown = _onShellDragDown
+                      ..onStart = _onShellDragStart
+                      ..onUpdate = _onShellDragUpdate
+                      ..onEnd = _onShellDragEnd
+                      ..onCancel = _onShellDragCancel;
+                  },
+                ),
           },
           child: Stack(clipBehavior: Clip.hardEdge, children: layers),
         );
@@ -568,10 +612,7 @@ class _SwipeRevealShellState extends State<SwipeRevealShell>
 /// 2. 横向占优闸门：累计横向位移必须压过累计纵向位移；斜滑 / 竖滑交给
 ///    内容自己的滚动识别器。
 class _SwipeRevealDragRecognizer extends HorizontalDragGestureRecognizer {
-  _SwipeRevealDragRecognizer({
-    required this.direction,
-    super.debugOwner,
-  }) {
+  _SwipeRevealDragRecognizer({required this.direction, super.debugOwner}) {
     dragStartBehavior = DragStartBehavior.down;
     // 竞技场里只有本识别器时会在按下瞬间直接判赢；置 true 后必须先过闸门
     // 才会 onStart，避免「只是碰了一下」就冻结主卡。

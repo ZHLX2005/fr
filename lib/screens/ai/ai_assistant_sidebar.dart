@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -9,19 +8,18 @@ import '../../core/ui/brand/pea_pod_palette.dart';
 import '../../design_tokens/radius.dart';
 import '../../design_tokens/spacing.dart';
 import 'ai_container.dart';
-import 'ai_recent_sessions.dart';
 
 /// 「AI 助手」侧边栏 —— 内嵌在主页面左侧，主页面展开时压在其上。
 ///
 /// 结构（对齐交互原型）：
-/// - 头部：「fr·ai」品牌字标标题（语义仍「助手」）+ 搜索钮（就地过滤「最近」）
+/// - 头部：「fr·ai」品牌字标标题（语义仍「助手」）
 /// - 功能列表：[kAssistantEntries] 里 `inSidebarList` 的条目，点选 → 主页面
 ///   就地切换（由外壳执行）
-/// - 「最近」：pi 真实会话（[AiRecentSessions]）
 /// - 「回到主对话」浮钮
 /// - 底部：系统消息（带未读数）+ 设置——都是正文主卡里的页，不另开路由
 ///
 /// 原型里没有真实落点的元素（用户信息「。。/免费体验」、底部对勾图标）不做。
+/// 原「最近」区块（pi 会话列表）随 pi 模块一起下线。
 class AiAssistantSidebar extends ConsumerStatefulWidget {
   const AiAssistantSidebar({
     super.key,
@@ -30,7 +28,6 @@ class AiAssistantSidebar extends ConsumerStatefulWidget {
     required this.onBackToMain,
     required this.onOpenSettings,
     required this.onOpenSystemMessages,
-    required this.recentRefresh,
     required this.bottomReserve,
   });
 
@@ -42,9 +39,6 @@ class AiAssistantSidebar extends ConsumerStatefulWidget {
   final VoidCallback onOpenSettings;
   final VoidCallback onOpenSystemMessages;
 
-  /// 透传给「最近」区块：外壳 push 返回后 bump 触发重拉。
-  final ValueListenable<int> recentRefresh;
-
   /// 主壳浮动底栏的占位高度（侧边栏底部要避开它）。
   final double bottomReserve;
 
@@ -53,26 +47,6 @@ class AiAssistantSidebar extends ConsumerStatefulWidget {
 }
 
 class _AiAssistantSidebarState extends ConsumerState<AiAssistantSidebar> {
-  final TextEditingController _searchController = TextEditingController();
-  bool _searching = false;
-  String _query = '';
-
-  @override
-  void dispose() {
-    _searchController.dispose();
-    super.dispose();
-  }
-
-  void _toggleSearch() {
-    setState(() {
-      _searching = !_searching;
-      if (!_searching) {
-        _query = '';
-        _searchController.clear();
-      }
-    });
-  }
-
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -87,7 +61,6 @@ class _AiAssistantSidebarState extends ConsumerState<AiAssistantSidebar> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               _buildHeader(theme),
-              if (_searching) _buildSearchField(theme),
               _buildFunctionList(theme),
               Divider(
                 height: 1,
@@ -95,12 +68,8 @@ class _AiAssistantSidebarState extends ConsumerState<AiAssistantSidebar> {
                 endIndent: AppSpacing.lg,
                 color: scheme.outlineVariant.withValues(alpha: 0.6),
               ),
-              Expanded(
-                child: AiRecentSessions(
-                  refresh: widget.recentRefresh,
-                  query: _query,
-                ),
-              ),
+              // 列表只有几项、下方留白：Spacer 把「回到主对话」和底栏压到底。
+              const Spacer(),
               _buildBackToMain(theme),
               _buildFooter(),
             ],
@@ -150,44 +119,7 @@ class _AiAssistantSidebarState extends ConsumerState<AiAssistantSidebar> {
               ),
             ),
           ),
-          IconButton(
-            icon: Icon(_searching ? Icons.close : Icons.search),
-            tooltip: _searching ? '收起搜索' : '搜索最近对话',
-            onPressed: _toggleSearch,
-          ),
         ],
-      ),
-    );
-  }
-
-  Widget _buildSearchField(ThemeData theme) {
-    final scheme = theme.colorScheme;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(
-        AppSpacing.md,
-        0,
-        AppSpacing.md,
-        AppSpacing.sm,
-      ),
-      child: TextField(
-        controller: _searchController,
-        autofocus: true,
-        onChanged: (v) => setState(() => _query = v),
-        decoration: InputDecoration(
-          hintText: '搜索最近对话…',
-          isDense: true,
-          filled: true,
-          fillColor: scheme.surfaceContainerHighest,
-          prefixIcon: const Icon(Icons.search, size: 20),
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(AppRadius.md),
-            borderSide: BorderSide.none,
-          ),
-          contentPadding: const EdgeInsets.symmetric(
-            horizontal: AppSpacing.sm,
-            vertical: AppSpacing.xs,
-          ),
-        ),
       ),
     );
   }

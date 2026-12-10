@@ -6,8 +6,7 @@ import 'hive_store.dart';
 
 /// 比价计算器存储层 —— 封装 `price_compare_topics` Hive box 的所有读写。
 ///
-/// 之前 box 操作散落在 `price_compare_demo.dart` 与
-/// `receipt_ocr_message_strategy.dart` 两处，难以复用且容易出错。
+/// 之前 box 操作散落在 `price_compare_demo.dart` 等调用点，难以复用且容易出错。
 /// 这里集中为语义化方法，外部只看到 findOrCreateTopic / appendRow / listSummaries 等。
 ///
 /// box 内容是 `Map<String, dynamic>`（避开 TypeAdapter part 文件的 CI 编译坑），

@@ -19,9 +19,8 @@ import 'core/schema/schema.dart';
 import 'lab/demos/clock/providers/lab_clock_provider.dart';
 import 'core/storage/hive/body_record_repository.dart';
 import 'core/storage/sqlite/sqlite.dart';
-import 'core/ai_chat/pi/pi_chat_message_repository.dart';
-import 'services/message_strategy/di/di.dart';
 import 'core/ai_chat/system_messages/system_events_controller.dart';
+import 'services/message_strategy/di/di.dart';
 import 'core/note/note_root_scope.dart';
 import 'native/home_widget/timetable_widget_syncer.dart';
 import 'services/apk_download_service.dart';
@@ -134,15 +133,6 @@ void main() async {
   final hiveRepo = HiveTimetableRepository();
   await hiveRepo.init();
   await bodyRecordRepository.init();
-  // pi 聊天记录（lib/core/ai_chat/pi/）：Hive typed box + 存储面板注册。
-  // **启动期失败不能拖垮整个 App**——只在进入 pi 页时才依赖它，
-  // 那里有自己的错误兜底（_initError）。这里记录原因即可。
-  try {
-    await piChatMessageRepository.init();
-  } catch (e, st) {
-    debugPrint('[main] pi 聊天记录初始化失败（不影响启动）: $e');
-    debugPrint('$st');
-  }
 
   // SQLite 结构化存储：打开失败只记录，不阻塞 App 启动；Provider 里为 null，
   // 失败原因注入 sqliteInitErrorProvider（存储分析页能看到真根因）。

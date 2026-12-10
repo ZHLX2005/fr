@@ -18,7 +18,7 @@ void main() {
           .where((e) => e.inSidebarList)
           .map((e) => e.id)
           .toList();
-      expect(sidebar, ['agent', 'format', 'receipt', kAssistantSystemId, 'pi']);
+      expect(sidebar, ['agent', 'format', kAssistantSystemId]);
       expect(sidebar, isNot(contains(kAssistantSettingsId)));
     });
 

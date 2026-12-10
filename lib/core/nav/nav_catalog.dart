@@ -91,14 +91,14 @@ List<NavEntry> buildNavCatalog() {
     ),
 
     // AI 中心：整个 AI 板块作为核心组的「一个模块」入口。
-    // 子功能（Agent / Format / 小票 / 小助手 / pi）由 HomePage 页内列表承载，
+    // 子功能（Agent / Format / 小助手）由 HomePage 页内列表承载，
     // 目录不再把子元素拆成独立钉选单元。
     NavEntry(
       id: kAiNavId,
       title: 'AI 中心',
       icon: Icons.assistant,
       group: NavGroup.core,
-      subtitle: '助手 / Agent / 小票 / pi',
+      subtitle: '助手 / Agent / Format',
       // AI 助手外壳自带「主页面 → 侧边栏 → 退出」回退栈，浮层底栏会压住
       // 输入条并挤乱外壳的卡片堆叠布局（反馈第 11 轮）——选中即不画底栏。
       hidesBottomBar: true,
