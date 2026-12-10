@@ -9,6 +9,16 @@
 
 ## 2026-12-10
 
+### 日历（calendar）
+
+- **fix** **周/日视图时间轴与日期条对齐 + 首行时刻不再被裁**（任务 #28）：周条 / 全天行 / 时间轴三处此前各用各的左留白——周条铺满整宽、时间轴从 38px 之后起排，事件块整体右偏、对不到日期正下方。新增 `kCalendarTimelineGutter = 38` 三处共用：周条 `Padding(left: 38)`，全天行的「全天」标签占掉刻度栏宽度，时间轴 `_labelWidth` 直接引用同一常量。另外时间轴滚动区顶部留 6px——首行 `06:00` 标签做了 `-6px` 上移对齐网格线，没有这段余量会被滚动视口从中间裁断（截图里显示成「U6:UU」乱码）。
+
+- **fix** **月历收展端点越界后内容不再反向追随手势**（任务 #28）：`CalendarMonthGridContent._sync` 此前沿用原型的 `calendarRubber(-collapse*range)` 并加在 `translateY` 上——月历收成单周后继续上拉，外框已停在单行，内部 7 天却被推着往下走。收展是硬边界：越过端点后只有拖拽阻力，内容停在端点姿态。
+
+- **fix** **时间轴跨天事件：key 冲突 + 按日裁剪**（任务 #28 调试台暴露）：同一条跨天任务在周视图 7 列各出现一次，事件块 key 只用 `task.id`，Stack 里撞 key（debug 断言失败）；块体几何用 `hour - 6` 硬算，次日 00:00 会被当成当天 00:00，中段整天的事件算出 `bottom <= top` 后整条消失。改为 key 带列号（`'${task.id}:$c'`），几何按「距本列 0 点多少分钟」换算并与本列日期窗口求交，网格 06:00 之前 / 24:00 之后的部分裁掉。
+
+- **feat** **日历浏览器调试台**（任务 #28）：新增独立 Web 入口 `lib/dev/calendar_lab/main.dart`（`flutter run -d chrome -t lib/dev/calendar_lab/main.dart`），**页面本体直接用正式 `CalendarPage`**，不复制 UI——复制会让后续每次修改都要改两处。`CalendarLabApp` 用 `ProviderScope` 覆盖 `sqliteCalendarRepositoryProvider` / `sqliteSettingsRepositoryProvider`，`CalendarPage` 走 override 分支不再打开 SQLite / Hive。假数据 `CalendarLabRepository` 是**可写内存仓储**（增删改勾选真实生效），语义对齐 `SqliteCalendarRepository`（跨天任务出现在每一天、`taskDateKeysBetween` 的 `end` 含当天、全天优先 → 未完成优先 → 开始时间），种子覆盖泳道重叠、全天、已完成、跨零点、其它月份。URL 直达：`?tab=year|month|week|day|agenda`、`?collapsed=1`、`?dark=1`。同一页面也注册进 UI 原型台（`prototypes/calendar/`），可借用原型台的比例 / 缩放工具栏。
+
 ### 界面 / 设置（ui / settings）
 
 - **feat** **浏览器 UI 原型台 + 左右滑外壳基础设施**（UI 快速开发）：新增独立 Web 入口 `lib/dev/ui_lab/main.dart`（`flutter run -d chrome -t lib/dev/ui_lab/main.dart`），只依赖 Flutter / 项目主题 / `core/ui`，不启动 Hive / SQLite / MethodChannel / Rive，支持热重载、7 套主题切换、全屏预览与比例 / 缩放工具栏（默认手机比例，自适应 / 9:16 / 3:4 / 1:1 / 16:9 / 自定义比例，50%–150%，可隐藏工具栏）与原型索引；首个原型 `swipe-shell` 用假数据覆盖长列表冻结、横向胶囊条内层优先、左滑删除方向闸门，并带实时调参面板（侧栏宽度 / 圆角 / 入场收缩 / 不透明度 / 投影 / 时长 / 甩动阈值 / 越界阻尼）。同时把 `lib/screens/ai/ai_container.dart` 的左右滑外壳抽为 `SwipeRevealShell`（`lib/core/ui/global/swipe_shell/`）：手感参数保持第 12 轮反馈（inset 12²、opacity .2+.8t、圆角 44（拖动一开始固定）、fling 500、320ms easeOutCubic），宽度改为按增长顺序分配（见 #26 / #27 条目），业务侧栏 / 回退栈 / 选页仍留在原文件，本轮不改 AI 入口。验证：`flutter analyze` 新增目录零问题；`flutter test test/core/ui/swipe_reveal_shell_test.dart` 8 条全过（程序化开合 / 方向闸门 / 横向占优 / 右滑展开 / 点按收起 / onOpenChanged / 越界阻尼截断 / 拖动圆角固定），`test/lab/ui_lab_test.dart` 3 条全过（首页 / 工具栏隐藏恢复 / 调参面板）；`flutter build web --release -t lib/dev/ui_lab/main.dart` 构建通过。文档：`docs/dev/ui-lab.md`。

@@ -925,7 +925,8 @@ class CalendarMonthGridContent extends StatefulWidget {
   final bool mondayFirst;
   final CalendarPalette palette;
 
-  /// 0..1 之外的值保留（拖拽越界映射为阻力位移）。
+  /// 0..1 之外的值保留：拖拽越界时由 `_sync` 钳到端点，不再推动内容
+  /// （旧实现会把越界量换算成反向位移，收起后继续上拉 7 天会往下走）。
   final double collapse;
 
   /// 逐帧收展源：给了就不再依赖父级重建本组件（拖拽期间零 rebuild）。
@@ -1049,13 +1050,14 @@ class _CalendarMonthGridContentState extends State<CalendarMonthGridContent>
   void _sync() {
     final collapse = _collapse;
     final p = calendarClamp01(collapse);
-    final range = math.max(1.0, _rows * widget.rowHeight - widget.rowHeight);
-    final extraY = collapse < 0
-        ? calendarRubber(-collapse * range)
-        : (collapse > 1 ? -calendarRubber((collapse - 1) * range) : 0.0);
+    // 端点之外不再动内容。旧实现沿用原型的 `calendarRubber(-collapse*range)`
+    // 并加在 translateY 上：收起后继续上拉，外框已经停在单行，内容却被
+    // 推着往下走 —— 手指向上、7 天反向下移，就是「内部反向追随手势」的
+    // 观感。收展是硬边界：越过端点后只有拖拽阻力，内容纹丝不动。
+    //
     // 用连续周位置而非整数周：跨周过渡期间位移是连续的。
     final selT = _selWeekT.value.clamp(0.0, (_rows - 1).toDouble());
-    _dy.value = -selT * widget.rowHeight * (1 - p) + extraY;
+    _dy.value = -selT * widget.rowHeight * (1 - p);
     final others = calendarSmootherstep((p - 0.12) / 0.5);
     // 行不透明度按「与当前连续周位置的距离」连续衰减，跨周时新旧两行
     // 交叉淡变而不是同时硬切。

@@ -111,7 +111,10 @@ double calendarSmootherstep(double t) {
   return x * x * x * (x * (x * 6 - 15) + 10);
 }
 
-/// 收起端的指数阻力（通知栏 demo 同款）。
+/// 指数阻力（通知栏 demo 同款）：位移随输入量饱和到 62px。
+///
+/// 月历收展**不再**用它：端点是硬边界，越界不该再推动内容（见
+/// `CalendarMonthGridContent._sync`）。保留给后续「可越界」的滚动容器。
 double calendarRubber(double x) => 62 * (1 - math.exp(-x / 130));
 
 /// 列表边缘阻力：随视口高度放大（原型 makeKinetic 的 rubberWK）。

@@ -9,6 +9,7 @@
 import 'package:flutter/material.dart';
 
 import 'prototypes/blank_canvas/blank_canvas_page.dart';
+import 'prototypes/calendar/calendar_prototype_page.dart';
 import 'prototypes/swipe_shell/swipe_shell_page.dart';
 
 /// 一个可打开的 UI 原型。
@@ -45,6 +46,15 @@ final List<UiLabPrototype> kUiLabPrototypes = [
     icon: Icons.swipe_rounded,
     tags: const ['基础设施', '手势', '视觉'],
     builder: (_) => const SwipeShellPrototypePage(),
+  ),
+  UiLabPrototype(
+    id: 'calendar',
+    title: '茶禅日历',
+    description: '正式 CalendarPage + 内存假数据：年 / 月 / 周 / 日 / 日程五页签，'
+        '月历收展、翻周翻月、事件拖拽都能直接调。',
+    icon: Icons.calendar_month_rounded,
+    tags: const ['页面', '假数据'],
+    builder: (_) => const CalendarPrototypePage(),
   ),
   UiLabPrototype(
     id: 'blank-canvas',

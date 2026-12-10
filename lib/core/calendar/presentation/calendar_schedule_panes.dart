@@ -3,10 +3,18 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../domain/calendar_date_utils.dart';
 import '../domain/calendar_lunar.dart';
 import '../domain/calendar_task.dart';
 import 'calendar_motion.dart';
 import 'calendar_palette.dart';
+
+/// 时间轴左侧刻度栏宽度。
+///
+/// 周条 / 全天行 / 时间轴三处共用同一个左留白：日期格与事件列必须落在
+/// 同一组竖线上（此前周条铺满整宽、时间轴从 38px 之后起排，事件块整体
+/// 右偏、对不到日期正下方）。
+const double kCalendarTimelineGutter = 38;
 
 /// 周条：周 / 日页共用的七日条，横向跟手翻周（k300/c28 弹簧）。
 class CalendarWeekStrip extends StatefulWidget {
@@ -177,7 +185,8 @@ class _CalendarWeekStripState extends State<CalendarWeekStrip>
   Widget _week(DateTime base) {
     return RepaintBoundary(
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 0),
+        // 与时间轴共用左留白：7 个日期格的中心必须落在下方 7 列的中线上。
+        padding: const EdgeInsets.only(left: kCalendarTimelineGutter),
         child: Row(
           children: [
             for (var i = 0; i < 7; i++)
@@ -324,11 +333,14 @@ class CalendarAllDayChips extends StatelessWidget {
       height: 30,
       child: Row(
         children: [
-          Text(
-            '全天',
-            style: TextStyle(fontSize: 11, color: palette.textSecondary),
+          // 「全天」占据刻度栏位置：标签左缘与时间轴的 `HH:00` 同一条竖线。
+          SizedBox(
+            width: kCalendarTimelineGutter,
+            child: Text(
+              '全天',
+              style: TextStyle(fontSize: 11, color: palette.textSecondary),
+            ),
           ),
-          const SizedBox(width: 8),
           Expanded(
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
@@ -401,16 +413,15 @@ class CalendarTimeline extends StatelessWidget {
   static const double _startHour = 6;
   static const double _rowHeight = 52;
   static const int _hours = 18;
-  static const double _labelWidth = 38;
+  static const double _labelWidth = kCalendarTimelineGutter;
 
   @override
   Widget build(BuildContext context) {
     final cols = days.length;
     return SingleChildScrollView(
-      // 底部留出悬浮底栏 / 系统手势区的可滚余量：FAB 底边约在屏底上方
-      // 88px（72 padding + 16 悬浮）+ ~20px 阴影，132 保证末尾事件与
-      // 按钮阴影之间仍有呼吸感。
-      padding: const EdgeInsets.only(bottom: 132),
+      // 顶部留 6px：首行 06:00 标签做了 -6px 上移（对齐网格线），没有这段
+      // 余量时它会被滚动视口从中间裁断，看起来像乱码「U6:UU」。
+      padding: const EdgeInsets.only(top: 6, bottom: 132),
       child: LayoutBuilder(
         builder: (context, constraints) {
           final contentWidth = math.max(
@@ -422,15 +433,32 @@ class CalendarTimeline extends StatelessWidget {
           for (var c = 0; c < cols; c++) {
             // 泳道分栏：同列时间重叠的事件并排铺开，而不是叠画互相盖住。
             final lanes = layoutTimelineLanes(days[c]);
+            // 该列对应的自然日（跨天任务只画落在本列的那一段）。
+            final dayStart = c < dayDates.length ? dayDates[c] : null;
             for (final layout in lanes) {
               final task = layout.task;
-              final top =
-                  (task.start.hour - _startHour) * _rowHeight +
-                  task.start.minute / 60 * _rowHeight;
               final end = task.end ?? task.start.add(const Duration(hours: 1));
+              // 跨天任务会在多列里各出现一次：每列只画与本列日期的交集，
+              // 否则 top 可能是负几百像素（块体整块跑到网格上方）。
+              final colDay = dayStart ?? calendarDateOnly(task.start);
+              final visibleStart =
+                  task.start.isBefore(colDay) ? colDay : task.start;
+              final nextDay = colDay.add(const Duration(days: 1));
+              final visibleEnd = end.isAfter(nextDay) ? nextDay : end;
+              // 用「距本列 0 点多少分钟」换算：直接取 hour 会把次日 00:00
+              // 当成当天 00:00（= 网格顶上方 6 小时），中段整天的事件会被
+              // 误判成 bottom <= top 而整条丢弃。
+              final topMinutes =
+                  visibleStart.difference(colDay).inMinutes -
+                  _startHour.toInt() * 60;
+              final bottomMinutes =
+                  visibleEnd.difference(colDay).inMinutes -
+                  _startHour.toInt() * 60;
+              if (bottomMinutes <= 0 || topMinutes >= _hours * 60) continue;
+              final top = math.max(0, topMinutes) / 60 * _rowHeight;
               final bottom =
-                  (end.hour - _startHour) * _rowHeight +
-                  end.minute / 60 * _rowHeight;
+                  math.min(_hours * 60, bottomMinutes) / 60 * _rowHeight;
+              if (bottom <= top) continue;
               final height = math.max(26.0, bottom - top - 2);
               // 列内先按泳道数均分，再扣泳道间 2px 缝。
               final slot =
@@ -438,7 +466,9 @@ class CalendarTimeline extends StatelessWidget {
               final width = math.max(12.0, slot);
               events.add(
                 _TimelineEvent(
-                  key: ValueKey(task.id),
+                  // 跨天任务在 7 列里各有一块：key 必须带列号，
+                  // 只用 task.id 会在 Stack 里撞 key（debug 直接断言失败）。
+                  key: ValueKey('${task.id}:$c'),
                   task: task,
                   left:
                       _labelWidth +

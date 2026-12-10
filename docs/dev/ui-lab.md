@@ -3,6 +3,9 @@
 一个**不启动真实 App 启动链**的 Flutter Web 入口，用来快速搭 UI 原型、调视觉和手感。
 它只依赖 Flutter / 项目主题 / `core/ui`，不碰 Hive、SQLite、MethodChannel、Rive、网络。
 
+同目录下还有两个「正式页面 + 假数据」的调试台，见文末
+[§正式页面调试台](#正式页面调试台calendar_lab)。
+
 ## 启动
 
 ```bash
@@ -19,15 +22,21 @@ flutter build web --release -t lib/dev/ui_lab/main.dart
 ## 目录
 
 ```text
-lib/dev/ui_lab/
-├── main.dart                 # 浏览器入口
-├── ui_lab_app.dart           # MaterialApp + UiLabScope（主题）
-├── ui_lab_home.dart          # 原型索引 / 运行说明 / 主题切换
-├── ui_lab_prototype.dart     # 原型注册表 kUiLabPrototypes
-├── ui_lab_preview.dart       # 全屏预览 + 比例 / 缩放 / 隐藏工具栏
-└── prototypes/
-    ├── blank_canvas/         # 新原型的起点
-    └── swipe_shell/          # 第一个原型：左右滑外壳 + 调参面板
+lib/dev/
+├── ui_lab/                   # 原型台（本文主体）
+│   ├── main.dart             # 浏览器入口
+│   ├── ui_lab_app.dart       # MaterialApp + UiLabScope（主题）
+│   ├── ui_lab_home.dart      # 原型索引 / 运行说明 / 主题切换
+│   ├── ui_lab_prototype.dart # 原型注册表 kUiLabPrototypes
+│   ├── ui_lab_preview.dart   # 全屏预览 + 比例 / 缩放 / 隐藏工具栏
+│   └── prototypes/
+│       ├── blank_canvas/     # 新原型的起点
+│       ├── calendar/         # 正式 CalendarPage + 内存假数据
+│       └── swipe_shell/      # 左右滑外壳 + 调参面板
+└── calendar_lab/             # 日历独立调试台（见文末）
+    ├── main.dart             # 浏览器入口（URL 直达页签）
+    ├── calendar_lab_app.dart # URL 参数 + Riverpod 假数据注入
+    └── calendar_lab_repository.dart # 可写内存仓储 + 种子数据
 ```
 
 ## 新增一个原型
@@ -137,6 +146,38 @@ SwipeRevealShell(
 `SwipeRevealStyle` 的默认值就是原型台定稿的标准，AI 外壳直接取默认值，
 不再各自维护一份「第 N 轮反馈」的常量。
 
+## 正式页面调试台（calendar_lab）
+
+日历这类「页面本体已经很复杂」的模块，**不复制一份 UI 到 `lib/dev`**：复制会让
+后续每次修改都要改两处，原型和实际页面立刻分叉。做法是**页面本体用正式实现，
+只把存储换成内存假数据**：
+
+```bash
+flutter run -d chrome -t lib/dev/calendar_lab/main.dart
+```
+
+URL 直达（query 优先，也认 `#week` 这类手敲 hash）：
+
+| 参数 | 作用 |
+|---|---|
+| `?tab=year\|month\|week\|day\|agenda` | 首个页签（默认 month） |
+| `?collapsed=1` | 月页初始收成单周 |
+| `?dark=1` | 暗色主题 |
+
+工作原理：`CalendarLabApp` 用 `ProviderScope` 覆盖
+`sqliteCalendarRepositoryProvider` / `sqliteSettingsRepositoryProvider`。
+`CalendarPage._bindStorage` 读到非 null 的 override 就直接使用，**不会**去
+打开 SQLite / Hive——浏览器里没有任何平台实现，这是能直接跑起来的前提。
+
+假数据仓储 `CalendarLabRepository` 是**可写的内存实现**，不是只读桩：
+增删改、勾选完成都会真实生效，语义对齐 `SqliteCalendarRepository`
+（跨天任务出现在每一天、`taskDateKeysBetween` 的 `end` 含当天、全天优先 →
+未完成优先 → 开始时间）。种子数据覆盖泳道重叠、全天、已完成、跨零点、
+其它月份（年视图标记）。
+
+同一份页面也注册在原型台里（`prototypes/calendar/`），走原型台的比例 / 缩放工具栏；
+`calendar_lab` 是独立入口，占满整个窗口，适合专心调日历。
+
 ## 约束
 
 - **只用假数据**：原型阶段不接真实 API / 存储；定稿后再替换数据源。
@@ -148,10 +189,16 @@ SwipeRevealShell(
 ## 验证
 
 ```bash
-flutter analyze lib/dev/ui_lab lib/core/ui/global/swipe_shell
+flutter analyze lib/dev/ui_lab lib/dev/calendar_lab lib/core/ui/global/swipe_shell
 flutter test test/core/ui/swipe_reveal_shell_test.dart
-flutter build web --release -t lib/dev/ui_lab/main.dart
+flutter test test/lab/ui_lab_test.dart test/lab/calendar_lab_test.dart
+flutter build web --release --pwa-strategy=none -t lib/dev/ui_lab/main.dart
+flutter build web --release --pwa-strategy=none -t lib/dev/calendar_lab/main.dart
 ```
+
+> 两次 `flutter build web` 会改写 `linux/` `macos/` `windows/` 下的
+> `generated_plugin_registrant.*` / `generated_plugins.cmake`，提交前用
+> `git checkout --` 还原这五个文件。
 
 ## 下一步
 
