@@ -24,6 +24,7 @@ import 'package:xiaodouzi_fr/core/calendar/presentation/calendar_task_list.dart'
 import 'package:xiaodouzi_fr/core/storage/calendar_store.dart';
 import 'package:xiaodouzi_fr/core/storage/sqlite/sqlite_providers.dart';
 import 'package:xiaodouzi_fr/core/ui/global/dialog/main.dart';
+import 'package:xiaodouzi_fr/core/ui/global/ios/main.dart';
 
 class _MemoryRepo implements CalendarTaskRepository {
   final List<CalendarTask> tasks = <CalendarTask>[];
@@ -204,14 +205,15 @@ void main() {
 
       await tester.tap(find.text('编辑'));
       await tester.pumpAndSettle();
-      // 菜单已关，编辑表单在场（预填原标题）。
-      expect(find.text('编辑'), findsNothing);
-      expect(find.text('保存修改'), findsOneWidget);
+      // 菜单已关（菜单里的「删除」不在），编辑抽屉在场（头部标题「编辑」+ 确认钮）。
+      expect(find.text('删除'), findsNothing);
+      expect(find.text('编辑'), findsOneWidget);
+      expect(find.byKey(kIosSheetConfirmKey), findsOneWidget);
 
       // 表单用遮罩关闭。
       await tester.tapAt(const Offset(200, 20));
       await tester.pumpAndSettle();
-      expect(find.text('保存修改'), findsNothing);
+      expect(find.byKey(kIosSheetConfirmKey), findsNothing);
 
       // 再开一次菜单，点空白处（遮罩）关闭。
       await tester.tap(find.byKey(const ValueKey('task-menu-1')));
@@ -436,7 +438,7 @@ void main() {
 
       // 菜单在场；同一根手指不会顺带触发「点按开编辑」。
       expect(find.text('删除'), findsOneWidget);
-      expect(find.text('保存修改'), findsNothing);
+      expect(find.byKey(kIosSheetConfirmKey), findsNothing);
       expect(repo.tasks, hasLength(1));
     });
 

@@ -9,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../storage/calendar_store.dart';
 import '../../storage/hive/hive_calendar_store.dart';
 import '../../storage/sqlite/sqlite.dart';
+import '../../ui/global/ios/main.dart';
 import '../../ui/global/nav/quick_nav_bottom_bar.dart';
 import '../../ui/global/notification/main.dart';
 import '../domain/calendar_date_utils.dart';
@@ -20,7 +21,6 @@ import 'calendar_motion.dart';
 import 'calendar_month_pane.dart';
 import 'calendar_palette.dart';
 import 'calendar_pane_header.dart';
-import 'calendar_popover.dart';
 import 'calendar_schedule_panes.dart';
 import 'calendar_task_sheet.dart';
 import 'calendar_year_pane.dart';
@@ -1113,7 +1113,6 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
     }
     final draft = await showCalendarTaskSheet(
       context,
-      palette: CalendarPalette.of(context),
       initialDate: date,
       initialTime: initialTime,
     );
@@ -1158,7 +1157,6 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
     if (repo == null || !mounted) return;
     final draft = await showCalendarTaskSheet(
       context,
-      palette: CalendarPalette.of(context),
       initialDate: task.start,
       initialTask: task,
     );
@@ -1304,23 +1302,23 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
   ) async {
     final repo = _repo;
     if (repo == null) return;
-    await showCalendarPopover(
+    await showIosPopover(
       context: context,
       anchorContext: anchorContext,
       items: [
-        CalendarPopoverItem(
+        IosPopoverItem(
           icon: Icons.edit_outlined,
           label: '编辑',
           onTap: () => _editTask(task),
         ),
-        CalendarPopoverItem(
+        IosPopoverItem(
           icon: task.completed
               ? Icons.check_circle_outline
               : Icons.radio_button_unchecked,
           label: task.completed ? '取消完成' : '标记为已完成',
           onTap: () => _toggleTask(task),
         ),
-        CalendarPopoverItem(
+        IosPopoverItem(
           icon: Icons.delete_outline,
           label: '删除',
           destructive: true,
@@ -1333,11 +1331,11 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
   /// 顶栏「⋯」弹出的悬浮卡片菜单：显示已完成 / 周一开头 / 回到今天。
   /// 旧版这里是一张底部抽屉（calendar_settings_sheet.dart），已移除。
   Future<void> _showSettings(BuildContext anchorContext) async {
-    await showCalendarPopover(
+    await showIosPopover(
       context: context,
       anchorContext: anchorContext,
       items: [
-        CalendarPopoverItem(
+        IosPopoverItem(
           icon: Icons.check_circle_outline,
           label: '显示已完成',
           switchValue: _showCompleted,
@@ -1347,7 +1345,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
             unawaited(_reload());
           },
         ),
-        CalendarPopoverItem(
+        IosPopoverItem(
           icon: Icons.today_outlined,
           label: '周一作为一周开始',
           switchValue: _mondayFirst,
@@ -1357,7 +1355,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
             unawaited(_reload());
           },
         ),
-        CalendarPopoverItem(
+        IosPopoverItem(
           icon: Icons.my_location_outlined,
           label: '回到今天',
           onTap: _goToday,

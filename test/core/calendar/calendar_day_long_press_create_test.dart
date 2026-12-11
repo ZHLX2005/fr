@@ -17,6 +17,7 @@ import 'package:xiaodouzi_fr/core/calendar/presentation/calendar_palette.dart';
 import 'package:xiaodouzi_fr/core/calendar/presentation/calendar_schedule_panes.dart';
 import 'package:xiaodouzi_fr/core/storage/calendar_store.dart';
 import 'package:xiaodouzi_fr/core/storage/sqlite/sqlite_providers.dart';
+import 'package:xiaodouzi_fr/core/ui/global/ios/main.dart';
 
 /// 时间轴网格顶部到内容起点的留白（SingleChildScrollView.padding.top）。
 const double _kScrollTopPadding = 6;
@@ -262,8 +263,8 @@ void main() {
       expect(created.end, created.start.add(const Duration(hours: 1)));
       // 仓储层拒绝空标题：长按落的是带默认标题的块，建完点块即可改名。
       expect(created.title, '新建日程');
-      // 不弹表单：页面上没有「添加任务」按钮。
-      expect(find.text('添加任务'), findsNothing);
+      // 不弹表单：抽屉的确认钮不在树上。
+      expect(find.byKey(kIosSheetConfirmKey), findsNothing);
       // 有可见反馈。
       expect(find.textContaining('已添加'), findsOneWidget);
 

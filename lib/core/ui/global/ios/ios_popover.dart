@@ -1,7 +1,8 @@
-// 日历域内「悬浮卡片菜单」（iOS 弹出式菜单）。
+// iOS 贴锚点弹出菜单（毛玻璃卡片）。
 //
-// 需求（#32）：点击按钮 → 出现一个对应的卡片悬浮功能列表，带弹簧缓冲的
-// 弹出动效，iOS 的操作逻辑；不再为这类一次性动作开底部抽屉。
+// 需求（任务 #34）：「点击按钮，然后出现它的一个列表，并且是靠近按钮本身
+// 范围，适合做右上角工作栏，iOS 的一种设计」。由日历域内的
+// calendar_popover.dart 上收而来，颜色改走 ColorScheme，不再依赖日历调色板。
 //
 // 形态：透明遮罩（点遮罩即关）+ 贴锚点弹出的毛玻璃卡
 // （ClipRRect → BackdropFilter 模糊 → 半透明 surface + 发丝边 + 柔和投影）。
@@ -10,8 +11,6 @@
 // 动效：从锚点所在的角 scale 0.6 → 1（easeOutBack 过冲后回落）+ 淡入，
 // 退场 easeIn 快速收拢；全程只跑 transform / opacity。
 // MediaQuery.disableAnimations 时直接落到终态。
-//
-// 只服务日历一个域，按《Eb01 组件能力目录》§4 留在模块内，不下沉 global。
 
 import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
@@ -19,10 +18,9 @@ import 'dart:ui' show ImageFilter;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../../../design_tokens/radius.dart';
-import '../../../design_tokens/spacing.dart';
-import 'calendar_controls.dart';
-import 'calendar_palette.dart';
+import '../../../../design_tokens/radius.dart';
+import '../../../../design_tokens/spacing.dart';
+import 'ios_switch.dart';
 
 /// 菜单行。
 ///
@@ -30,8 +28,8 @@ import 'calendar_palette.dart';
 ///   · 动作行（默认）：点整行 → 关菜单后执行 [onTap]；
 ///   · 开关行（给了 [switchValue] + [onSwitchChanged]）：只有右侧开关可点，
 ///     切换即时生效、不关菜单。
-class CalendarPopoverItem {
-  const CalendarPopoverItem({
+class IosPopoverItem {
+  const IosPopoverItem({
     required this.icon,
     required this.label,
     this.onTap,
@@ -61,10 +59,10 @@ class CalendarPopoverItem {
 /// 「图标 + 最长文案（8 个汉字）+ 开关」一行放得下，不会被省略号截断。
 /// 菜单贴锚点下方 / 上方（看锚点在屏幕上半还是下半）、右对齐或左对齐
 /// （看锚点在右半还是左半），并夹在屏内留边距。
-Future<void> showCalendarPopover({
+Future<void> showIosPopover({
   required BuildContext context,
   required BuildContext anchorContext,
-  required List<CalendarPopoverItem> items,
+  required List<IosPopoverItem> items,
   double width = 264,
 }) {
   final anchorBox = anchorContext.findRenderObject();
@@ -77,7 +75,8 @@ Future<void> showCalendarPopover({
     return Future<void>.value();
   }
   final anchor =
-      anchorBox.localToGlobal(Offset.zero, ancestor: overlayBox) & anchorBox.size;
+      anchorBox.localToGlobal(Offset.zero, ancestor: overlayBox) &
+      anchorBox.size;
   final preferAbove = anchor.center.dy > overlayBox.size.height / 2;
   final alignRight = anchor.center.dx > overlayBox.size.width / 2;
   final reduceMotion = MediaQuery.disableAnimationsOf(context);
@@ -92,7 +91,6 @@ Future<void> showCalendarPopover({
         ? Duration.zero
         : const Duration(milliseconds: 240),
     pageBuilder: (dialogContext, animation, secondaryAnimation) {
-      final palette = CalendarPalette.of(dialogContext);
       return CustomSingleChildLayout(
         delegate: _PopoverLayout(
           anchor: anchor,
@@ -100,7 +98,7 @@ Future<void> showCalendarPopover({
           alignRight: alignRight,
           width: width,
         ),
-        child: _PopoverCard(palette: palette, items: items),
+        child: _PopoverCard(items: items),
       );
     },
     transitionBuilder: (context, animation, secondaryAnimation, child) {
@@ -120,10 +118,7 @@ Future<void> showCalendarPopover({
             opacity: fade.clamp(0.0, 1.0),
             child: Transform.scale(
               scale: 0.6 + 0.4 * spring,
-              alignment: Alignment(
-                alignRight ? 1 : -1,
-                preferAbove ? 1 : -1,
-              ),
+              alignment: Alignment(alignRight ? 1 : -1, preferAbove ? 1 : -1),
               child: child,
             ),
           );
@@ -188,10 +183,9 @@ class _PopoverLayout extends SingleChildLayoutDelegate {
 
 /// 毛玻璃卡片本体：投影 → 裁剪 → 模糊 → 半透明底 + 发丝边 → 菜单行。
 class _PopoverCard extends StatefulWidget {
-  const _PopoverCard({required this.palette, required this.items});
+  const _PopoverCard({required this.items});
 
-  final CalendarPalette palette;
-  final List<CalendarPopoverItem> items;
+  final List<IosPopoverItem> items;
 
   @override
   State<_PopoverCard> createState() => _PopoverCardState();
@@ -211,7 +205,7 @@ class _PopoverCardState extends State<_PopoverCard> {
 
   @override
   Widget build(BuildContext context) {
-    final p = widget.palette;
+    final cs = Theme.of(context).colorScheme;
     final radius = BorderRadius.circular(AppRadius.xl);
     return Container(
       // 投影画在裁剪外层，避免被 ClipRRect 裁掉。
@@ -219,7 +213,7 @@ class _PopoverCardState extends State<_PopoverCard> {
         borderRadius: radius,
         boxShadow: [
           BoxShadow(
-            color: p.shadow,
+            color: cs.scrim.withValues(alpha: 0.20),
             blurRadius: 32,
             offset: const Offset(0, 12),
           ),
@@ -231,10 +225,10 @@ class _PopoverCardState extends State<_PopoverCard> {
           filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
           child: Container(
             decoration: BoxDecoration(
-              color: p.background.withValues(alpha: 0.78),
+              color: cs.surface.withValues(alpha: 0.78),
               borderRadius: radius,
               border: Border.all(
-                color: p.divider.withValues(alpha: 0.6),
+                color: cs.outlineVariant.withValues(alpha: 0.6),
                 width: 0.6,
               ),
             ),
@@ -248,10 +242,9 @@ class _PopoverCardState extends State<_PopoverCard> {
                       Divider(
                         height: 0.6,
                         thickness: 0.6,
-                        color: p.divider.withValues(alpha: 0.6),
+                        color: cs.outlineVariant.withValues(alpha: 0.6),
                       ),
                     _PopoverRow(
-                      palette: p,
                       item: widget.items[i],
                       switchValue: _switchValues[i],
                       onSwitchChanged: (value) {
@@ -272,14 +265,12 @@ class _PopoverCardState extends State<_PopoverCard> {
 
 class _PopoverRow extends StatefulWidget {
   const _PopoverRow({
-    required this.palette,
     required this.item,
     required this.switchValue,
     required this.onSwitchChanged,
   });
 
-  final CalendarPalette palette;
-  final CalendarPopoverItem item;
+  final IosPopoverItem item;
   final bool switchValue;
   final ValueChanged<bool> onSwitchChanged;
 
@@ -304,12 +295,12 @@ class _PopoverRowState extends State<_PopoverRow> {
 
   @override
   Widget build(BuildContext context) {
-    final p = widget.palette;
+    final cs = Theme.of(context).colorScheme;
     final item = widget.item;
-    final color = item.destructive ? p.danger : p.textPrimary;
+    final color = item.destructive ? cs.error : cs.onSurface;
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      // 整行可点：开关行点文字也切换（只有关关可点的话，点行像没反应）。
+      // 整行可点：开关行点文字也切换（只有开关可点的话，点行像没反应）。
       // 开关行切换后菜单不关（iOS 弹出菜单的开关也是就地生效）。
       onTapDown: (_) => setState(() => _pressed = true),
       onTapUp: (_) => setState(() => _pressed = false),
@@ -318,7 +309,9 @@ class _PopoverRowState extends State<_PopoverRow> {
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 90),
         // 按压高亮只在按下那一下出现，不是常驻色块。
-        color: _pressed ? p.divider.withValues(alpha: 0.28) : Colors.transparent,
+        color: _pressed
+            ? cs.outlineVariant.withValues(alpha: 0.28)
+            : Colors.transparent,
         constraints: const BoxConstraints(minHeight: 46),
         padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
         child: Row(
@@ -342,9 +335,8 @@ class _PopoverRowState extends State<_PopoverRow> {
               // 开关自己的点击被父行的 onTap 接管（父行 opaque），
               // 这里只负责画。
               IgnorePointer(
-                child: CalendarSwitch(
+                child: IosSwitch(
                   value: widget.switchValue,
-                  palette: p,
                   onChanged: widget.onSwitchChanged,
                 ),
               ),

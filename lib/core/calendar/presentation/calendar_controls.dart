@@ -71,58 +71,6 @@ class _CalendarIconButtonState extends State<CalendarIconButton> {
   }
 }
 
-/// 自绘胶囊开关。
-class CalendarSwitch extends StatelessWidget {
-  const CalendarSwitch({
-    super.key,
-    required this.value,
-    required this.palette,
-    required this.onChanged,
-  });
-
-  final bool value;
-  final CalendarPalette palette;
-  final ValueChanged<bool> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: () => onChanged(!value),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 180),
-        width: 48,
-        height: 28,
-        padding: const EdgeInsets.all(3),
-        decoration: BoxDecoration(
-          color: value ? palette.accent : palette.divider,
-          borderRadius: BorderRadius.circular(16),
-        ),
-        child: AnimatedAlign(
-          duration: const Duration(milliseconds: 180),
-          curve: Curves.easeOutCubic,
-          alignment: value ? Alignment.centerRight : Alignment.centerLeft,
-          child: Container(
-            width: 22,
-            height: 22,
-            decoration: BoxDecoration(
-              color: palette.surface,
-              shape: BoxShape.circle,
-              boxShadow: [
-                BoxShadow(
-                  color: palette.shadow,
-                  blurRadius: 4,
-                  offset: const Offset(0, 1),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 /// 自绘主按钮：圆角、按压缩放，避免默认 FilledButton 的 Material 观感。
 class CalendarActionButton extends StatefulWidget {
   const CalendarActionButton({

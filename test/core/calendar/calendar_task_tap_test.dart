@@ -6,6 +6,7 @@ import 'package:xiaodouzi_fr/core/calendar/presentation/calendar_page.dart';
 import 'package:xiaodouzi_fr/core/calendar/presentation/calendar_task_list.dart';
 import 'package:xiaodouzi_fr/core/storage/calendar_store.dart';
 import 'package:xiaodouzi_fr/core/storage/sqlite/sqlite_providers.dart';
+import 'package:xiaodouzi_fr/core/ui/global/ios/main.dart';
 import 'package:xiaodouzi_fr/core/ui/global/sheet/main.dart';
 
 /// 任务行点击语义回归（#51「任务点击就会消失」）：
@@ -146,12 +147,12 @@ void main() {
 
     // 任务仍在列表 + 编辑表单已打开（标题预填）。
     expect(rowTitle(), findsOneWidget);
-    expect(find.text('保存修改'), findsOneWidget);
+    expect(find.byKey(kIosSheetConfirmKey), findsOneWidget);
 
-    // 关闭表单（表单无关闭图标，点遮罩取消），任务依然在场。
+    // 关闭表单（点遮罩取消），任务依然在场。
     await tester.tapAt(const Offset(400, 30));
     await tester.pumpAndSettle();
-    expect(find.text('保存修改'), findsNothing);
+    expect(find.byKey(kIosSheetConfirmKey), findsNothing);
     expect(rowTitle(), findsOneWidget);
   });
 
@@ -183,7 +184,7 @@ void main() {
       '晨会（改）',
     );
     await tester.pump();
-    await tester.tap(find.text('保存修改'));
+    await tester.tap(find.byKey(kIosSheetConfirmKey));
     await tester.pumpAndSettle();
 
     expect(

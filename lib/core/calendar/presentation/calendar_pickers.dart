@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-import '../../ui/global/sheet/main.dart';
+import '../../ui/global/ios/main.dart';
 import '../domain/calendar_date_utils.dart';
 import 'calendar_controls.dart';
 import 'calendar_grid.dart';
@@ -21,6 +21,7 @@ const _kMonthNames = [
   '十二月',
 ];
 
+/// 日期选择抽屉（iOS 抽屉：左 ✕ 取消、右 ✓ 确认，底部不再有确认按钮）。
 Future<DateTime?> showCalendarDatePicker(
   BuildContext context, {
   required CalendarPalette palette,
@@ -29,22 +30,21 @@ Future<DateTime?> showCalendarDatePicker(
   var selected = calendarDateOnly(initialDate);
   var visibleMonth = DateTime(selected.year, selected.month, 1);
 
-  return showBaseSheet<DateTime>(
+  return showIosSheet<DateTime>(
     context: context,
-    barrierAlpha: 0.18,
     builder: (sheetContext) {
       return StatefulBuilder(
         builder: (context, setSheetState) {
-          return BaseSheetScaffold.fullWidth(
-            surfaceColor: palette.overlay,
-            handleColor: palette.divider,
-            radius: 26,
+          return IosSheet(
+            title: '选择日期',
+            fillHeight: false,
+            confirmTooltip: '选择',
+            onConfirm: () => Navigator.of(sheetContext).pop(selected),
             child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(14, 0, 14, 16),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+              child: IosSettingsCard(
+                padding: const EdgeInsets.fromLTRB(4, 2, 4, 10),
                 children: [
-                  const SizedBox(height: 12),
                   Row(
                     children: [
                       CalendarIconButton(
@@ -67,7 +67,7 @@ Future<DateTime?> showCalendarDatePicker(
                           child: Text(
                             '${visibleMonth.year}年 ${_kMonthNames[visibleMonth.month - 1]}',
                             style: TextStyle(
-                              fontSize: 18,
+                              fontSize: 17,
                               fontWeight: FontWeight.w600,
                               color: palette.textPrimary,
                             ),
@@ -91,7 +91,7 @@ Future<DateTime?> showCalendarDatePicker(
                       ),
                     ],
                   ),
-                  const SizedBox(height: 4),
+                  const SizedBox(height: 2),
                   CalendarMonthGrid(
                     month: visibleMonth,
                     selectedDate: selected,
@@ -106,16 +106,6 @@ Future<DateTime?> showCalendarDatePicker(
                       });
                     },
                   ),
-                  const SizedBox(height: 8),
-                  SizedBox(
-                    width: double.infinity,
-                    child: CalendarActionButton(
-                      label:
-                          '选择 ${selected.year}年${selected.month}月${selected.day}日',
-                      palette: palette,
-                      onTap: () => Navigator.of(sheetContext).pop(selected),
-                    ),
-                  ),
                 ],
               ),
             ),
@@ -126,101 +116,114 @@ Future<DateTime?> showCalendarDatePicker(
   );
 }
 
+/// 时间选择抽屉（iOS 抽屉：左 ✕ 取消、右 ✓ 确认，底部不再有确认按钮）。
 Future<TimeOfDay?> showCalendarTimePicker(
   BuildContext context, {
   required CalendarPalette palette,
   required TimeOfDay initialTime,
 }) {
-  var hour = initialTime.hour;
-  var minute = initialTime.minute;
-  final hourController = FixedExtentScrollController(initialItem: hour);
-  final minuteController = FixedExtentScrollController(initialItem: minute);
-
-  return showBaseSheet<TimeOfDay>(
+  return showIosSheet<TimeOfDay>(
     context: context,
-    barrierAlpha: 0.18,
-    builder: (sheetContext) {
-      return StatefulBuilder(
-        builder: (context, setSheetState) {
-          return BaseSheetScaffold.fullWidth(
-            surfaceColor: palette.overlay,
-            handleColor: palette.divider,
-            radius: 26,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(18, 0, 18, 16),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
+    builder: (sheetContext) => _TimePickerForm(
+      sheetContext: sheetContext,
+      palette: palette,
+      initialTime: initialTime,
+    ),
+  );
+}
+
+/// 时间选择器主体。滚轮 controller 的生命周期绑在 State 上——抽屉退场动画
+/// 期间 ListWheelScrollView 仍会重建，controller 提前释放会触发断言。
+class _TimePickerForm extends StatefulWidget {
+  const _TimePickerForm({
+    required this.sheetContext,
+    required this.palette,
+    required this.initialTime,
+  });
+
+  final BuildContext sheetContext;
+  final CalendarPalette palette;
+  final TimeOfDay initialTime;
+
+  @override
+  State<_TimePickerForm> createState() => _TimePickerFormState();
+}
+
+class _TimePickerFormState extends State<_TimePickerForm> {
+  late final FixedExtentScrollController _hourController;
+  late final FixedExtentScrollController _minuteController;
+  late int _hour;
+  late int _minute;
+
+  @override
+  void initState() {
+    super.initState();
+    _hour = widget.initialTime.hour;
+    _minute = widget.initialTime.minute;
+    _hourController = FixedExtentScrollController(initialItem: _hour);
+    _minuteController = FixedExtentScrollController(initialItem: _minute);
+  }
+
+  @override
+  void dispose() {
+    _hourController.dispose();
+    _minuteController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = widget.palette;
+    return IosSheet(
+      title: '选择时间',
+      fillHeight: false,
+      confirmTooltip: '选择',
+      onConfirm: () => Navigator.of(
+        widget.sheetContext,
+      ).pop(TimeOfDay(hour: _hour, minute: _minute)),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        child: IosSettingsCard(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          children: [
+            SizedBox(
+              height: 180,
+              child: Row(
                 children: [
-                  const SizedBox(height: 12),
+                  Expanded(
+                    child: _WheelColumn(
+                      controller: _hourController,
+                      count: 24,
+                      selected: _hour,
+                      palette: palette,
+                      onSelected: (value) => setState(() => _hour = value),
+                    ),
+                  ),
                   Text(
-                    '选择时间',
+                    ':',
                     style: TextStyle(
-                      fontSize: 18,
+                      fontSize: 26,
                       fontWeight: FontWeight.w600,
                       color: palette.textPrimary,
                     ),
                   ),
-                  const SizedBox(height: 12),
-                  SizedBox(
-                    height: 180,
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: _WheelColumn(
-                            controller: hourController,
-                            count: 24,
-                            selected: hour,
-                            palette: palette,
-                            onSelected: (value) {
-                              setSheetState(() => hour = value);
-                            },
-                          ),
-                        ),
-                        Text(
-                          ':',
-                          style: TextStyle(
-                            fontSize: 26,
-                            fontWeight: FontWeight.w600,
-                            color: palette.textPrimary,
-                          ),
-                        ),
-                        Expanded(
-                          child: _WheelColumn(
-                            controller: minuteController,
-                            count: 60,
-                            selected: minute,
-                            palette: palette,
-                            onSelected: (value) {
-                              setSheetState(() => minute = value);
-                            },
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  SizedBox(
-                    width: double.infinity,
-                    child: CalendarActionButton(
-                      label:
-                          '确定 ${hour.toString().padLeft(2, '0')}:${minute.toString().padLeft(2, '0')}',
+                  Expanded(
+                    child: _WheelColumn(
+                      controller: _minuteController,
+                      count: 60,
+                      selected: _minute,
                       palette: palette,
-                      onTap: () => Navigator.of(
-                        sheetContext,
-                      ).pop(TimeOfDay(hour: hour, minute: minute)),
+                      onSelected: (value) => setState(() => _minute = value),
                     ),
                   ),
                 ],
               ),
             ),
-          );
-        },
-      );
-    },
-  ).whenComplete(() {
-    hourController.dispose();
-    minuteController.dispose();
-  });
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 class _WheelColumn extends StatelessWidget {

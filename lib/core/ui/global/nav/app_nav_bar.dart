@@ -26,6 +26,7 @@ import 'package:flutter/material.dart';
 
 import '../../../nav/nav_route.dart';
 import '../button/main.dart';
+import '../ios/main.dart';
 
 /// floating 返回钮形态。
 enum NavBackStyle {
@@ -38,8 +39,9 @@ enum NavBackStyle {
 
 /// compact 导航顶部操作钮的标准规格（小玻璃圆钮，与内置返回钮同颗大小）。
 /// 调用方构造 [AppNavBar.compact.actions] 时用这两档，保证整行按钮同一规格。
-const double kCompactNavControlSize = 32;
-const double kCompactNavControlIconSize = 18;
+/// 返回钮本身用 iOS 组件库的 [IosBackButton]，尺寸同源。
+const double kCompactNavControlSize = kIosBackButtonSize;
+const double kCompactNavControlIconSize = kIosBackButtonIconSize;
 
 class AppNavBar extends StatelessWidget implements PreferredSizeWidget {
   /// 标准导航（AppBar 规范样式，对齐 RtSettingsPage 配方）。
@@ -205,7 +207,8 @@ class AppNavBar extends StatelessWidget implements PreferredSizeWidget {
 
   /// 无 title 紧凑行：小玻璃返回钮 + 可选内容插槽 + 顶部小玻璃操作钮。
   /// 视觉配方与远程操作页共享头部逐项一致（16/6/0 内边距、32 高玻璃圆钮、
-  /// 图标 18、返回与插槽间距 8、操作钮间距 6）。
+  /// 图标 18、返回与插槽间距 8、操作钮间距 6）。返回钮走组件库的
+  /// [IosBackButton]（左上角圆形返回钮的标准件），与操作钮同颗大小。
   Widget _buildCompact(BuildContext context) {
     final actionList = actions ?? const <Widget>[];
     return SafeArea(
@@ -215,13 +218,9 @@ class AppNavBar extends StatelessWidget implements PreferredSizeWidget {
         child: Row(
           children: [
             if (onBack != null) ...[
-              BaseIconButton(
-                icon: Icons.arrow_back_ios_new,
+              IosBackButton(
+                onTap: onBack!,
                 tooltip: backTooltip ?? '返回',
-                onTap: onBack,
-                variant: BaseIconButtonVariant.glass,
-                size: kCompactNavControlSize,
-                iconSize: kCompactNavControlIconSize,
               ),
               const SizedBox(width: 8),
             ],

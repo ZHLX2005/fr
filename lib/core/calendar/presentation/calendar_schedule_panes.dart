@@ -140,7 +140,10 @@ class _CalendarWeekStripState extends State<CalendarWeekStrip>
           _dragging = false;
           _startX = null;
           if (_pendingBase != null && (proj > 0.5 || velocity.abs() > 0.35)) {
-            _spring.to(1, velocity: calendarNormalizedVelocity(velocity, width));
+            _spring.to(
+              1,
+              velocity: calendarNormalizedVelocity(velocity, width),
+            );
           } else {
             _spring.to(0);
           }
@@ -431,6 +434,30 @@ class CalendarTimeline extends StatelessWidget {
   static const int _hours = 18;
   static const double _labelWidth = kCalendarTimelineGutter;
 
+  /// 并排泳道之间的缝（px）。
+  static const double _laneGap = 2;
+
+  /// 一条泳道块的最小宽度（px）。
+  ///
+  /// 两条底线：
+  /// 1. **不越界**：各块宽度之和必须留在本列内。此前每条 12px 的下限会让
+  ///    总宽超出列宽——同一天四个事件时，块体直接画到隔壁那一天上
+  ///    （用户 #33 报的溢出）。
+  /// 2. **看得见**：块内左右各留约 1/5 宽的余白后，标题区只剩一半，
+  ///    窄于这个值就只剩一个字的一角。取 20：412px 手机上一天七列时
+  ///    每列 53px，放不下三条就退到两条（用户口径「空间不够就前二条」）。
+  static const double _minLaneWidth = 20;
+
+  /// 多列（周视图）一列里最多并排画几条。
+  ///
+  /// 用户口径：优先显示前三，空间不够就退到前二。单列（日视图）不设这条
+  /// 上限——那一列有整屏宽，按宽度能放几条放几条。
+  static const int _maxDenseLanes = 3;
+
+  /// 「+N」角标尺寸（px）。角标独占列内右侧一条，不压在任何块上。
+  static const double _moreBadgeWidth = 24;
+  static const double _moreBadgeHeight = 13;
+
   @override
   Widget build(BuildContext context) {
     final cols = days.length;
@@ -444,21 +471,39 @@ class CalendarTimeline extends StatelessWidget {
             1.0,
             constraints.maxWidth - _labelWidth,
           );
-          final colWidth = contentWidth / cols;
+          // 一列最多并排画几条：多列（周视图）优先前三条，窄屏退到前二条；
+          // 少画的那几条以「+N」提示，绝不越到邻日那一列上去。
+          final dense = cols > 1;
+          // days 为空（数据还没加载出来）时 cols = 0，列宽无意义——
+          // 不做除法，直接不画任何块。
+          final maxLanes = cols == 0
+              ? 1
+              : _maxLanesForColumn(contentWidth / cols, dense: dense);
+          final colWidth = cols == 0 ? 0.0 : contentWidth / cols;
           final events = <Widget>[];
+          // 「+N」角标单独收一份，最后再叠上去：它要压在任何块之上，
+          // 否则会被后画的块盖掉。
+          final badges = <Widget>[];
           for (var c = 0; c < cols; c++) {
             // 泳道分栏：同列时间重叠的事件并排铺开，而不是叠画互相盖住。
-            final lanes = layoutTimelineLanes(days[c]);
+            // 按「簇」处理：簇 = 时间上互相重叠的一组事件，簇内才有泳道竞争。
+            final clusters = layoutTimelineClusters(
+              days[c],
+              maxLanes: maxLanes,
+            );
             // 该列对应的自然日（跨天任务只画落在本列的那一段）。
             final dayStart = c < dayDates.length ? dayDates[c] : null;
-            for (final layout in lanes) {
-              final task = layout.task;
+            final colDay = dayStart ?? calendarDateOnly(DateTime.now());
+
+            /// 事件在本列可见的纵向区间（null = 落在 06:00–24:00 之外，不画）。
+            ///
+            /// 跨天任务会在多列里各出现一次：每列只画与本列日期的交集，
+            /// 否则 top 可能是负几百像素（块体整块跑到网格上方）。
+            (double, double)? visibleSpan(CalendarTask task) {
               final end = task.end ?? task.start.add(const Duration(hours: 1));
-              // 跨天任务会在多列里各出现一次：每列只画与本列日期的交集，
-              // 否则 top 可能是负几百像素（块体整块跑到网格上方）。
-              final colDay = dayStart ?? calendarDateOnly(task.start);
-              final visibleStart =
-                  task.start.isBefore(colDay) ? colDay : task.start;
+              final visibleStart = task.start.isBefore(colDay)
+                  ? colDay
+                  : task.start;
               final nextDay = colDay.add(const Duration(days: 1));
               final visibleEnd = end.isAfter(nextDay) ? nextDay : end;
               // 用「距本列 0 点多少分钟」换算：直接取 hour 会把次日 00:00
@@ -470,49 +515,94 @@ class CalendarTimeline extends StatelessWidget {
               final bottomMinutes =
                   visibleEnd.difference(colDay).inMinutes -
                   _startHour.toInt() * 60;
-              if (bottomMinutes <= 0 || topMinutes >= _hours * 60) continue;
+              if (bottomMinutes <= 0 || topMinutes >= _hours * 60) return null;
               final top = math.max(0, topMinutes) / 60 * _rowHeight;
               final bottom =
                   math.min(_hours * 60, bottomMinutes) / 60 * _rowHeight;
-              if (bottom <= top) continue;
-              final height = math.max(26.0, bottom - top - 2);
-              // 列内先按泳道数均分，再扣泳道间 2px 缝。
-              final slot =
-                  (colWidth - 6 - (layout.lanes - 1) * 2) / layout.lanes;
-              final width = math.max(12.0, slot);
-              events.add(
-                _TimelineEvent(
-                  // 跨天任务在 7 列里各有一块：key 必须带列号，
-                  // 只用 task.id 会在 Stack 里撞 key（debug 直接断言失败）。
-                  key: ValueKey('${task.id}:$c'),
-                  task: task,
-                  left:
-                      _labelWidth +
-                      c * colWidth +
-                      3 +
-                      layout.lane * (width + 2),
-                  width: width,
-                  top: top,
-                  height: height,
-                  dense: cols > 1,
-                  palette: palette,
-                  color: calendarTaskColor(task.colorValue, task.id),
-                  onTap: () {
-                    final edit = onEdit;
-                    if (edit != null) {
-                      edit(task);
-                    } else {
-                      onToggle(task);
-                    }
-                  },
-                  onResize: onResize,
-                  onLongPressMenu: onTaskMenu,
-                ),
+              if (bottom <= top) return null;
+              return (top, bottom);
+            }
+
+            for (final cluster in clusters) {
+              final laneCount = cluster.laneCount;
+              // 被削减、且落在本列可见时间范围内的事件数——只有这些才值得
+              // 用「+N」告诉用户（时间轴上看不见的那条提示了也没意义）。
+              var hiddenVisible = 0;
+              for (final task in cluster.dropped) {
+                if (visibleSpan(task) != null) hiddenVisible++;
+              }
+              // 列内按「泳道数」均分，再扣泳道间 2px 缝——各块宽度之和
+              // 正好 = 列宽 - 两侧留白，块体一定落在本列内。
+              final width = math.max(
+                0.0,
+                (colWidth - 6 - (laneCount - 1) * _laneGap) / laneCount,
               );
+              var clusterTop = double.infinity;
+              var clusterBottom = double.negativeInfinity;
+              for (final layout in cluster.lanes) {
+                final task = layout.task;
+                final span = visibleSpan(task);
+                if (span == null) continue;
+                final (top, bottom) = span;
+                final height = math.max(26.0, bottom - top - 2);
+                final left =
+                    _labelWidth +
+                    c * colWidth +
+                    3 +
+                    layout.lane * (width + _laneGap);
+                events.add(
+                  _TimelineEvent(
+                    // 跨天任务在 7 列里各有一块：key 必须带列号，
+                    // 只用 task.id 会在 Stack 里撞 key（debug 直接断言失败）。
+                    key: ValueKey('${task.id}:$c'),
+                    task: task,
+                    left: left,
+                    width: width,
+                    top: top,
+                    height: height,
+                    dense: dense,
+                    palette: palette,
+                    color: calendarTaskColor(task.colorValue, task.id),
+                    onTap: () {
+                      final edit = onEdit;
+                      if (edit != null) {
+                        edit(task);
+                      } else {
+                        onToggle(task);
+                      }
+                    },
+                    onResize: onResize,
+                    onLongPressMenu: onTaskMenu,
+                  ),
+                );
+                clusterTop = math.min(clusterTop, top);
+                clusterBottom = math.max(clusterBottom, top + height);
+              }
+              // 有事件被削减：在簇的下方挂一个「+N」角标，让用户知道这一格
+              // 还压着别的日程。角标落在块体**下方**（不压块体）：压在上方会
+              // 盖住标题，压在块内会盖住下边缘的拖拽圆点。
+              if (hiddenVisible > 0 && clusterTop.isFinite) {
+                badges.add(
+                  Positioned(
+                    left:
+                        _labelWidth + (c + 1) * colWidth - 3 - _moreBadgeWidth,
+                    top: clusterBottom,
+                    width: _moreBadgeWidth,
+                    height: _moreBadgeHeight,
+                    child: IgnorePointer(
+                      child: _TimelineMoreBadge(
+                        hidden: hiddenVisible,
+                        palette: palette,
+                      ),
+                    ),
+                  ),
+                );
+              }
             }
           }
           final nowLine = _nowLineOrNull();
           if (nowLine != null) events.add(nowLine);
+          events.addAll(badges);
 
           final createAt = onCreateAt;
           final longPressCreateAt = onLongPressCreateAt;
@@ -526,10 +616,12 @@ class CalendarTimeline extends StatelessWidget {
             final date = dayDates[col];
             final rawMinutes =
                 _startHour * 60 + localPosition.dy / _rowHeight * 60;
-            final minutes = ((rawMinutes / 30).round() * 30).clamp(
-              _startHour.toInt() * 60,
-              (_startHour.toInt() + _hours) * 60 - 30,
-            ).toInt();
+            final minutes = ((rawMinutes / 30).round() * 30)
+                .clamp(
+                  _startHour.toInt() * 60,
+                  (_startHour.toInt() + _hours) * 60 - 30,
+                )
+                .toInt();
             return DateTime(
               date.year,
               date.month,
@@ -611,6 +703,22 @@ class CalendarTimeline extends StatelessWidget {
   /// 全天任务由调用方过滤，这里只处理时间轴任务。
   @visibleForTesting
   static List<TimelineLane> layoutTimelineLanes(List<CalendarTask> tasks) {
+    return [
+      for (final cluster in layoutTimelineClusters(tasks)) ...cluster.lanes,
+    ];
+  }
+
+  /// 按「簇」分泳道（[layoutTimelineLanes] 的分簇版本）。
+  ///
+  /// [maxLanes] 是每簇的泳道上限（0 = 不限）：所有泳道都被占满时，
+  /// 新到的这条事件被**削减**掉（记进 [TimelineCluster.dropped]，界面上以
+  /// 「+N」提示），而不是硬撑着把块体画到相邻那一天上——用户 #33 报的就是
+  /// 这个溢出。被削减的一定是「与已显示的几条全都重叠」且开始更晚的那条。
+  @visibleForTesting
+  static List<TimelineCluster> layoutTimelineClusters(
+    List<CalendarTask> tasks, {
+    int maxLanes = 0,
+  }) {
     final timed = [...tasks.where((t) => !t.allDay)]
       ..sort((a, b) {
         final c = a.start.compareTo(b.start);
@@ -620,7 +728,7 @@ class CalendarTimeline extends StatelessWidget {
         );
       });
 
-    final out = <TimelineLane>[];
+    final clusters = <TimelineCluster>[];
     var cluster = <CalendarTask>[];
     var clusterEnd = DateTime.fromMillisecondsSinceEpoch(0);
 
@@ -628,19 +736,33 @@ class CalendarTimeline extends StatelessWidget {
       if (cluster.isEmpty) return;
       final laneEnds = <DateTime>[];
       final laneOf = <CalendarTask, int>{};
+      final dropped = <CalendarTask>[];
       for (final t in cluster) {
         final end = t.end ?? t.start.add(const Duration(hours: 1));
         var lane = 0;
         while (lane < laneEnds.length && laneEnds[lane].isAfter(t.start)) {
           lane++;
         }
+        // 泳道已满：新开一条会超出上限 → 这条事件被削减（界面上以「+N」提示）。
+        if (maxLanes > 0 && lane >= maxLanes) {
+          dropped.add(t);
+          continue;
+        }
         if (lane == laneEnds.length) laneEnds.add(end);
         laneEnds[lane] = end;
         laneOf[t] = lane;
       }
-      for (final t in cluster) {
-        out.add(TimelineLane(t, laneOf[t]!, laneEnds.length));
-      }
+      clusters.add(
+        TimelineCluster(
+          lanes: [
+            for (final t in cluster)
+              if (laneOf.containsKey(t))
+                TimelineLane(t, laneOf[t]!, laneEnds.length),
+          ],
+          laneCount: laneEnds.length,
+          dropped: dropped,
+        ),
+      );
       cluster = <CalendarTask>[];
       clusterEnd = DateTime.fromMillisecondsSinceEpoch(0);
     }
@@ -652,7 +774,23 @@ class CalendarTimeline extends StatelessWidget {
       if (end.isAfter(clusterEnd)) clusterEnd = end;
     }
     flush();
-    return out;
+    return clusters;
+  }
+
+  /// 一列最多并排画几条重叠事件。
+  ///
+  /// 多列（周视图）按用户口径：优先显示**前三条**，空间不够就退到**前二条**——
+  /// 上限 [_maxDenseLanes]，且每条至少 [_minLaneWidth] 宽才放得下一行标题，
+  /// 窄屏算下来只放得下两条时就只画两条。
+  ///
+  /// 单列（日视图）整列都是这一天的，按宽度能放几条放几条（不封 [_maxDenseLanes]）。
+  static int _maxLanesForColumn(double colWidth, {required bool dense}) {
+    final avail = math.max(0.0, colWidth - 6);
+    // 每条泳道的宽度 = (avail - (条数-1) * 缝) / 条数 ≥ _minLaneWidth
+    //   ⇔ 条数 ≤ (avail + 缝) / (_minLaneWidth + 缝)
+    final byWidth = ((avail + _laneGap) / (_minLaneWidth + _laneGap)).floor();
+    if (byWidth < 1) return 1;
+    return dense ? math.min(_maxDenseLanes, byWidth) : byWidth;
   }
 
   Widget? _nowLineOrNull() {
@@ -864,7 +1002,9 @@ class _TimelineEventState extends State<_TimelineEvent> {
       if (_dragTopEdge!) {
         top = _snapPx(top).clamp(0.0, bottom - _minHeight - _edgeGap);
       } else {
-        bottom = _snapPx(bottom).clamp(top + _minHeight + _edgeGap, _gridHeight);
+        bottom = _snapPx(
+          bottom,
+        ).clamp(top + _minHeight + _edgeGap, _gridHeight);
       }
     }
     return (top.clamp(0.0, _gridHeight), bottom.clamp(0.0, _gridHeight));
@@ -956,6 +1096,9 @@ class _TimelineEventState extends State<_TimelineEvent> {
     // 短事件也给手柄：命中条高度压到块高一半以内，圆点只在块足够高时
     // 画（避免压住标题文字）；低块整条边缘就是拖拽热区。
     final zoneH = math.min(_handleZone, height / 2);
+    // 横向内边距随块宽收：窄块（周视图多泳道时只有 20 出头 px）再留 7px
+    // 两边，内容区就被挤成 0 宽，标题会画到块外、盖住旁边的泳道。
+    final hPad = (widget.width * 0.25).clamp(2.0, 7.0);
     final block = Stack(
       clipBehavior: Clip.none,
       children: [
@@ -964,97 +1107,97 @@ class _TimelineEventState extends State<_TimelineEvent> {
             behavior: HitTestBehavior.opaque,
             onTap: widget.onTap,
             child: Container(
-                padding: EdgeInsets.symmetric(
-                  horizontal: 7,
-                  vertical: widget.dense ? 3 : 4,
+              padding: EdgeInsets.symmetric(
+                horizontal: hPad,
+                vertical: widget.dense ? 3 : 4,
+              ),
+              decoration: BoxDecoration(
+                // 少色块：块体不垫任务色浅底，强调只由 1px 任务色描边
+                // 承担（与全天 chip 一样只留线），任务色仍能一眼认出。
+                color: Colors.transparent,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: widget.color.withValues(alpha: 0.55),
+                  width: 1,
                 ),
-                decoration: BoxDecoration(
-                  // 少色块：块体不垫任务色浅底，强调只由 1px 任务色描边
-                  // 承担（与全天 chip 一样只留线），任务色仍能一眼认出。
-                  color: Colors.transparent,
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(
-                    color: widget.color.withValues(alpha: 0.55),
-                    width: 1,
+              ),
+              // 内容裁到圆角框内：标题再长也只在自己这块里显示
+              // （窄块里一个汉字就超出内容区，不裁会画到隔壁那块上）。
+              clipBehavior: Clip.hardEdge,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    widget.task.title,
+                    maxLines: showTime ? 1 : 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: widget.dense ? 10.5 : 12,
+                      height: 1.2,
+                      fontWeight: FontWeight.w700,
+                      color: palette.textPrimary,
+                    ),
                   ),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
+                  if (showTime)
                     Text(
-                      widget.task.title,
-                      maxLines: showTime ? 1 : 2,
-                      overflow: TextOverflow.ellipsis,
+                      '${widget.task.start.hour.toString().padLeft(2, '0')}:'
+                      '${widget.task.start.minute.toString().padLeft(2, '0')}',
                       style: TextStyle(
-                        fontSize: widget.dense ? 10.5 : 12,
+                        fontSize: 9.5,
                         height: 1.2,
-                        fontWeight: FontWeight.w700,
-                        color: palette.textPrimary,
+                        color: palette.textSecondary,
                       ),
                     ),
-                    if (showTime)
-                      Text(
-                        '${widget.task.start.hour.toString().padLeft(2, '0')}:'
-                        '${widget.task.start.minute.toString().padLeft(2, '0')}',
-                        style: TextStyle(
-                          fontSize: 9.5,
-                          height: 1.2,
-                          color: palette.textSecondary,
-                        ),
-                      ),
-                  ],
+                ],
+              ),
+            ),
+          ),
+        ),
+        // 拖拽中的时间气泡：贴被拖边缘内侧，显示吸附后的时刻。
+        if (_dragging && _dragTopEdge != null)
+          Positioned(
+            top: _dragTopEdge! ? 2 : null,
+            bottom: _dragTopEdge! ? null : 2,
+            right: 2,
+            child: IgnorePointer(
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: widget.color,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  _bubbleText(displayTop, displayBottom, _dragTopEdge!),
+                  style: TextStyle(
+                    fontSize: 9.5,
+                    height: 1.1,
+                    fontWeight: FontWeight.w700,
+                    color: palette.background,
+                  ),
                 ),
               ),
             ),
           ),
-          // 拖拽中的时间气泡：贴被拖边缘内侧，显示吸附后的时刻。
-          if (_dragging && _dragTopEdge != null)
-            Positioned(
-              top: _dragTopEdge! ? 2 : null,
-              bottom: _dragTopEdge! ? null : 2,
-              right: 2,
-              child: IgnorePointer(
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 6,
-                    vertical: 2,
-                  ),
-                  decoration: BoxDecoration(
-                    color: widget.color,
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Text(
-                    _bubbleText(displayTop, displayBottom, _dragTopEdge!),
-                    style: TextStyle(
-                      fontSize: 9.5,
-                      height: 1.1,
-                      fontWeight: FontWeight.w700,
-                      color: palette.background,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          if (canResize) ...[
-            // 手柄贴块内边缘：Positioned 超出父盒的部分不参与命中测试，
-            // 放在块内才能稳定抢到纵向拖拽。
-            Positioned(
-              top: 0,
-              left: 0,
-              right: 0,
-              height: zoneH,
-              child: Center(child: _handle(true, height >= 30)),
-            ),
-            Positioned(
-              bottom: 0,
-              left: 0,
-              right: 0,
-              height: zoneH,
-              child: Center(child: _handle(false, height >= 30)),
-            ),
-          ],
+        if (canResize) ...[
+          // 手柄贴块内边缘：Positioned 超出父盒的部分不参与命中测试，
+          // 放在块内才能稳定抢到纵向拖拽。
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            height: zoneH,
+            child: Center(child: _handle(true, height >= 30)),
+          ),
+          Positioned(
+            bottom: 0,
+            left: 0,
+            right: 0,
+            height: zoneH,
+            child: Center(child: _handle(false, height >= 30)),
+          ),
         ],
-      );
+      ],
+    );
 
     // 长按块 = 悬浮卡片菜单（iOS 上下文菜单）。用 Listener + 定时器自己判
     // （见 [_armLongPress] 为什么不走 GestureDetector，以及手柄区为什么
@@ -1126,6 +1269,63 @@ class TimelineLane {
   final CalendarTask task;
   final int lane;
   final int lanes;
+}
+
+/// 一个「簇」= 时间上互相重叠的一组事件（簇内才有泳道竞争）。
+///
+/// [dropped] 是因泳道上限被削减掉的事件：界面上以「+N」角标提示，
+/// 用户知道这一格还压着别的日程，而不是以为只有显示出来的那几条。
+class TimelineCluster {
+  const TimelineCluster({
+    required this.lanes,
+    required this.laneCount,
+    required this.dropped,
+  });
+
+  /// 簇内实际画出来的泳道（每条一个 [TimelineLane]）。
+  final List<TimelineLane> lanes;
+
+  /// 簇内用掉的泳道数（= 各条 [TimelineLane.lanes]）。
+  final int laneCount;
+
+  /// 被削减掉的事件。
+  final List<CalendarTask> dropped;
+
+  /// 被削减掉的事件数。
+  int get hidden => dropped.length;
+}
+
+/// 「+N」角标：这一格还压着 [hidden] 条没画出来的日程。
+///
+/// 贴在簇的**底部**、列内右侧（不越到邻日上），且避开块体的下边缘拖拽
+/// 手柄——角标压在手柄上会让那一列看着「没有拖拽点」。
+class _TimelineMoreBadge extends StatelessWidget {
+  const _TimelineMoreBadge({required this.hidden, required this.palette});
+
+  final int hidden;
+  final CalendarPalette palette;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      alignment: Alignment.center,
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      decoration: BoxDecoration(
+        color: palette.background.withValues(alpha: 0.85),
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: palette.divider, width: 0.6),
+      ),
+      child: Text(
+        '+$hidden',
+        style: TextStyle(
+          fontSize: 9,
+          height: 1.1,
+          fontWeight: FontWeight.w700,
+          color: palette.textSecondary,
+        ),
+      ),
+    );
+  }
 }
 
 /// 日程页：未来两周按天分组。

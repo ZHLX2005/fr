@@ -1,25 +1,23 @@
 import 'package:flutter/material.dart';
 
-import '../../ui/global/sheet/main.dart';
+import '../../ui/global/ios/main.dart';
 import '../domain/calendar_date_utils.dart';
 import '../domain/calendar_task.dart';
-import 'calendar_controls.dart';
 import 'calendar_palette.dart';
 import 'calendar_pickers.dart';
 
+/// 新建 / 编辑日程抽屉（iOS 抽屉）：头部左 ✕ 关闭、右 ✓ 保存，正文都是设置卡，
+/// 保存按钮不再放在抽屉最下面。
 Future<CalendarTaskDraft?> showCalendarTaskSheet(
   BuildContext context, {
-  required CalendarPalette palette,
   required DateTime initialDate,
   TimeOfDay? initialTime,
   CalendarTask? initialTask,
 }) {
-  return showBaseSheet<CalendarTaskDraft>(
+  return showIosSheet<CalendarTaskDraft>(
     context: context,
-    barrierAlpha: 0.18,
     builder: (sheetContext) {
       return _TaskSheetForm(
-        palette: palette,
         sheetContext: sheetContext,
         initialDate: initialDate,
         initialTime: initialTime,
@@ -35,14 +33,12 @@ Future<CalendarTaskDraft?> showCalendarTaskSheet(
 /// 动画期间 TextField 重建会引用已 dispose 的 controller（debug 断言崩溃）。
 class _TaskSheetForm extends StatefulWidget {
   const _TaskSheetForm({
-    required this.palette,
     required this.sheetContext,
     required this.initialDate,
     this.initialTime,
     this.initialTask,
   });
 
-  final CalendarPalette palette;
   final BuildContext sheetContext;
   final DateTime initialDate;
   final TimeOfDay? initialTime;
@@ -59,20 +55,25 @@ class _TaskSheetFormState extends State<_TaskSheetForm> {
   late DateTime _date;
   late TimeOfDay _time;
 
+  /// 「更多设置」是否展开：编辑已有备注 / 全天任务时默认展开，新建时收起。
+  late bool _moreExpanded;
+
   bool get _editing => widget.initialTask != null;
 
   @override
   void initState() {
     super.initState();
-    _titleController = TextEditingController(text: widget.initialTask?.title);
-    _notesController = TextEditingController(text: widget.initialTask?.notes);
-    _allDay = widget.initialTask?.allDay ?? false;
-    _date = calendarDateOnly(widget.initialTask?.start ?? widget.initialDate);
+    final source = widget.initialTask;
+    _titleController = TextEditingController(text: source?.title);
+    _notesController = TextEditingController(text: source?.notes);
+    _allDay = source?.allDay ?? false;
+    _date = calendarDateOnly(source?.start ?? widget.initialDate);
     _time =
         widget.initialTime ??
-        (widget.initialTask == null || widget.initialTask!.allDay
+        (source == null || source.allDay
             ? TimeOfDay.now()
-            : TimeOfDay.fromDateTime(widget.initialTask!.start));
+            : TimeOfDay.fromDateTime(source.start));
+    _moreExpanded = _allDay || (source?.notes?.isNotEmpty ?? false);
   }
 
   @override
@@ -82,169 +83,191 @@ class _TaskSheetFormState extends State<_TaskSheetForm> {
     super.dispose();
   }
 
+  /// 保存用的开始时刻：全天任务落到当天 0 点。
+  DateTime get _startDateTime => _allDay
+      ? calendarDayStart(_date)
+      : DateTime(_date.year, _date.month, _date.day, _time.hour, _time.minute);
+
+  /// 保存用的结束时刻：编辑保持原时长、新建默认 1 小时、全天为次日 0 点。
+  DateTime get _endDateTime {
+    final start = _startDateTime;
+    if (_allDay) return start.add(const Duration(days: 1));
+    final source = widget.initialTask;
+    if (source != null && source.end != null) {
+      return _shiftEndPreserveDuration(source, start);
+    }
+    return start.add(const Duration(hours: 1));
+  }
+
+  /// 结束列的展示日期：全天任务按「含当天」展示（模型里的结束是次日 0 点）。
+  DateTime get _endDisplayDate =>
+      _allDay ? _endDateTime.subtract(const Duration(days: 1)) : _endDateTime;
+
   @override
   Widget build(BuildContext context) {
-    final palette = widget.palette;
+    final palette = CalendarPalette.of(context);
     final canSave = _titleController.text.trim().isNotEmpty;
 
-    return BaseSheetScaffold.fullWidth(
-      surfaceColor: palette.overlay,
-      handleColor: palette.divider,
-      radius: 26,
-      avoidKeyboard: false,
-      child: Padding(
-        padding: EdgeInsets.only(
-          bottom: MediaQuery.of(context).viewInsets.bottom,
-        ),
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 18),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const SizedBox(height: 16),
-              TextField(
-                controller: _titleController,
-                autofocus: true,
-                onChanged: (_) => setState(() {}),
-                textInputAction: TextInputAction.next,
-                decoration: InputDecoration(
-                  hintText: '要做什么？',
-                  hintStyle: TextStyle(
-                    color: palette.textSecondary,
-                    fontWeight: FontWeight.w400,
-                  ),
-                  border: InputBorder.none,
-                  contentPadding: EdgeInsets.zero,
-                  counterText: '',
+    return IosSheet(
+      title: _editing ? '编辑' : '新建',
+      onClose: () => Navigator.of(widget.sheetContext).pop(),
+      onConfirm: canSave ? _save : null,
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            IosSettingsCard(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+              children: [_buildTitleField(palette)],
+            ),
+            const SizedBox(height: 12),
+            IosSettingsCard(
+              children: [
+                _buildTimeRangeRow(palette),
+                IosDisclosureRow(
+                  label: '更多设置',
+                  expanded: _moreExpanded,
+                  onTap: () => setState(() => _moreExpanded = !_moreExpanded),
                 ),
-                style: TextStyle(
-                  fontSize: 20,
-                  height: 1.25,
-                  fontWeight: FontWeight.w600,
-                  color: palette.textPrimary,
-                ),
-                cursorColor: palette.accent,
-              ),
-              Divider(color: palette.divider),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  _MetaChip(
-                    icon: Icons.calendar_today_outlined,
-                    label: '${_date.year}年${_date.month}月${_date.day}日',
-                    palette: palette,
-                    onTap: () async {
-                      final picked = await showCalendarDatePicker(
-                        context,
-                        palette: palette,
-                        initialDate: _date,
-                      );
-                      if (picked != null) {
-                        setState(() => _date = calendarDateOnly(picked));
-                      }
-                    },
-                  ),
-                  if (!_allDay)
-                    _MetaChip(
-                      icon: Icons.schedule,
-                      label:
-                          '${_time.hour.toString().padLeft(2, '0')}:${_time.minute.toString().padLeft(2, '0')}',
-                      palette: palette,
-                      onTap: () async {
-                        final picked = await showCalendarTimePicker(
-                          context,
-                          palette: palette,
-                          initialTime: _time,
-                        );
-                        if (picked != null) {
-                          setState(() => _time = picked);
-                        }
-                      },
-                    ),
-                ],
-              ),
-              const SizedBox(height: 6),
-              Row(
-                children: [
-                  Icon(
-                    Icons.wb_sunny_outlined,
-                    size: 19,
-                    color: palette.textSecondary,
-                  ),
-                  const SizedBox(width: 10),
-                  Text(
-                    '全天任务',
-                    style: TextStyle(
-                      fontSize: 14,
-                      color: palette.textPrimary,
+                if (_moreExpanded) ...[
+                  IosSettingsRow(
+                    icon: Icons.wb_sunny_outlined,
+                    label: '全天任务',
+                    trailing: IosSwitch(
+                      value: _allDay,
+                      onChanged: (value) => setState(() => _allDay = value),
                     ),
                   ),
-                  const Spacer(),
-                  CalendarSwitch(
-                    value: _allDay,
-                    palette: palette,
-                    onChanged: (value) {
-                      setState(() => _allDay = value);
-                    },
-                  ),
+                  _buildNotesField(palette),
                 ],
-              ),
-              const SizedBox(height: 4),
-              TextField(
-                controller: _notesController,
-                minLines: 1,
-                maxLines: 3,
-                decoration: InputDecoration(
-                  hintText: '备注（可选）',
-                  hintStyle: TextStyle(
-                    color: palette.textSecondary,
-                    fontSize: 14,
-                  ),
-                  border: InputBorder.none,
-                  contentPadding: const EdgeInsets.symmetric(
-                    vertical: 10,
-                  ),
-                ),
-                style: TextStyle(
-                  fontSize: 14,
-                  color: palette.textPrimary,
-                ),
-                cursorColor: palette.accent,
-              ),
-              const SizedBox(height: 12),
-              SizedBox(
-                width: double.infinity,
-                child: CalendarActionButton(
-                  label: _editing ? '保存修改' : '添加任务',
-                  palette: palette,
-                  onTap: canSave ? () => _save() : null,
-                ),
-              ),
-            ],
-          ),
+              ],
+            ),
+          ],
         ),
       ),
     );
   }
 
+  Widget _buildTitleField(CalendarPalette palette) {
+    return TextField(
+      controller: _titleController,
+      autofocus: true,
+      onChanged: (_) => setState(() {}),
+      textInputAction: TextInputAction.next,
+      decoration: InputDecoration(
+        hintText: '输入日程内容，如明天十点开会',
+        hintStyle: TextStyle(
+          color: palette.textSecondary,
+          fontWeight: FontWeight.w400,
+        ),
+        border: InputBorder.none,
+        isDense: true,
+        contentPadding: EdgeInsets.zero,
+        counterText: '',
+      ),
+      style: TextStyle(
+        fontSize: 17,
+        height: 1.35,
+        fontWeight: FontWeight.w500,
+        color: palette.textPrimary,
+      ),
+      cursorColor: palette.accent,
+    );
+  }
+
+  /// 开始 / › / 结束。「开始」的时刻与日期可点（时刻 → 时间选择器，日期 →
+  /// 日期选择器）；「结束」沿用现有实现由开始时刻推导（编辑保持原时长），
+  /// 只展示不可点。
+  Widget _buildTimeRangeRow(CalendarPalette palette) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: _DateTimeColumn(
+              key: const ValueKey('calendar.taskSheet.start'),
+              label: '开始',
+              palette: palette,
+              timeText: _allDay ? '全天' : _formatTime(_startDateTime),
+              dateText: _formatDate(_startDateTime),
+              onTapTime: _allDay ? null : _pickTime,
+              onTapDate: _pickDate,
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.only(top: 28),
+            child: Icon(
+              Icons.chevron_right,
+              size: 20,
+              color: palette.textSecondary,
+            ),
+          ),
+          Expanded(
+            child: _DateTimeColumn(
+              key: const ValueKey('calendar.taskSheet.end'),
+              label: '结束',
+              palette: palette,
+              timeText: _allDay ? '全天' : _formatTime(_endDateTime),
+              dateText: _formatDate(_endDisplayDate),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildNotesField(CalendarPalette palette) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+      child: TextField(
+        controller: _notesController,
+        minLines: 1,
+        maxLines: 3,
+        decoration: InputDecoration(
+          hintText: '备注（可选）',
+          hintStyle: TextStyle(color: palette.textSecondary, fontSize: 14),
+          border: InputBorder.none,
+          isDense: true,
+          contentPadding: const EdgeInsets.symmetric(vertical: 8),
+        ),
+        style: TextStyle(fontSize: 14, color: palette.textPrimary),
+        cursorColor: palette.accent,
+      ),
+    );
+  }
+
+  Future<void> _pickDate() async {
+    final picked = await showCalendarDatePicker(
+      context,
+      palette: CalendarPalette.of(context),
+      initialDate: _date,
+    );
+    if (picked != null && mounted) {
+      setState(() => _date = calendarDateOnly(picked));
+    }
+  }
+
+  Future<void> _pickTime() async {
+    final picked = await showCalendarTimePicker(
+      context,
+      palette: CalendarPalette.of(context),
+      initialTime: _time,
+    );
+    if (picked != null && mounted) {
+      setState(() => _time = picked);
+    }
+  }
+
   void _save() {
-    final start = _allDay
-        ? calendarDayStart(_date)
-        : DateTime(_date.year, _date.month, _date.day, _time.hour, _time.minute);
     final source = widget.initialTask;
-    final end = _allDay
-        ? start.add(const Duration(days: 1))
-        : (source != null && source.end != null
-            ? _shiftEndPreserveDuration(source, start)
-            : start.add(const Duration(hours: 1)));
     Navigator.of(widget.sheetContext).pop(
       CalendarTaskDraft(
         title: _titleController.text.trim(),
         notes: _notesController.text,
-        start: start,
-        end: end,
+        start: _startDateTime,
+        end: _endDateTime,
         allDay: _allDay,
         priority: source?.priority ?? 0,
         colorValue: source?.colorValue,
@@ -253,51 +276,91 @@ class _TaskSheetFormState extends State<_TaskSheetForm> {
   }
 }
 
+class _DateTimeColumn extends StatelessWidget {
+  const _DateTimeColumn({
+    super.key,
+    required this.label,
+    required this.palette,
+    required this.timeText,
+    required this.dateText,
+    this.onTapTime,
+    this.onTapDate,
+  });
+
+  final String label;
+  final CalendarPalette palette;
+  final String timeText;
+  final String dateText;
+  final VoidCallback? onTapTime;
+  final VoidCallback? onTapDate;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 6, 8, 6),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            label,
+            style: TextStyle(fontSize: 13, color: palette.textSecondary),
+          ),
+          const SizedBox(height: 4),
+          _TapValue(
+            text: timeText,
+            onTap: onTapTime,
+            style: TextStyle(
+              fontSize: 28,
+              height: 1.15,
+              fontWeight: FontWeight.w400,
+              color: palette.textPrimary,
+            ),
+          ),
+          const SizedBox(height: 2),
+          _TapValue(
+            text: dateText,
+            onTap: onTapDate,
+            style: TextStyle(fontSize: 15, color: palette.textSecondary),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 展示值：可点时才有按压反馈（不可点的「结束」列点下去没有回弹，避免误以为能改）。
+class _TapValue extends StatelessWidget {
+  const _TapValue({required this.text, required this.style, this.onTap});
+
+  final String text;
+  final TextStyle style;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final content = Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Text(text, style: style),
+    );
+    if (onTap == null) return content;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: content,
+    );
+  }
+}
+
+String _formatTime(DateTime value) =>
+    '${value.hour.toString().padLeft(2, '0')}:'
+    '${value.minute.toString().padLeft(2, '0')}';
+
+String _formatDate(DateTime value) => '${value.month}月${value.day}日';
+
 /// 编辑改开始时刻时保持原时长：end = 新 start + 原(end - start)。
 /// 结束时间为空的单点任务沿用「+1 小时」。
 DateTime _shiftEndPreserveDuration(CalendarTask task, DateTime newStart) {
   final oldEnd = task.end;
   if (oldEnd == null) return newStart.add(const Duration(hours: 1));
   return newStart.add(oldEnd.difference(task.start));
-}
-
-class _MetaChip extends StatelessWidget {
-  const _MetaChip({
-    required this.icon,
-    required this.label,
-    required this.palette,
-    required this.onTap,
-  });
-
-  final IconData icon;
-  final String label;
-  final CalendarPalette palette;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-        decoration: BoxDecoration(
-          color: palette.surfaceAlt,
-          borderRadius: BorderRadius.circular(11),
-          border: Border.all(color: palette.divider.withValues(alpha: 0.7)),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 15, color: palette.accent),
-            const SizedBox(width: 5),
-            Text(
-              label,
-              style: TextStyle(fontSize: 12, color: palette.textPrimary),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
 }

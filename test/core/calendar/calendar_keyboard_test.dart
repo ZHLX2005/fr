@@ -12,6 +12,7 @@ import 'package:xiaodouzi_fr/core/calendar/presentation/calendar_month_pane.dart
 import 'package:xiaodouzi_fr/core/calendar/presentation/calendar_page.dart';
 import 'package:xiaodouzi_fr/core/storage/calendar_store.dart';
 import 'package:xiaodouzi_fr/core/storage/sqlite/sqlite_providers.dart';
+import 'package:xiaodouzi_fr/core/ui/global/ios/main.dart';
 import 'package:xiaodouzi_fr/core/ui/global/sheet/main.dart';
 
 class _MemoryRepo implements CalendarTaskRepository {
@@ -181,7 +182,7 @@ void main() {
         .first;
     await tester.enterText(sheetField, '整理会议记录');
     await tester.pump();
-    await tester.tap(find.text('添加任务'));
+    await tester.tap(find.byKey(kIosSheetConfirmKey));
     await tester.pumpAndSettle();
 
     expect(repo.tasks, hasLength(1));
