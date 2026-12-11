@@ -32,7 +32,7 @@ class CalendarMonthPane extends StatefulWidget {
     required this.onSelect,
     required this.onToggleTask,
     required this.onEditTask,
-    required this.onDeleteTask,
+    required this.onTaskMenu,
     required this.onAddTask,
     required this.onQuickAdd,
     this.onRetryStorage,
@@ -61,7 +61,9 @@ class CalendarMonthPane extends StatefulWidget {
   final ValueChanged<DateTime> onSelect;
   final ValueChanged<CalendarTask> onToggleTask;
   final ValueChanged<CalendarTask> onEditTask;
-  final ValueChanged<CalendarTask> onDeleteTask;
+  /// 任务行「⋯」/ 长按：在按钮旁弹出悬浮卡片菜单（编辑 / 完成 / 删除）。
+  final void Function(BuildContext anchorContext, CalendarTask task)
+  onTaskMenu;
 
   /// 打开完整新建表单（标题 / 日期 / 时间 / 全天 / 备注）。
   final VoidCallback onAddTask;
@@ -614,7 +616,7 @@ class _CalendarMonthPaneState extends State<CalendarMonthPane>
                   onRetry: widget.onRetryStorage,
                   onToggle: widget.onToggleTask,
                   onEdit: widget.onEditTask,
-                  onDelete: widget.onDeleteTask,
+                  onMenu: widget.onTaskMenu,
                 ),
               ),
             ),
@@ -1192,26 +1194,23 @@ class _MonthCellState extends State<_MonthCell> {
       onTap: widget.onTap,
       child: Container(
         alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: isSelected ? palette.accentSoft.withValues(alpha: 0.45) : null,
-          borderRadius: BorderRadius.circular(14),
-        ),
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
+            // 少色块：选中态不再是一整格圆角底，而是 iOS 日历式的实心圆。
             AnimatedScale(
               scale: _pressed ? 0.86 : 1,
               duration: const Duration(milliseconds: 160),
               curve: Curves.easeOutBack,
-              child: Container(
-                width: 30,
-                height: 30,
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 160),
+                curve: Curves.easeOut,
+                width: 32,
+                height: 32,
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  border: isToday
-                      ? Border.all(color: palette.danger, width: 1.5)
-                      : null,
+                  color: isSelected ? palette.accent : Colors.transparent,
                 ),
                 child: Text(
                   '${date.day}',
@@ -1221,10 +1220,10 @@ class _MonthCellState extends State<_MonthCell> {
                     fontWeight: isToday || isSelected
                         ? FontWeight.w700
                         : FontWeight.w500,
-                    color: isToday
-                        ? palette.danger
-                        : (isSelected
-                              ? palette.accent
+                    color: isSelected
+                        ? palette.onAccent
+                        : (isToday
+                              ? palette.danger
                               : (_out
                                     ? palette.textSecondary
                                     : palette.textPrimary)),
@@ -1428,14 +1427,12 @@ class _CalendarQuickAddState extends State<_CalendarQuickAdd> {
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 180),
           decoration: BoxDecoration(
-            // 淡强调底色 + 强调描边：比原先的透明虚线框显眼得多，
-            // 但仍是「快速录入」而不是抢走整块面板的主按钮。
-            color: _focused
-                ? p.surfaceAlt
-                : p.accentSoft.withValues(alpha: 0.22),
+            // 少色块：快速录入框不垫强调色浅底，只留描边（未聚焦用发丝
+            // 分隔色，聚焦才换成强调色），底色始终透明。
+            color: Colors.transparent,
             borderRadius: BorderRadius.circular(13),
             border: Border.all(
-              color: _focused ? p.accent : p.accent.withValues(alpha: 0.30),
+              color: _focused ? p.accent : p.divider,
               width: _focused ? 1.2 : 1,
             ),
           ),

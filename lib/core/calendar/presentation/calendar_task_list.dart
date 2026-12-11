@@ -12,7 +12,7 @@ class CalendarTaskList extends StatelessWidget {
     required this.palette,
     required this.onToggle,
     required this.onEdit,
-    required this.onDelete,
+    required this.onMenu,
     this.storageAvailable = true,
     this.storageMessage,
     this.onRetry,
@@ -26,7 +26,10 @@ class CalendarTaskList extends StatelessWidget {
   /// 点任务行：打开编辑表单（对齐原型 openSheet({task})——点行编辑，
   /// 勾完成只由左侧圆点承担）。
   final ValueChanged<CalendarTask> onEdit;
-  final ValueChanged<CalendarTask> onDelete;
+
+  /// 「⋯」按钮 / 长按任务行：在按钮旁弹出悬浮卡片菜单（编辑 / 完成 / 删除）。
+  /// 第一个参数是按钮自己的 context，供菜单贴边定位。
+  final void Function(BuildContext anchorContext, CalendarTask task) onMenu;
   final bool storageAvailable;
   final String? storageMessage;
   final VoidCallback? onRetry;
@@ -75,7 +78,7 @@ class CalendarTaskList extends StatelessWidget {
               showConnector: i != tasks.length - 1,
               onToggle: () => onToggle(tasks[i]),
               onEdit: () => onEdit(tasks[i]),
-              onDelete: () => onDelete(tasks[i]),
+              onMenu: (anchor) => onMenu(anchor, tasks[i]),
             ),
           ],
         ],
@@ -91,7 +94,7 @@ class _TaskRow extends StatelessWidget {
     required this.showConnector,
     required this.onToggle,
     required this.onEdit,
-    required this.onDelete,
+    required this.onMenu,
   });
 
   final CalendarTask task;
@@ -99,7 +102,7 @@ class _TaskRow extends StatelessWidget {
   final bool showConnector;
   final VoidCallback onToggle;
   final VoidCallback onEdit;
-  final VoidCallback onDelete;
+  final ValueChanged<BuildContext> onMenu;
 
   String get _timeLabel {
     if (task.allDay) return '全天';
@@ -181,7 +184,9 @@ class _TaskRow extends StatelessWidget {
               // 圆点承担。旧行为点行即勾完成，配合「隐藏已完成」设置就是
               // 「任务一点就消失」的根因。
               onTap: onEdit,
-              onLongPress: onDelete,
+              // 长按 = 弹出菜单（iOS 上下文菜单）。删除不再藏在长按里：
+              // 破坏性动作必须先出现在菜单里、点了再二次确认。
+              onLongPress: () => onMenu(context),
               child: Container(
                 constraints: const BoxConstraints(minHeight: 60),
                 padding: const EdgeInsets.fromLTRB(8, 10, 6, 10),
@@ -227,17 +232,21 @@ class _TaskRow extends StatelessWidget {
                         ],
                       ),
                     ),
-                    GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: onDelete,
-                      child: Container(
-                        width: 30,
-                        height: 30,
-                        alignment: Alignment.center,
-                        child: Icon(
-                          Icons.more_horiz,
-                          size: 18,
-                          color: palette.textSecondary.withValues(alpha: 0.7),
+                    // 「⋯」= 悬浮卡片菜单的入口（编辑 / 完成 / 删除）。
+                    Builder(
+                      builder: (buttonContext) => GestureDetector(
+                        key: ValueKey('task-menu-${task.id}'),
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () => onMenu(buttonContext),
+                        child: Container(
+                          width: 30,
+                          height: 30,
+                          alignment: Alignment.center,
+                          child: Icon(
+                            Icons.more_horiz,
+                            size: 18,
+                            color: palette.textSecondary.withValues(alpha: 0.7),
+                          ),
                         ),
                       ),
                     ),

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart' show kLongPressTimeout, kTouchSlop;
 import 'package:flutter/material.dart';
 
 import '../domain/calendar_date_utils.dart';
@@ -249,28 +250,26 @@ class _WeekCellState extends State<_WeekCell> {
       onTapUp: (_) => setState(() => _pressed = false),
       onTapCancel: () => setState(() => _pressed = false),
       onTap: widget.onTap,
-      child: Container(
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: isSelected ? palette.accentSoft.withValues(alpha: 0.45) : null,
-          borderRadius: BorderRadius.circular(14),
-        ),
+      child: SizedBox(
+        height: 66,
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
+            // 少色块：选中态不再是一整块圆角底，而是 iOS 日历式的实心圆。
+            // 按压缩放保留（与月格子同款手感）。
             AnimatedScale(
               scale: _pressed ? 0.86 : 1,
               duration: const Duration(milliseconds: 160),
               curve: Curves.easeOutBack,
-              child: Container(
-                width: 32,
-                height: 32,
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 160),
+                curve: Curves.easeOut,
+                width: 34,
+                height: 34,
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  border: isToday
-                      ? Border.all(color: palette.danger, width: 1.5)
-                      : null,
+                  color: isSelected ? palette.accent : Colors.transparent,
                 ),
                 child: Text(
                   '${date.day}',
@@ -280,9 +279,9 @@ class _WeekCellState extends State<_WeekCell> {
                     fontWeight: isToday || isSelected
                         ? FontWeight.w700
                         : FontWeight.w500,
-                    color: isToday
-                        ? palette.danger
-                        : (isSelected ? palette.accent : palette.textPrimary),
+                    color: isSelected
+                        ? palette.onAccent
+                        : (isToday ? palette.danger : palette.textPrimary),
                   ),
                 ),
               ),
@@ -358,11 +357,16 @@ class CalendarAllDayChips extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
       decoration: BoxDecoration(
-        color: calendarTaskColor(
-          task.colorValue,
-          task.id,
-        ).withValues(alpha: 0.14),
+        // 少色块：全天 chip 不垫任务色浅底，只留 1px 任务色描边。
+        color: Colors.transparent,
         borderRadius: BorderRadius.circular(7),
+        border: Border.all(
+          color: calendarTaskColor(
+            task.colorValue,
+            task.id,
+          ).withValues(alpha: 0.55),
+          width: 1,
+        ),
       ),
       child: Text(
         task.title,
@@ -385,6 +389,8 @@ class CalendarTimeline extends StatelessWidget {
     this.onEdit,
     this.dayDates = const [],
     this.onCreateAt,
+    this.onLongPressCreateAt,
+    this.onTaskMenu,
     this.onResize,
   });
 
@@ -405,6 +411,16 @@ class CalendarTimeline extends StatelessWidget {
 
   /// 点按空白：返回四舍五入到 30 分钟的起始时刻。
   final ValueChanged<DateTime>? onCreateAt;
+
+  /// 长按空白：返回同一个换算后的起始时刻，调用方直接落一条日程块
+  /// （不弹表单）。null = 不启用长按新建（周页保持只有点按）。
+  final ValueChanged<DateTime>? onLongPressCreateAt;
+
+  /// 长按事件块：在块旁弹出悬浮卡片菜单（编辑 / 完成 / 删除）。
+  /// null = 长按块不做任何事。块在 Stack 上层先命中，空白区的长按新建
+  /// 收不到它的指针——两者互不干扰。
+  final void Function(BuildContext anchorContext, CalendarTask task)?
+  onTaskMenu;
 
   /// 拖拽任务块上下边缘改时长后回调。
   final void Function(CalendarTask task, DateTime start, DateTime end)?
@@ -490,6 +506,7 @@ class CalendarTimeline extends StatelessWidget {
                     }
                   },
                   onResize: onResize,
+                  onLongPressMenu: onTaskMenu,
                 ),
               );
             }
@@ -498,6 +515,28 @@ class CalendarTimeline extends StatelessWidget {
           if (nowLine != null) events.add(nowLine);
 
           final createAt = onCreateAt;
+          final longPressCreateAt = onLongPressCreateAt;
+          // 空白处点按 / 长按的换算只有一处：两者都要「列号 → 日期 + 30 分钟
+          // 取整的起始时刻」，分两套实现迟早会对不齐。
+          DateTime? startAt(Offset localPosition) {
+            final dx = localPosition.dx - _labelWidth;
+            if (dx < 0) return null;
+            final col = (dx / colWidth).floor().clamp(0, cols - 1);
+            if (dayDates.length != cols) return null;
+            final date = dayDates[col];
+            final rawMinutes =
+                _startHour * 60 + localPosition.dy / _rowHeight * 60;
+            final minutes = ((rawMinutes / 30).round() * 30).clamp(
+              _startHour.toInt() * 60,
+              (_startHour.toInt() + _hours) * 60 - 30,
+            ).toInt();
+            return DateTime(
+              date.year,
+              date.month,
+              date.day,
+            ).add(Duration(minutes: minutes));
+          }
+
           return SizedBox(
             height: _hours * _rowHeight,
             child: Stack(
@@ -507,30 +546,16 @@ class CalendarTimeline extends StatelessWidget {
                   onTapUp: createAt == null
                       ? null
                       : (d) {
-                          final dx = d.localPosition.dx - _labelWidth;
-                          if (dx < 0) return;
-                          final col = (dx / colWidth).floor().clamp(
-                            0,
-                            cols - 1,
-                          );
-                          if (dayDates.length != cols) return;
-                          final date = dayDates[col];
-                          final rawMinutes =
-                              _startHour * 60 +
-                              d.localPosition.dy / _rowHeight * 60;
-                          final minutes = ((rawMinutes / 30).round() * 30)
-                              .clamp(
-                                _startHour.toInt() * 60,
-                                (_startHour.toInt() + _hours) * 60 - 30,
-                              )
-                              .toInt();
-                          createAt(
-                            DateTime(
-                              date.year,
-                              date.month,
-                              date.day,
-                            ).add(Duration(minutes: minutes)),
-                          );
+                          final start = startAt(d.localPosition);
+                          if (start != null) createAt(start);
+                        },
+                  // 长按空白 = 直接在那个时刻落一条日程块。用 onLongPressStart
+                  // 而不是 onLongPress：后者拿不到触点位置，换算不出时刻。
+                  onLongPressStart: longPressCreateAt == null
+                      ? null
+                      : (d) {
+                          final start = startAt(d.localPosition);
+                          if (start != null) longPressCreateAt(start);
                         },
                   child: RepaintBoundary(
                     // 18 行时刻网格是静态的：单独成层后滚动/拖拽事件块
@@ -684,6 +709,7 @@ class _TimelineEvent extends StatefulWidget {
     required this.color,
     required this.onTap,
     required this.onResize,
+    required this.onLongPressMenu,
   });
 
   final CalendarTask task;
@@ -697,6 +723,8 @@ class _TimelineEvent extends StatefulWidget {
   final VoidCallback onTap;
   final void Function(CalendarTask task, DateTime start, DateTime end)?
   onResize;
+  final void Function(BuildContext anchorContext, CalendarTask task)?
+  onLongPressMenu;
 
   @override
   State<_TimelineEvent> createState() => _TimelineEventState();
@@ -715,6 +743,78 @@ class _TimelineEventState extends State<_TimelineEvent> {
   bool? _dragTopEdge;
   Timer? _resetFallback;
 
+  /// 长按块（= 弹出菜单）的判定：按下后 [kLongPressTimeout] 内手指没离开
+  /// 也没移动超过 touch slop，就触发。
+  ///
+  /// 不用 `GestureDetector.onLongPress`：那会往竞技场里加一个
+  /// LongPressGestureRecognizer，而块体与手柄上已有 tap / verticalDrag。
+  /// 多一个成员后，「不足 touch slop 的小拖拽」（拖下边缘 10px 吸附到
+  /// 15 分钟）在松手时会被长按抢先——既有行为就没了。Listener 不进竞技场，
+  /// 命中路径上的成员与改动前完全一致。
+  ///
+  /// 按在**拖拽手柄区**（上下各 14px）时菜单推迟到抬手再弹：按住手柄想
+  /// 拖长度、稍一犹豫就满 500ms，此时弹菜单会把这次手势的后半段（move /
+  /// up）全抢走——菜单路由一开，后续指针事件按新命中路径走，拖拽就丢了。
+  /// 抬手时手指仍没动过才弹，动了就当拖拽。
+  Timer? _longPressTimer;
+
+  /// 累计位移（按 event.delta 累加），判定「手指基本没动」。
+  double _longPressMoved = 0;
+
+  /// 定时器到点时触点落在手柄区：菜单推迟到抬手再弹。
+  bool _longPressPendingOnRelease = false;
+
+  bool get _canResize => widget.onResize != null && !widget.task.completed;
+
+  /// 触点（块内局部 y）是否落在上/下拖拽手柄区。
+  bool _inHandleZone(double localDy) {
+    if (!_canResize) return false;
+    final (top, bottom) = _displayGeometry();
+    final height = math.max(_minHeight, bottom - top);
+    final zoneH = math.min(_handleZone, height / 2);
+    return localDy <= zoneH || localDy >= height - zoneH;
+  }
+
+  void _openMenu() {
+    final menu = widget.onLongPressMenu;
+    if (menu != null) menu(context, widget.task);
+  }
+
+  void _armLongPress(PointerDownEvent event) {
+    _cancelLongPress();
+    if (widget.onLongPressMenu == null) return;
+    _longPressMoved = 0;
+    final inHandle = _inHandleZone(event.localPosition.dy);
+    _longPressTimer = Timer(kLongPressTimeout, () {
+      _longPressTimer = null;
+      if (!mounted) return;
+      if (inHandle) {
+        _longPressPendingOnRelease = true;
+      } else {
+        _openMenu();
+      }
+    });
+  }
+
+  void _cancelLongPress() {
+    _longPressTimer?.cancel();
+    _longPressTimer = null;
+    _longPressPendingOnRelease = false;
+  }
+
+  /// 手指移动超过 touch slop 就取消长按（留给拖拽改时长 / 滚动）。
+  void _onBlockMove(PointerMoveEvent event) {
+    if (_longPressTimer == null && !_longPressPendingOnRelease) return;
+    _longPressMoved += event.delta.distance;
+    if (_longPressMoved > kTouchSlop) _cancelLongPress();
+  }
+
+  void _onBlockUp(PointerUpEvent event) {
+    final pending = _longPressPendingOnRelease;
+    _cancelLongPress();
+    if (pending && mounted) _openMenu();
+  }
+
   @override
   void didUpdateWidget(covariant _TimelineEvent oldWidget) {
     super.didUpdateWidget(oldWidget);
@@ -730,6 +830,7 @@ class _TimelineEventState extends State<_TimelineEvent> {
 
   @override
   void dispose() {
+    _cancelLongPress();
     _resetFallback?.cancel();
     super.dispose();
   }
@@ -770,11 +871,13 @@ class _TimelineEventState extends State<_TimelineEvent> {
   }
 
   void _dragStart(bool topEdge) {
+    _cancelLongPress();
     _dragging = true;
     _dragTopEdge = topEdge;
   }
 
   void _dragUpdate(bool topEdge, DragUpdateDetails d) {
+    _cancelLongPress();
     setState(() {
       if (topEdge) {
         final maxTop = widget.height + _adjustBottom - _minHeight;
@@ -848,34 +951,32 @@ class _TimelineEventState extends State<_TimelineEvent> {
     final (displayTop, displayBottom) = _displayGeometry();
     final top = displayTop;
     final height = math.max(_minHeight, displayBottom - displayTop);
-    final canResize = widget.onResize != null && !widget.task.completed;
+    final canResize = _canResize;
     final showTime = !widget.dense && height >= 42;
     // 短事件也给手柄：命中条高度压到块高一半以内，圆点只在块足够高时
     // 画（避免压住标题文字）；低块整条边缘就是拖拽热区。
     final zoneH = math.min(_handleZone, height / 2);
-
-    return Positioned(
-      left: widget.left,
-      width: widget.width,
-      top: top,
-      height: height,
-      child: Stack(
-        clipBehavior: Clip.none,
-        children: [
-          Positioned.fill(
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: widget.onTap,
-              child: Container(
+    final block = Stack(
+      clipBehavior: Clip.none,
+      children: [
+        Positioned.fill(
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: widget.onTap,
+            child: Container(
                 padding: EdgeInsets.symmetric(
                   horizontal: 7,
                   vertical: widget.dense ? 3 : 4,
                 ),
                 decoration: BoxDecoration(
-                  // 反馈：左侧 3px 彩色竖条太「AI 味」，任务块只留任务色
-                  // 浅底（与全天 chip 同口径），不再叠加边缘高亮。
-                  color: widget.color.withValues(alpha: 0.14),
+                  // 少色块：块体不垫任务色浅底，强调只由 1px 任务色描边
+                  // 承担（与全天 chip 一样只留线），任务色仍能一眼认出。
+                  color: Colors.transparent,
                   borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: widget.color.withValues(alpha: 0.55),
+                    width: 1,
+                  ),
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -953,7 +1054,27 @@ class _TimelineEventState extends State<_TimelineEvent> {
             ),
           ],
         ],
-      ),
+      );
+
+    // 长按块 = 悬浮卡片菜单（iOS 上下文菜单）。用 Listener + 定时器自己判
+    // （见 [_armLongPress] 为什么不走 GestureDetector，以及手柄区为什么
+    // 推迟到抬手）：块体 tap、手柄 verticalDrag 的竞技场成员与改动前完全
+    // 一致。块在 Stack 上层先命中，空白区的长按新建收不到它的指针。
+    return Positioned(
+      left: widget.left,
+      width: widget.width,
+      top: top,
+      height: height,
+      child: widget.onLongPressMenu == null
+          ? block
+          : Listener(
+              behavior: HitTestBehavior.opaque,
+              onPointerDown: _armLongPress,
+              onPointerMove: _onBlockMove,
+              onPointerUp: _onBlockUp,
+              onPointerCancel: (_) => _cancelLongPress(),
+              child: block,
+            ),
     );
   }
 
@@ -1020,7 +1141,7 @@ class CalendarAgendaPane extends StatelessWidget {
     this.onRetry,
     required this.onToggle,
     required this.onEdit,
-    required this.onDelete,
+    required this.onMenu,
   });
 
   final List<MapEntry<DateTime, List<CalendarTask>>> groups;
@@ -1032,7 +1153,9 @@ class CalendarAgendaPane extends StatelessWidget {
   final VoidCallback? onRetry;
   final ValueChanged<CalendarTask> onToggle;
   final ValueChanged<CalendarTask> onEdit;
-  final ValueChanged<CalendarTask> onDelete;
+
+  /// 「⋯」/ 长按：在按钮旁弹出悬浮卡片菜单（编辑 / 完成 / 删除）。
+  final void Function(BuildContext anchorContext, CalendarTask task) onMenu;
 
   @override
   Widget build(BuildContext context) {
@@ -1140,7 +1263,7 @@ class CalendarAgendaPane extends StatelessWidget {
                 palette: palette,
                 onToggle: () => onToggle(task),
                 onEdit: () => onEdit(task),
-                onDelete: () => onDelete(task),
+                onMenu: (anchor) => onMenu(anchor, task),
               ),
           ],
         );
@@ -1155,14 +1278,14 @@ class _AgendaRow extends StatelessWidget {
     required this.palette,
     required this.onToggle,
     required this.onEdit,
-    required this.onDelete,
+    required this.onMenu,
   });
 
   final CalendarTask task;
   final CalendarPalette palette;
   final VoidCallback onToggle;
   final VoidCallback onEdit;
-  final VoidCallback onDelete;
+  final ValueChanged<BuildContext> onMenu;
 
   @override
   Widget build(BuildContext context) {
@@ -1178,10 +1301,11 @@ class _AgendaRow extends StatelessWidget {
       // 点卡 = 打开编辑（原型：日程点卡 → selectDate + openSheet({task})）；
       // 勾完成只由左侧圆点承担。
       onTap: onEdit,
-      onLongPress: onDelete,
+      // 长按 = 弹出菜单（iOS 上下文菜单），删除走菜单里的红字项。
+      onLongPress: () => onMenu(context),
       child: Container(
         margin: const EdgeInsets.only(top: 6),
-        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
+        padding: const EdgeInsets.fromLTRB(13, 11, 6, 11),
         decoration: BoxDecoration(
           color: palette.surfaceAlt,
           borderRadius: BorderRadius.circular(14),
@@ -1248,6 +1372,24 @@ class _AgendaRow extends StatelessWidget {
                     ],
                   ),
                 ],
+              ),
+            ),
+            // 「⋯」= 悬浮卡片菜单入口（编辑 / 完成 / 删除）。
+            Builder(
+              builder: (buttonContext) => GestureDetector(
+                key: ValueKey('agenda-menu-${task.id}'),
+                behavior: HitTestBehavior.opaque,
+                onTap: () => onMenu(buttonContext),
+                child: Container(
+                  width: 34,
+                  height: 34,
+                  alignment: Alignment.center,
+                  child: Icon(
+                    Icons.more_horiz,
+                    size: 18,
+                    color: palette.textSecondary.withValues(alpha: 0.7),
+                  ),
+                ),
               ),
             ),
           ],

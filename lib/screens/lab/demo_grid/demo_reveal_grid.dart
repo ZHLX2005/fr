@@ -52,10 +52,20 @@ class _DemoScrollRevealGridState extends State<DemoScrollRevealGrid>
     return LayoutBuilder(
       builder: (context, constraints) {
         final crossAxisCount = labGridCrossAxisCountFor(constraints.maxWidth);
+        // 底部缓冲按**屏幕**高度算（不是网格视口高度）：滚到最底时最后一排的
+        // 下边缘停在屏幕 2/3 处，下方留 1/3 屏空白（最后一排不贴屏幕底边，
+        // 单手拇指够得着）。
+        final bottomPadding =
+            MediaQuery.sizeOf(context).height * kLabGridBottomBufferRatio;
         return GridView.builder(
           controller: widget.controller,
           physics: widget.physics,
-          padding: const EdgeInsets.all(kLabGridPadding),
+          padding: EdgeInsets.fromLTRB(
+            kLabGridPadding,
+            kLabGridPadding,
+            kLabGridPadding,
+            bottomPadding,
+          ),
           // 列数按可用宽度分档（手机 3 / 折叠屏 4 / 平板 6）；
           // 卡高用 mainAxisExtent 固定，不随列宽变形。
           gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(

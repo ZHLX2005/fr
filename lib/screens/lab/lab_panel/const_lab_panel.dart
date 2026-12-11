@@ -62,6 +62,15 @@ const double kLabCardDividerAlpha = 0.28;
 const double kLabCardScrimTopAlpha = 0.3;
 const double kLabCardScrimBottomAlpha = 0.6;
 
+/// 网格底部缓冲占**屏幕**高度的比例。
+///
+/// 滚到最底时最后一排卡片的下边缘停在屏幕 2/3 处，下方留 1/3 屏空白——
+/// 最后一排不贴屏幕底边，单手拇指够得着。基准取屏幕高度而非网格视口高度
+/// （视口 = 屏幕 − 搜索 AppBar − 状态栏；按视口算，最后一排会落在屏幕约
+/// 70% 处，偏离「占到 2/3」）。1/3 屏已远大于浮层底栏的占位
+/// （barHeight + barBottomGap + 系统底 inset），不必再叠加底栏 reserve。
+const double kLabGridBottomBufferRatio = 1 / 3;
+
 // ── 入场动画 ────────────────────────────────────────────────────
 const Duration kLabRevealDuration = Duration(milliseconds: 1200);
 

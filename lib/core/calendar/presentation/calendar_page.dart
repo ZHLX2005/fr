@@ -20,8 +20,8 @@ import 'calendar_motion.dart';
 import 'calendar_month_pane.dart';
 import 'calendar_palette.dart';
 import 'calendar_pane_header.dart';
+import 'calendar_popover.dart';
 import 'calendar_schedule_panes.dart';
-import 'calendar_settings_sheet.dart';
 import 'calendar_task_sheet.dart';
 import 'calendar_year_pane.dart';
 
@@ -1058,6 +1058,50 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
   Future<void> _addTaskAt(DateTime start) =>
       _createTask(start, initialTime: TimeOfDay.fromDateTime(start));
 
+  /// 日模块时间轴空白处长按：直接在那个时刻落一条 1 小时的日程块
+  /// （不弹表单），建完点块即可改名/改时间。
+  ///
+  /// 与点按（[_addTaskAt] 预填表单）分工：长按 = 立刻有块，点按 = 细调。
+  /// 时长沿用「快速添加」的 1 小时口径；标题给默认值，仓储层拒绝空标题。
+  Future<void> _quickCreateAt(DateTime start) async {
+    final repo = _repo;
+    if (repo == null) {
+      AppNotification.show(
+        context,
+        _storageError ?? '本地数据库未就绪，请先重试',
+        type: AppNotificationType.error,
+      );
+      return;
+    }
+    try {
+      await repo.create(
+        CalendarTaskDraft(
+          title: '新建日程',
+          start: start,
+          end: start.add(const Duration(hours: 1)),
+        ),
+      );
+      // 触感放在落库成功之后：仓储抛错时只报失败，不震。
+      HapticFeedback.mediumImpact();
+      await _reload();
+      if (!mounted) return;
+      final hh = start.hour.toString().padLeft(2, '0');
+      final mm = start.minute.toString().padLeft(2, '0');
+      AppNotification.show(
+        context,
+        '已添加 · ${start.month}月${start.day}日 $hh:$mm',
+        type: AppNotificationType.success,
+      );
+    } catch (error) {
+      if (!mounted) return;
+      AppNotification.show(
+        context,
+        '添加任务失败: $error',
+        type: AppNotificationType.error,
+      );
+    }
+  }
+
   Future<void> _createTask(DateTime date, {TimeOfDay? initialTime}) async {
     if (_repo == null) {
       AppNotification.show(
@@ -1185,41 +1229,140 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
     if (repo == null) return;
     final confirmed = await showCalendarConfirm(
       context,
-      palette: CalendarPalette.of(context),
-      title: '删除任务',
+      title: '删除日程',
       message: '确定删除「${task.title}」吗？',
     );
     if (!confirmed || !mounted) return;
     try {
       await repo.delete(task.id);
       await _reload();
+      if (!mounted) return;
+      // 删完给一条带「撤销」的通知：误删能救回来，不需要再做一次确认。
+      // 撤销是破坏性动作的补救窗口，比默认的 2.6s 多留一倍时间。
+      AppNotification.show(
+        context,
+        '已删除「${task.title}」',
+        duration: const Duration(seconds: 5),
+        action: '撤销',
+        onAction: () => _restoreTask(task),
+      );
     } catch (error) {
       if (!mounted) return;
       AppNotification.show(
         context,
-        '删除任务失败: $error',
+        '删除日程失败: $error',
         type: AppNotificationType.error,
       );
     }
   }
 
-  Future<void> _showSettings() async {
-    await showCalendarSettingsSheet(
-      context,
-      palette: CalendarPalette.of(context),
-      showCompleted: _showCompleted,
-      mondayFirst: _mondayFirst,
-      onShowCompletedChanged: (value) {
-        setState(() => _showCompleted = value);
-        unawaited(_persist(_showCompletedKey, value.toString()));
-        unawaited(_reload());
-      },
-      onMondayFirstChanged: (value) {
-        setState(() => _mondayFirst = value);
-        unawaited(_persist(_mondayFirstKey, value.toString()));
-        unawaited(_reload());
-      },
-      onGoToday: _goToday,
+  /// 撤销删除：按原任务内容重新建一条（仓储自增主键，原 id 不可复用）。
+  ///
+  /// `CalendarTaskDraft` 没有完成态字段、仓储 `create` 固定写未完成，
+  /// 所以原任务是已完成的话，建完再补一次 update 把完成态写回去。
+  Future<void> _restoreTask(CalendarTask task) async {
+    final repo = _repo;
+    if (repo == null) {
+      if (!mounted) return;
+      AppNotification.show(
+        context,
+        _storageError ?? '本地数据库未就绪，无法撤销',
+        type: AppNotificationType.error,
+      );
+      return;
+    }
+    try {
+      final created = await repo.create(
+        CalendarTaskDraft(
+          title: task.title,
+          notes: task.notes,
+          start: task.start,
+          end: task.end,
+          allDay: task.allDay,
+          priority: task.priority,
+          colorValue: task.colorValue,
+        ),
+      );
+      if (task.completed) {
+        await repo.update(created.copyWith(completedAt: task.completedAt));
+      }
+      await _reload();
+    } catch (error) {
+      if (!mounted) return;
+      AppNotification.show(
+        context,
+        '撤销失败: $error',
+        type: AppNotificationType.error,
+      );
+    }
+  }
+
+  /// 任务块 / 任务行「⋯」弹出的悬浮卡片菜单：编辑 / 完成 / 删除。
+  Future<void> _showTaskMenu(
+    BuildContext anchorContext,
+    CalendarTask task,
+  ) async {
+    final repo = _repo;
+    if (repo == null) return;
+    await showCalendarPopover(
+      context: context,
+      anchorContext: anchorContext,
+      items: [
+        CalendarPopoverItem(
+          icon: Icons.edit_outlined,
+          label: '编辑',
+          onTap: () => _editTask(task),
+        ),
+        CalendarPopoverItem(
+          icon: task.completed
+              ? Icons.check_circle_outline
+              : Icons.radio_button_unchecked,
+          label: task.completed ? '取消完成' : '标记为已完成',
+          onTap: () => _toggleTask(task),
+        ),
+        CalendarPopoverItem(
+          icon: Icons.delete_outline,
+          label: '删除',
+          destructive: true,
+          onTap: () => _deleteTask(task),
+        ),
+      ],
+    );
+  }
+
+  /// 顶栏「⋯」弹出的悬浮卡片菜单：显示已完成 / 周一开头 / 回到今天。
+  /// 旧版这里是一张底部抽屉（calendar_settings_sheet.dart），已移除。
+  Future<void> _showSettings(BuildContext anchorContext) async {
+    await showCalendarPopover(
+      context: context,
+      anchorContext: anchorContext,
+      items: [
+        CalendarPopoverItem(
+          icon: Icons.check_circle_outline,
+          label: '显示已完成',
+          switchValue: _showCompleted,
+          onSwitchChanged: (value) {
+            setState(() => _showCompleted = value);
+            unawaited(_persist(_showCompletedKey, value.toString()));
+            unawaited(_reload());
+          },
+        ),
+        CalendarPopoverItem(
+          icon: Icons.today_outlined,
+          label: '周一作为一周开始',
+          switchValue: _mondayFirst,
+          onSwitchChanged: (value) {
+            setState(() => _mondayFirst = value);
+            unawaited(_persist(_mondayFirstKey, value.toString()));
+            unawaited(_reload());
+          },
+        ),
+        CalendarPopoverItem(
+          icon: Icons.my_location_outlined,
+          label: '回到今天',
+          onTap: _goToday,
+        ),
+      ],
     );
   }
 
@@ -1515,7 +1658,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
               onSelect: _selectDate,
               onToggleTask: _toggleTask,
               onEditTask: _editTask,
-              onDeleteTask: _deleteTask,
+              onTaskMenu: _showTaskMenu,
               onAddTask: _addTask,
               onQuickAdd: _quickAddTask,
               rowHeight: calendarRowHeightFor(MediaQuery.sizeOf(context)),
@@ -1574,6 +1717,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
                   onToggle: _toggleTask,
                   onEdit: _editTask,
                   onCreateAt: _addTaskAt,
+                  onTaskMenu: _showTaskMenu,
                   onResize: _resizeTask,
                 ),
               ),
@@ -1586,7 +1730,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
           title:
               '${_selectedDate.month}月${_selectedDate.day}日 '
               '${_kWeekdayCn[_selectedDate.weekday - 1]}',
-          subtitle: '${_selectedDayTasks.length} 项安排 · 拖动空白处新建',
+          subtitle: '${_selectedDayTasks.length} 项安排 · 长按空白处直接新建',
           actions: [
             CalendarPaneAction(
               icon: Icons.chevron_left,
@@ -1625,6 +1769,8 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
                   onToggle: _toggleTask,
                   onEdit: _editTask,
                   onCreateAt: _addTaskAt,
+                  onLongPressCreateAt: _quickCreateAt,
+                  onTaskMenu: _showTaskMenu,
                   onResize: _resizeTask,
                 ),
               ),
@@ -1646,7 +1792,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
             onRetry: _retryStorage,
             onToggle: _toggleTask,
             onEdit: _editTask,
-            onDelete: _deleteTask,
+            onMenu: _showTaskMenu,
           ),
         );
     }
@@ -1741,11 +1887,15 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
           tooltip: '回到今天',
           onTap: _goToday,
         ),
-        CalendarPaneAction(
-          icon: Icons.more_horiz,
-          palette: palette,
-          tooltip: '日历设置',
-          onTap: _showSettings,
+        // Builder 取到按钮自己的 context：弹出菜单要贴这个按钮定位。
+        Builder(
+          builder: (buttonContext) => CalendarPaneAction(
+            key: const ValueKey('calendar.topbar.more'),
+            icon: Icons.more_horiz,
+            palette: palette,
+            tooltip: '日历菜单',
+            onTap: () => _showSettings(buttonContext),
+          ),
         ),
       ],
     );

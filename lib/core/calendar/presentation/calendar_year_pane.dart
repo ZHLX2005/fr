@@ -453,10 +453,7 @@ class _YearArrowState extends State<_YearArrow> {
         child: Container(
           width: 34,
           height: 34,
-          decoration: BoxDecoration(
-            color: widget.palette.surfaceAlt,
-            shape: BoxShape.circle,
-          ),
+          alignment: Alignment.center,
           child: Icon(widget.icon, size: 20, color: widget.palette.textSecondary),
         ),
       ),
@@ -514,8 +511,10 @@ class _CalendarMiniMonthCardState extends State<CalendarMiniMonthCard> {
         curve: Curves.easeOutBack,
         child: Container(
           padding: const EdgeInsets.fromLTRB(8, 10, 8, 8),
+          // 圆角 16 的容器必须保留（容器变换的测试靠它定位年卡），
+          // 但少色块：迷你月卡不垫 surface 底，落在页面底色上。
           decoration: BoxDecoration(
-            color: palette.surface,
+            color: Colors.transparent,
             borderRadius: BorderRadius.circular(16),
           ),
           child: Column(
@@ -612,12 +611,7 @@ class _MiniCell extends StatelessWidget {
       alignment: Alignment.center,
       decoration: BoxDecoration(
         shape: BoxShape.circle,
-        color: isSelected && !isToday
-            ? palette.accentSoft.withValues(alpha: 0.5)
-            : null,
-        border: isToday
-            ? Border.all(color: palette.danger, width: 1)
-            : null,
+        color: isSelected ? palette.accent : Colors.transparent,
       ),
       child: Text(
         '${date.day}',
