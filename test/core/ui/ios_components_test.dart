@@ -114,6 +114,176 @@ void main() {
       await tester.tap(find.byType(IosCircleButton).at(2));
       expect(taps, 2, reason: '禁用态的圆钮不响应点击');
     });
+
+    /// 取圆钮本体的装饰（尺寸容器那一层，不含图标与高光画笔）。
+    BoxDecoration decorationOf(WidgetTester tester, int index) {
+      final container = tester.widget<Container>(
+        find
+            .descendant(
+              of: find.byType(IosCircleButton).at(index),
+              matching: find.byType(Container),
+            )
+            .first,
+      );
+      return container.decoration! as BoxDecoration;
+    }
+
+    testWidgets('材质：竖向渐变（顶亮底暗）+ 外投影 + 顶部发丝高光；不用毛玻璃', (tester) async {
+      await tester.pumpWidget(
+        _app(
+          Scaffold(
+            body: Row(
+              children: [
+                IosCircleButton(icon: Icons.close_rounded, onTap: () {}),
+                IosCircleButton(
+                  icon: Icons.check_rounded,
+                  variant: IosCircleButtonVariant.accent,
+                  onTap: () {},
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+
+      for (var i = 0; i < 2; i++) {
+        final decoration = decorationOf(tester, i);
+        final gradient = decoration.gradient! as LinearGradient;
+        expect(gradient.begin, Alignment.topCenter);
+        expect(gradient.end, Alignment.bottomCenter);
+        expect(
+          gradient.colors.first.computeLuminance(),
+          greaterThan(gradient.colors.last.computeLuminance()),
+          reason: '顶部应比底部亮（第 $i 颗）',
+        );
+        expect(
+          decoration.boxShadow,
+          isNotEmpty,
+          reason: '要有柔和外投影（第 $i 颗）',
+        );
+        // 强调钮纯色饼感来自「无描边 + 单色」，现在两者都不是单色。
+        expect(
+          decoration.color,
+          isNull,
+          reason: '底色改由渐变承担（第 $i 颗）',
+        );
+      }
+
+      // 顶部发丝高光：每颗钮一份画笔，且不引入 BackdropFilter（重绘成本）。
+      expect(find.byType(CustomPaint), findsWidgets);
+      expect(
+        find.descendant(
+          of: find.byType(IosCircleButton),
+          matching: find.byType(BackdropFilter),
+        ),
+        findsNothing,
+        reason: '头部背后没有内容，模糊只会每帧多一次离屏合成',
+      );
+    });
+
+    testWidgets('顶部发丝高光铺满整颗钮（不是缩在图标大小的小方框里）', (tester) async {
+      await tester.pumpWidget(
+        _app(
+          Scaffold(
+            body: Center(
+              // 强调钮无描边，画布正好等于钮尺寸；中性钮有 1dp 描边，画布
+              // 是 42（描边内缩），同样远大于 20 的图标。
+              child: IosCircleButton(
+                icon: Icons.check_rounded,
+                variant: IosCircleButtonVariant.accent,
+                onTap: () {},
+              ),
+            ),
+          ),
+        ),
+      );
+
+      final highlight = find.descendant(
+        of: find.byType(IosCircleButton),
+        matching: find.byType(CustomPaint),
+      );
+      final highlightSize = tester.getSize(highlight.first);
+      expect(
+        highlightSize,
+        const Size(44, 44),
+        reason: '高光画布应铺满 44×44 的圆，弧才沿圆周走',
+      );
+      expect(
+        tester.getSize(find.byIcon(Icons.check_rounded)),
+        const Size(20, 20),
+        reason: 'iconSize 默认仍是 20',
+      );
+    });
+
+    testWidgets('禁用态：底色与图标一起变淡，且仍是渐变圆钮', (tester) async {
+      await tester.pumpWidget(
+        _app(
+          Scaffold(
+            body: Row(
+              children: [
+                IosCircleButton(icon: Icons.close_rounded, onTap: () {}),
+                const IosCircleButton(
+                  icon: Icons.close_rounded,
+                  onTap: null,
+                ),
+                IosCircleButton(
+                  icon: Icons.check_rounded,
+                  variant: IosCircleButtonVariant.accent,
+                  onTap: () {},
+                ),
+                const IosCircleButton(
+                  icon: Icons.check_rounded,
+                  variant: IosCircleButtonVariant.accent,
+                  onTap: null,
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+
+      Color topOf(int index) =>
+          (decorationOf(tester, index).gradient! as LinearGradient).colors.first;
+
+      final cs = AppTheme.getThemeData(AppThemeMode.zen).colorScheme;
+      final surfaceLum = cs.surface.computeLuminance();
+
+      // 中性：启用态是 surface 掺一点 onSurface；禁用态必须更靠近 surface。
+      final neutralEnabled = topOf(0);
+      final neutralDisabled = topOf(1);
+      expect(
+        (neutralDisabled.computeLuminance() - surfaceLum).abs(),
+        lessThan((neutralEnabled.computeLuminance() - surfaceLum).abs()),
+        reason: '禁用态中性底应更贴近 surface（即更淡），而不是更深',
+      );
+
+      // 强调：实心 primary → 淡淡一层 primary 掺色。
+      final accentEnabled = topOf(2);
+      final accentDisabled = topOf(3);
+      expect(
+        (accentDisabled.computeLuminance() - surfaceLum).abs(),
+        lessThan((accentEnabled.computeLuminance() - surfaceLum).abs()),
+        reason: '禁用态强调底应从实心退回近乎 surface',
+      );
+
+      final enabledIcon = tester.widget<Icon>(
+        find.descendant(
+          of: find.byType(IosCircleButton).at(0),
+          matching: find.byType(Icon),
+        ),
+      );
+      final disabledIcon = tester.widget<Icon>(
+        find.descendant(
+          of: find.byType(IosCircleButton).at(1),
+          matching: find.byType(Icon),
+        ),
+      );
+      expect(
+        disabledIcon.color!.a,
+        lessThan(enabledIcon.color!.a),
+        reason: '禁用态图标也应一起变淡',
+      );
+    });
   });
 
   group('IosBackButton', () {

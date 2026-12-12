@@ -3,6 +3,8 @@
 //   · 正文是设置卡（标题卡 + 时间卡），结束时间沿用现有推导（编辑保持原时长）；
 //   · 「更多设置」展开后才是全天开关与备注；
 //   · 日期 / 时间选择器也改成同一套头，✕ 取消、✓ 确认。
+//   · 任务抽屉是通栏贴底形态（左右底三条边贴屏），且几何与键盘无关
+//     （键盘弹起时顶边与高度完全不变）；选择器仍是四周留白的浮卡。
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -12,6 +14,7 @@ import 'package:xiaodouzi_fr/core/calendar/presentation/calendar_pickers.dart';
 import 'package:xiaodouzi_fr/core/calendar/presentation/calendar_task_sheet.dart';
 import 'package:xiaodouzi_fr/core/theme/app_theme.dart';
 import 'package:xiaodouzi_fr/core/ui/global/ios/main.dart';
+import 'package:xiaodouzi_fr/core/ui/global/sheet/main.dart';
 
 Widget _app(Widget home) {
   return MaterialApp(
@@ -34,6 +37,211 @@ CalendarTask _sampleTask() {
 }
 
 void main() {
+  group('日程抽屉几何：通栏贴底 + 键盘不压缩', () {
+    // 2x 屏：FakeViewPadding 走物理像素，逻辑尺寸 412×915。
+    const dpr = 2.0;
+    const logicalWidth = 412.0;
+    const logicalHeight = 915.0;
+
+    void setPhoneView(WidgetTester tester, {double height = logicalHeight}) {
+      tester.view.physicalSize = Size(logicalWidth * dpr, height * dpr);
+      tester.view.devicePixelRatio = dpr;
+      addTearDown(tester.view.reset);
+    }
+
+    /// 抽屉卡面本体：`BaseSheetScaffold` 自身是撑满屏宽的 Padding，
+    /// 真正体现「贴边 / 留白」的是它里面那张卡（最外层的 DecoratedBox）。
+    Rect cardRect(WidgetTester tester) => tester.getRect(
+      find
+          .descendant(
+            of: find.byType(BaseSheetScaffold),
+            matching: find.byType(DecoratedBox),
+          )
+          .first,
+    );
+
+    Future<void> openTaskSheet(WidgetTester tester) async {
+      await tester.pumpWidget(
+        _app(
+          Scaffold(
+            body: Center(
+              child: Builder(
+                builder: (context) => ElevatedButton(
+                  onPressed: () => showCalendarTaskSheet(
+                    context,
+                    initialDate: DateTime(2026, 12, 11),
+                  ),
+                  child: const Text('打开'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('打开'));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('左 / 右 / 底三条边贴屏幕边，高度 = 0.94 屏高', (tester) async {
+      setPhoneView(tester);
+      await openTaskSheet(tester);
+
+      final rect = cardRect(tester);
+      expect(rect.left, moreOrLessEquals(0, epsilon: 0.5));
+      expect(rect.right, moreOrLessEquals(logicalWidth, epsilon: 0.5));
+      expect(rect.bottom, moreOrLessEquals(logicalHeight, epsilon: 0.5));
+      expect(
+        rect.height,
+        moreOrLessEquals(logicalHeight * 0.94, epsilon: 0.5),
+        reason: '通栏抽屉取屏高固定比例，比旧的 0.92 更高',
+      );
+    });
+
+    testWidgets('键盘弹起：抽屉顶边与高度完全不变，头部纹丝不动', (tester) async {
+      setPhoneView(tester);
+      await openTaskSheet(tester);
+
+      final sheetBefore = cardRect(tester);
+      final headerBefore = tester.getRect(find.byKey(kIosSheetCloseKey));
+
+      // 300dp 高的键盘（物理像素）。
+      tester.view.viewInsets = const FakeViewPadding(bottom: 300 * dpr);
+      await tester.pumpAndSettle();
+
+      final sheetAfter = cardRect(tester);
+      final headerAfter = tester.getRect(find.byKey(kIosSheetCloseKey));
+
+      expect(
+        sheetAfter.top,
+        moreOrLessEquals(sheetBefore.top, epsilon: 0.5),
+        reason: '键盘不得把抽屉整体上抬',
+      );
+      expect(
+        sheetAfter.height,
+        moreOrLessEquals(sheetBefore.height, epsilon: 0.5),
+        reason: '键盘不得压缩抽屉高度',
+      );
+      expect(
+        headerAfter.top,
+        moreOrLessEquals(headerBefore.top, epsilon: 0.5),
+        reason: '头部（✕ / 标题 / ✓）在键盘动画期间不动',
+      );
+      expect(
+        sheetAfter.bottom,
+        moreOrLessEquals(logicalHeight, epsilon: 0.5),
+        reason: '抽屉仍贴屏幕底边，键盘直接盖住下半部分',
+      );
+
+      // 收起键盘后同样回到原样（无残留位移）。
+      tester.view.viewInsets = FakeViewPadding.zero;
+      await tester.pumpAndSettle();
+      final sheetReset = cardRect(tester);
+      expect(sheetReset.top, moreOrLessEquals(sheetBefore.top, epsilon: 0.5));
+      expect(
+        sheetReset.height,
+        moreOrLessEquals(sheetBefore.height, epsilon: 0.5),
+      );
+    });
+
+    testWidgets('键盘弹起后备注框可滚到键盘上方，抽屉几何仍不变', (tester) async {
+      // 用矮屏：内容比「抽屉 - 键盘」高，才需要滚动（高屏内容本来就全在键盘上方）。
+      const shortHeight = 620.0;
+      setPhoneView(tester, height: shortHeight);
+      await openTaskSheet(tester);
+
+      // 展开更多设置 → 备注框出现。
+      await tester.tap(find.text('更多设置'));
+      await tester.pumpAndSettle();
+      final notesField = find.byType(TextField).last;
+      expect(find.byType(TextField), findsNWidgets(2));
+
+      final scrollView = find.byType(SingleChildScrollView).last;
+      // 正文滚动区自己的 Scrollable（内层 TextField 也有各自的滚动区，取第一个）。
+      ScrollPosition position() => tester
+          .state<ScrollableState>(
+            find
+                .descendant(
+                  of: scrollView,
+                  matching: find.byType(Scrollable),
+                )
+                .first,
+          )
+          .position;
+
+      final viewportClosed = position().viewportDimension;
+      final sheetBefore = cardRect(tester);
+
+      tester.view.viewInsets = const FakeViewPadding(bottom: 300 * dpr);
+      await tester.pumpAndSettle();
+
+      // 滚动视口收缩到键盘上沿（抽屉自身不动，收缩的只是正文视口）。
+      expect(
+        position().viewportDimension,
+        moreOrLessEquals(viewportClosed - 300, epsilon: 0.5),
+        reason: '正文视口应让出键盘高度，否则备注永远「在视口内」而滚不动',
+      );
+      expect(
+        position().maxScrollExtent,
+        greaterThan(0),
+        reason: '让出键盘后正文必须可滚动，备注才有机会被带到键盘上方',
+      );
+
+      // 滚到底：备注框整个落在键盘上沿之上。
+      await tester.drag(scrollView, const Offset(0, -400));
+      await tester.pumpAndSettle();
+      final notesRect = tester.getRect(notesField);
+      expect(
+        notesRect.bottom,
+        lessThanOrEqualTo(shortHeight - 300 + 0.5),
+        reason: '备注框应能滚到键盘上方（rect=$notesRect）',
+      );
+
+      final sheetAfter = cardRect(tester);
+      expect(
+        sheetAfter.top,
+        moreOrLessEquals(sheetBefore.top, epsilon: 0.5),
+        reason: '为让备注可见不得改变抽屉高度 / 位置',
+      );
+      expect(
+        sheetAfter.height,
+        moreOrLessEquals(sheetBefore.height, epsilon: 0.5),
+      );
+    });
+
+    testWidgets('日期选择器仍是四周留白的浮卡（通栏只作用于任务抽屉）', (tester) async {
+      setPhoneView(tester);
+      await tester.pumpWidget(
+        _app(
+          Scaffold(
+            body: Center(
+              child: Builder(
+                builder: (context) => ElevatedButton(
+                  onPressed: () => showCalendarDatePicker(
+                    context,
+                    palette: CalendarPalette.of(context),
+                    initialDate: DateTime(2026, 12, 11),
+                  ),
+                  child: const Text('打开'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('打开'));
+      await tester.pumpAndSettle();
+
+      final rect = cardRect(tester);
+      expect(rect.left, moreOrLessEquals(10, epsilon: 0.5));
+      expect(rect.right, moreOrLessEquals(logicalWidth - 10, epsilon: 0.5));
+      expect(
+        rect.bottom,
+        moreOrLessEquals(logicalHeight - 10, epsilon: 0.5),
+        reason: '选择器抽屉保持浮卡形态（四周 10dp）',
+      );
+    });
+  });
+
   group('日程抽屉（新建 / 编辑）', () {
     testWidgets('新建：左 ✕ / 标题 / 右 ✓ 的头，底部没有保存按钮；标题为空时 ✓ 禁用', (tester) async {
       tester.view.physicalSize = const Size(412, 915);

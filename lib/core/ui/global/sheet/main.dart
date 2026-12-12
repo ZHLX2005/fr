@@ -12,6 +12,13 @@
 //   · [BaseSheetScaffold.fullWidth] ——通栏顶贴：只圆上角、无投影。日历与
 //     表单类面板用（自带 CalendarPalette 等域内配色时传 surfaceColor 等覆盖）。
 //
+// 键盘几何（[ignoreKeyboardGeometry]，默认 false）：
+//   · false —— 老行为：整层随键盘上抬，高度按「屏高 - viewInsets - 120」压缩。
+//   · true  —— 几何与键盘解耦：不上抬、不压缩，键盘直接盖住下半部分。
+//     带输入框的近全屏抽屉用它（日历任务抽屉）：键盘动画期间抽屉顶边与头部
+//     纹丝不动，也不再因为读 viewInsets 而每帧重建整棵表单子树。
+//     正文自己需要「滚到可见」时，在 child 内用 viewInsetsOf 局部处理。
+//
 // 用法：
 // ```dart
 // showBaseSheet<void>(
@@ -88,6 +95,7 @@ class BaseSheetScaffold extends StatelessWidget {
     this.bottomInset = 10,
     this.shrinkToContent = false,
     this.avoidKeyboard = true,
+    this.ignoreKeyboardGeometry = false,
   });
 
   /// 通栏顶贴型：只圆上角、无投影、高度随内容。
@@ -106,6 +114,7 @@ class BaseSheetScaffold extends StatelessWidget {
     this.horizontalInset = 0,
     this.bottomInset = 0,
     this.avoidKeyboard = true,
+    this.ignoreKeyboardGeometry = false,
   }) : style = BaseSheetStyle.fullWidth,
        heightFactor = 0.85,
        shrinkToContent = false;
@@ -160,30 +169,52 @@ class BaseSheetScaffold extends StatelessWidget {
   /// 处理（面板内部已有输入区避让时关掉，避免双重顶起）。
   final bool avoidKeyboard;
 
+  /// 键盘几何解耦：true = 抽屉的高度与位置都不随 viewInsets 变化
+  /// （不上抬、不压缩），键盘直接盖住下半部分。
+  ///
+  /// 默认 false，保持既有弹层行为；只有自带输入框的近全屏抽屉才该打开
+  /// （见 `IosSheet.edgeToEdge`）。打开后本件只订阅 `MediaQuery.sizeOf`，
+  /// 键盘动画不再触发整棵子树重建——输入法唤醒时的重绘开销就落在这里。
+  final bool ignoreKeyboardGeometry;
+
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    final mq = MediaQuery.of(context);
     final isFloating = style == BaseSheetStyle.floating;
-    final fixedHeight = isFloating && !shrinkToContent;
+    // 忽略键盘几何时，高度策略按「撑满」处理：通栏型也能用 Expanded
+    // （否则 Column 是 MainAxisSize.min，Expanded 拿不到约束）。
+    final fixedHeight =
+        !shrinkToContent && (isFloating || ignoreKeyboardGeometry);
     final radius = this.radius ?? (isFloating ? 28 : 26);
     final inset = horizontalInset ?? (isFloating ? 10 : 0);
     final surface = surfaceColor ?? cs.surface;
     final handle = handleColor ?? cs.outlineVariant;
 
-    // 浮卡型：占屏比封顶，并给键盘留 120dp 余量（横屏 + 键盘时差值可能为负，
-    // clamp 到 0 防 BoxConstraints assert）。
-    final computedHeight =
-        height ??
-        (fixedHeight
-            ? math.max(
-                0.0,
-                math.min(
-                  mq.size.height * heightFactor,
-                  mq.size.height - mq.viewInsets.bottom - 120,
-                ),
-              )
-            : null);
+    final double? computedHeight;
+    final double keyboardInset;
+    if (ignoreKeyboardGeometry) {
+      // 只订阅尺寸：键盘每一帧的 viewInsets 变化都不再重建本件。
+      final screenHeight = MediaQuery.sizeOf(context).height;
+      keyboardInset = 0;
+      computedHeight =
+          height ?? (fixedHeight ? screenHeight * heightFactor : null);
+    } else {
+      final mq = MediaQuery.of(context);
+      keyboardInset = avoidKeyboard ? mq.viewInsets.bottom : 0;
+      // 浮卡型：占屏比封顶，并给键盘留 120dp 余量（横屏 + 键盘时差值可能为负，
+      // clamp 到 0 防 BoxConstraints assert）。
+      computedHeight =
+          height ??
+          (fixedHeight
+              ? math.max(
+                  0.0,
+                  math.min(
+                    mq.size.height * heightFactor,
+                    mq.size.height - mq.viewInsets.bottom - 120,
+                  ),
+                )
+              : null);
+    }
 
     final titleWidget = title;
     final subtitleWidget = subtitle;
@@ -254,9 +285,8 @@ class BaseSheetScaffold extends StatelessWidget {
 
     return Padding(
       // 键盘避让：弹层整体上抬，输入框不被键盘盖住。
-      padding: EdgeInsets.only(
-        bottom: avoidKeyboard ? mq.viewInsets.bottom : 0,
-      ),
+      // （ignoreKeyboardGeometry 时 keyboardInset 恒为 0，顶边纹丝不动。）
+      padding: EdgeInsets.only(bottom: keyboardInset),
       child: Padding(
         padding: EdgeInsets.fromLTRB(inset, 0, inset, bottomInset),
         child: computedHeight == null

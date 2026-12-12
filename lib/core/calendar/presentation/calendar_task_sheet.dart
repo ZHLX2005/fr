@@ -112,38 +112,44 @@ class _TaskSheetFormState extends State<_TaskSheetForm> {
       title: _editing ? '编辑' : '新建',
       onClose: () => Navigator.of(widget.sheetContext).pop(),
       onConfirm: canSave ? _save : null,
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            IosSettingsCard(
-              padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
-              children: [_buildTitleField(palette)],
-            ),
-            const SizedBox(height: 12),
-            IosSettingsCard(
-              children: [
-                _buildTimeRangeRow(palette),
-                IosDisclosureRow(
-                  label: '更多设置',
-                  expanded: _moreExpanded,
-                  onTap: () => setState(() => _moreExpanded = !_moreExpanded),
-                ),
-                if (_moreExpanded) ...[
-                  IosSettingsRow(
-                    icon: Icons.wb_sunny_outlined,
-                    label: '全天任务',
-                    trailing: IosSwitch(
-                      value: _allDay,
-                      onChanged: (value) => setState(() => _allDay = value),
-                    ),
+      // 通栏贴边 + 高度 0.94 屏高 + 键盘几何解耦：键盘弹起时抽屉顶边与头部
+      // 不动，键盘直接盖住下半部分（此前是「整层上抬 + 高度压缩」叠加）。
+      edgeToEdge: true,
+      heightFactor: 0.94,
+      child: _KeyboardRevealViewport(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              IosSettingsCard(
+                padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+                children: [_buildTitleField(palette)],
+              ),
+              const SizedBox(height: 12),
+              IosSettingsCard(
+                children: [
+                  _buildTimeRangeRow(palette),
+                  IosDisclosureRow(
+                    label: '更多设置',
+                    expanded: _moreExpanded,
+                    onTap: () => setState(() => _moreExpanded = !_moreExpanded),
                   ),
-                  _buildNotesField(palette),
+                  if (_moreExpanded) ...[
+                    IosSettingsRow(
+                      icon: Icons.wb_sunny_outlined,
+                      label: '全天任务',
+                      trailing: IosSwitch(
+                        value: _allDay,
+                        onChanged: (value) => setState(() => _allDay = value),
+                      ),
+                    ),
+                    _buildNotesField(palette),
+                  ],
                 ],
-              ],
-            ),
-          ],
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -272,6 +278,28 @@ class _TaskSheetFormState extends State<_TaskSheetForm> {
         priority: source?.priority ?? 0,
         colorValue: source?.colorValue,
       ),
+    );
+  }
+}
+
+/// 键盘期间的「滚动到可见」视口：只把正文滚动区的下边界抬到键盘上沿，
+/// 不改抽屉自身的高度与位置。
+///
+/// 抽屉几何已与键盘解耦（`IosSheet.edgeToEdge`），所以正文的滚动视口仍然
+/// 延伸到键盘背后——输入框落在视口内时 EditableText 的 showCaretOnScreen
+/// 不会滚动它。这里补一层 padding 收缩视口，焦点进入备注框时就能自然滚到
+/// 键盘上方。只有本件订阅 viewInsets，设置卡作为已构建的 child 不会重建。
+class _KeyboardRevealViewport extends StatelessWidget {
+  const _KeyboardRevealViewport({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final inset = MediaQuery.viewInsetsOf(context).bottom;
+    return Padding(
+      padding: EdgeInsets.only(bottom: inset),
+      child: child,
     );
   }
 }
