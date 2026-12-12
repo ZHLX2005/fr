@@ -7,6 +7,14 @@
 
 ---
 
+## 2026-12-12
+
+### 日历（calendar）
+
+- **feat** **任务提醒：到点由系统通知栏弹出提示**（任务 #78）：任务抽屉「更多设置」新增提醒配置——提前量（不提醒 / 准时 / 提前 5·10·15·30 分钟 / 1 小时 / 1 天）、次数（1 / 2 / 3 / 5 次）与间隔（1 / 3 / 5 / 10 / 15 / 30 分钟，对齐系统时钟「稍后提醒」口径）：首次按提前量响，之后每隔所选间隔再响一次。任务的创建 / 编辑 / 拖拽改时长 / 完成切换 / 删除 / 撤销删除都会全量重排该任务的系统通知（完成或删除即撤）。实现：`CalendarReminderScheduler` 单例封装 `flutter_local_notifications zonedSchedule`（通道 `calendar_reminders`，exact 精确闹钟优先、权限缺失自动降级 inexact），调度用绝对时刻注册，设备改时区不漂移；全天任务按当天 09:00 作提醒基准。数据层 `CalendarTask` 新增 `reminderLeadMinutes` / `reminderCount` / `reminderIntervalMinutes`，SQLite 升 v3 自动补列（存量任务默认不提醒）；首次启用提醒时请求 Android 13+ 通知权限。通知点按打开应用（跳转对应任务留作后续）。注意：flutter_local_notifications 16.2.0 起调度 receiver 不再由库 manifest 自带，应用 manifest 必须自行声明 `ScheduledNotificationReceiver` / `ScheduledNotificationBootReceiver`（漏声明时闹钟到点广播无人接收、通知静默不弹——模拟器实测踩中）。
+
+---
+
 ## 2026-12-11
 
 ### 界面（ui）

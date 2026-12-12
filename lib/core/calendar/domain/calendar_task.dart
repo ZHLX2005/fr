@@ -17,6 +17,9 @@ class CalendarTask {
     this.completedAt,
     this.priority = 0,
     this.colorValue,
+    this.reminderLeadMinutes,
+    this.reminderCount = 1,
+    this.reminderIntervalMinutes = 10,
   });
 
   final int id;
@@ -40,6 +43,25 @@ class CalendarTask {
   /// ARGB 颜色值；null 时 UI 用主题强调色。
   final int? colorValue;
 
+  /// 任务提醒：提前多少分钟提醒。null = 不提醒，0 = 准时。
+  ///
+  /// 全天任务的基准时刻见 [reminderBase]。
+  final int? reminderLeadMinutes;
+
+  /// 提醒次数：从首次时刻起，每隔 [reminderIntervalMinutes] 再提醒一次，
+  /// 共 [reminderCount] 次（对齐系统时钟「稍后提醒」的次数口径）。
+  final int reminderCount;
+
+  /// 多次提醒的间隔（分钟）。
+  final int reminderIntervalMinutes;
+
+  /// 提醒的基准时刻：非全天任务为开始时刻；全天任务定为当天 09:00
+  /// （开始时刻是 0 点，「准时」在午夜响铃没有意义）。
+  DateTime get reminderBase =>
+      allDay ? DateTime(start.year, start.month, start.day, 9) : start;
+
+  bool get hasReminder => reminderLeadMinutes != null;
+
   final DateTime createdAt;
   final DateTime updatedAt;
 
@@ -57,6 +79,10 @@ class CalendarTask {
     int? priority,
     int? colorValue,
     bool clearColorValue = false,
+    int? reminderLeadMinutes,
+    bool clearReminderLeadMinutes = false,
+    int? reminderCount,
+    int? reminderIntervalMinutes,
     DateTime? createdAt,
     DateTime? updatedAt,
   }) {
@@ -70,6 +96,12 @@ class CalendarTask {
       completedAt: clearCompletedAt ? null : (completedAt ?? this.completedAt),
       priority: priority ?? this.priority,
       colorValue: clearColorValue ? null : (colorValue ?? this.colorValue),
+      reminderLeadMinutes: clearReminderLeadMinutes
+          ? null
+          : (reminderLeadMinutes ?? this.reminderLeadMinutes),
+      reminderCount: reminderCount ?? this.reminderCount,
+      reminderIntervalMinutes:
+          reminderIntervalMinutes ?? this.reminderIntervalMinutes,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
     );
@@ -92,6 +124,9 @@ class CalendarTask {
           : DateTime.fromMillisecondsSinceEpoch(completedAt),
       priority: row['priority'] as int? ?? 0,
       colorValue: row['color'] as int?,
+      reminderLeadMinutes: row['reminder_lead_minutes'] as int?,
+      reminderCount: row['reminder_count'] as int? ?? 1,
+      reminderIntervalMinutes: row['reminder_interval_minutes'] as int? ?? 10,
       createdAt: DateTime.fromMillisecondsSinceEpoch(row['created_at'] as int),
       updatedAt: DateTime.fromMillisecondsSinceEpoch(row['updated_at'] as int),
     );
@@ -108,6 +143,9 @@ class CalendarTask {
       'completed_at': completedAt?.millisecondsSinceEpoch,
       'priority': priority,
       'color': colorValue,
+      'reminder_lead_minutes': reminderLeadMinutes,
+      'reminder_count': reminderCount,
+      'reminder_interval_minutes': reminderIntervalMinutes,
       'created_at': createdAt.millisecondsSinceEpoch,
       'updated_at': updatedAt.millisecondsSinceEpoch,
     };
@@ -125,6 +163,9 @@ class CalendarTaskDraft {
     this.allDay = false,
     this.priority = 0,
     this.colorValue,
+    this.reminderLeadMinutes,
+    this.reminderCount = 1,
+    this.reminderIntervalMinutes = 10,
   });
 
   final String title;
@@ -134,4 +175,9 @@ class CalendarTaskDraft {
   final bool allDay;
   final int priority;
   final int? colorValue;
+
+  /// 提醒配置：null = 不提醒；0 = 准时；正数 = 提前 N 分钟。
+  final int? reminderLeadMinutes;
+  final int reminderCount;
+  final int reminderIntervalMinutes;
 }

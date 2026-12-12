@@ -39,6 +39,11 @@
     <!-- 通知权限 -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!-- 任务提醒的精确闹钟（flutter_local_notifications zonedSchedule）：
+         Android 12+ 未授权时调度自动降级 inexact。 -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+
     <!-- 音量衰减权限 -->
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <!-- Foreground Service 权限 -->
@@ -176,6 +181,24 @@
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />
+
+        <!-- 任务提醒：定时通知的接收器。flutter_local_notifications 16.2.0 起
+             只在库 manifest 里声明最简内容，调度通知的 receiver 必须由应用
+             自行声明（README「AndroidManifest.xml setup」），否则闹钟到点
+             后广播无人接收、通知不会弹出。 -->
+        <receiver
+            android:exported="false"
+            android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationReceiver" />
+        <receiver
+            android:exported="false"
+            android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationBootReceiver">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+                <action android:name="com.htc.intent.action.QUICKBOOT_POWERON" />
+            </intent-filter>
+        </receiver>
 
         <!-- 时钟桌面小组件 -->
         <receiver

@@ -11,7 +11,7 @@ class SqliteMigrations {
   static const String databaseName = 'xiaodouzi_fr.sqlite';
 
   /// 当前 schema 版本。每次结构变更 +1。
-  static const int version = 2;
+  static const int version = 3;
 
   /// 应用级键值设置表（后续设置项统一走 SqliteSettingsRepository）。
   static const String appSettingsTable = 'app_settings';
@@ -63,6 +63,22 @@ CREATE TABLE IF NOT EXISTS $calendarTasksTable (
           await db.execute(
             'CREATE INDEX IF NOT EXISTS idx_calendar_tasks_completed '
             'ON $calendarTasksTable (completed_at)',
+          );
+        case 3:
+          // 任务提醒：提前量（null = 不提醒，0 = 准时）+ 次数与间隔
+          // （首次按提前量，之后每隔 interval 再提醒一次，共 count 次）。
+          // 旧列缺失的历史库走 ALTER 补齐，存量任务默认不提醒。
+          await db.execute(
+            'ALTER TABLE $calendarTasksTable '
+            'ADD COLUMN reminder_lead_minutes INTEGER',
+          );
+          await db.execute(
+            'ALTER TABLE $calendarTasksTable '
+            'ADD COLUMN reminder_count INTEGER NOT NULL DEFAULT 1',
+          );
+          await db.execute(
+            'ALTER TABLE $calendarTasksTable '
+            'ADD COLUMN reminder_interval_minutes INTEGER NOT NULL DEFAULT 10',
           );
         default:
           throw StateError('未知的 SQLite 迁移版本: $target');

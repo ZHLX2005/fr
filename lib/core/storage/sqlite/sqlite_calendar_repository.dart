@@ -123,6 +123,9 @@ class SqliteCalendarRepository implements CalendarTaskRepository {
       allDay: draft.allDay,
       priority: draft.priority,
       colorValue: draft.colorValue,
+      reminderLeadMinutes: draft.reminderLeadMinutes,
+      reminderCount: draft.reminderCount,
+      reminderIntervalMinutes: draft.reminderIntervalMinutes,
       createdAt: now,
       updatedAt: now,
     );

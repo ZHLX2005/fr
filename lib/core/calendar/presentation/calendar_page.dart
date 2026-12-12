@@ -15,6 +15,7 @@ import '../../ui/global/notification/main.dart';
 import '../domain/calendar_date_utils.dart';
 import '../domain/calendar_lunar.dart';
 import '../domain/calendar_task.dart';
+import '../reminder/calendar_reminder_scheduler.dart';
 import 'calendar_capsule_nav.dart';
 import 'calendar_dialogs.dart';
 import 'calendar_motion.dart';
@@ -1118,7 +1119,10 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
     );
     if (draft == null || !mounted) return;
     try {
-      await _repo!.create(draft);
+      final created = await _repo!.create(draft);
+      if (!mounted) return;
+      // 提醒落系统通知栏（不阻塞数据刷新，失败只打日志）。
+      await CalendarReminderScheduler.instance.syncTask(created);
       if (!mounted) return;
       // 表单里改了日期时把视图跟过去：否则任务建在另一天，用户在当前
       // 选中日看不到任何变化，观感就是「点了添加，任务消失了」。
@@ -1162,17 +1166,22 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
     );
     if (draft == null || !mounted) return;
     try {
-      await repo.update(
-        task.copyWith(
-          title: draft.title,
-          notes: draft.notes,
-          start: draft.start,
-          end: draft.end,
-          allDay: draft.allDay,
-          priority: draft.priority,
-          colorValue: draft.colorValue,
-        ),
+      final updated = task.copyWith(
+        title: draft.title,
+        notes: draft.notes,
+        start: draft.start,
+        end: draft.end,
+        allDay: draft.allDay,
+        priority: draft.priority,
+        colorValue: draft.colorValue,
+        reminderLeadMinutes: draft.reminderLeadMinutes,
+        clearReminderLeadMinutes: draft.reminderLeadMinutes == null,
+        reminderCount: draft.reminderCount,
+        reminderIntervalMinutes: draft.reminderIntervalMinutes,
       );
+      await repo.update(updated);
+      if (!mounted) return;
+      await CalendarReminderScheduler.instance.syncTask(updated);
       await _reload();
     } catch (error) {
       if (!mounted) return;
@@ -1194,7 +1203,11 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
     if (repo == null) return;
     if (start == task.start && end == task.end) return;
     try {
-      await repo.update(task.copyWith(start: start, end: end));
+      final updated = task.copyWith(start: start, end: end);
+      await repo.update(updated);
+      if (!mounted) return;
+      // 开始时刻变了，提醒时刻跟着重排。
+      await CalendarReminderScheduler.instance.syncTask(updated);
       await _reload();
     } catch (error) {
       if (!mounted) return;
@@ -1211,6 +1224,14 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
     if (repo == null) return;
     try {
       await repo.toggleCompleted(task);
+      if (!mounted) return;
+      // 完成即撤提醒；撤销完成按原配置重排。
+      await CalendarReminderScheduler.instance.syncTask(
+        task.copyWith(
+          completedAt: task.completed ? null : DateTime.now(),
+          clearCompletedAt: task.completed,
+        ),
+      );
       await _reload();
     } catch (error) {
       if (!mounted) return;
@@ -1233,6 +1254,8 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
     if (!confirmed || !mounted) return;
     try {
       await repo.delete(task.id);
+      // 删除即撤掉已注册的系统提醒（撤销删除时会经编辑重新落提醒）。
+      await CalendarReminderScheduler.instance.cancelTask(task.id);
       await _reload();
       if (!mounted) return;
       // 删完给一条带「撤销」的通知：误删能救回来，不需要再做一次确认。
@@ -1279,11 +1302,20 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
           allDay: task.allDay,
           priority: task.priority,
           colorValue: task.colorValue,
+          reminderLeadMinutes: task.reminderLeadMinutes,
+          reminderCount: task.reminderCount,
+          reminderIntervalMinutes: task.reminderIntervalMinutes,
         ),
       );
       if (task.completed) {
         await repo.update(created.copyWith(completedAt: task.completedAt));
       }
+      if (!mounted) return;
+      await CalendarReminderScheduler.instance.syncTask(
+        task.completed
+            ? created.copyWith(completedAt: task.completedAt)
+            : created,
+      );
       await _reload();
     } catch (error) {
       if (!mounted) return;

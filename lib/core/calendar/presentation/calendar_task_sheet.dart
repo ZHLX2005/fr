@@ -1,10 +1,29 @@
 import 'package:flutter/material.dart';
+import 'package:permission_handler/permission_handler.dart';
 
 import '../../ui/global/ios/main.dart';
 import '../domain/calendar_date_utils.dart';
 import '../domain/calendar_task.dart';
 import 'calendar_palette.dart';
 import 'calendar_pickers.dart';
+
+/// 提醒提前量选项（null = 不提醒；0 = 准时）。
+const List<(int?, String)> kReminderLeadOptions = <(int?, String)>[
+  (null, '不提醒'),
+  (0, '准时'),
+  (5, '5 分钟前'),
+  (10, '10 分钟前'),
+  (15, '15 分钟前'),
+  (30, '30 分钟前'),
+  (60, '1 小时前'),
+  (1440, '1 天前'),
+];
+
+/// 提醒次数选项（对齐系统时钟「稍后提醒」的次数口径）。
+const List<int> kReminderCountOptions = <int>[1, 2, 3, 5];
+
+/// 多次提醒之间的间隔选项（分钟）。
+const List<int> kReminderIntervalOptions = <int>[1, 3, 5, 10, 15, 30];
 
 /// 新建 / 编辑日程抽屉（iOS 抽屉）：头部左 ✕ 关闭、右 ✓ 保存，正文都是设置卡，
 /// 保存按钮不再放在抽屉最下面。
@@ -55,6 +74,19 @@ class _TaskSheetFormState extends State<_TaskSheetForm> {
   late DateTime _date;
   late TimeOfDay _time;
 
+  /// 提醒配置：null = 不提醒；0 = 准时；正数 = 提前 N 分钟。
+  late int? _reminderLead;
+  late int _reminderCount;
+  late int _reminderInterval;
+
+  /// 三段提醒配置的内联展开态（点了对应行才展开选项）。
+  late bool _reminderExpanded;
+  late bool _countExpanded;
+  late bool _intervalExpanded;
+
+  /// 是否已向系统请求过通知权限（首次启用提醒时请求一次）。
+  bool _notificationPermissionAsked = false;
+
   /// 「更多设置」是否展开：编辑已有备注 / 全天任务时默认展开，新建时收起。
   late bool _moreExpanded;
 
@@ -73,7 +105,17 @@ class _TaskSheetFormState extends State<_TaskSheetForm> {
         (source == null || source.allDay
             ? TimeOfDay.now()
             : TimeOfDay.fromDateTime(source.start));
-    _moreExpanded = _allDay || (source?.notes?.isNotEmpty ?? false);
+    _reminderLead = source?.reminderLeadMinutes;
+    _reminderCount = source?.reminderCount ?? 1;
+    _reminderInterval = source?.reminderIntervalMinutes ?? 10;
+    _reminderExpanded = false;
+    _countExpanded = false;
+    _intervalExpanded = false;
+    _notificationPermissionAsked = false;
+    _moreExpanded =
+        _allDay ||
+        (source?.notes?.isNotEmpty ?? false) ||
+        (source?.hasReminder ?? false);
   }
 
   @override
@@ -144,6 +186,42 @@ class _TaskSheetFormState extends State<_TaskSheetForm> {
                         onChanged: (value) => setState(() => _allDay = value),
                       ),
                     ),
+                    _buildReminderRow(palette),
+                    if (_reminderLead != null) ...[
+                      _buildReminderSubRow(
+                        label: '提醒次数',
+                        value: '$_reminderCount 次',
+                        expanded: _countExpanded,
+                        onToggle: () =>
+                            setState(() => _countExpanded = !_countExpanded),
+                        options: <int, String>{
+                          for (final int count in kReminderCountOptions)
+                            count: '$count 次',
+                        },
+                        selected: _reminderCount,
+                        onSelect: (int value) => setState(() {
+                          _reminderCount = value;
+                          _countExpanded = false;
+                        }),
+                      ),
+                      _buildReminderSubRow(
+                        label: '提醒间隔',
+                        value: '$_reminderInterval 分钟',
+                        expanded: _intervalExpanded,
+                        onToggle: () => setState(
+                          () => _intervalExpanded = !_intervalExpanded,
+                        ),
+                        options: <int, String>{
+                          for (final int minutes in kReminderIntervalOptions)
+                            minutes: '$minutes 分钟',
+                        },
+                        selected: _reminderInterval,
+                        onSelect: (int value) => setState(() {
+                          _reminderInterval = value;
+                          _intervalExpanded = false;
+                        }),
+                      ),
+                    ],
                     _buildNotesField(palette),
                   ],
                 ],
@@ -244,6 +322,113 @@ class _TaskSheetFormState extends State<_TaskSheetForm> {
     );
   }
 
+  /// 「提醒」行：右侧显示当前配置摘要，点行展开提前量选项。
+  /// 首次启用提醒时顺带请求一次系统通知权限。
+  Widget _buildReminderRow(CalendarPalette palette) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        IosSettingsRow(
+          icon: Icons.notifications_none,
+          label: '提醒',
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(_reminderLeadLabel(), style: TextStyle(fontSize: 15, color: palette.textSecondary)),
+              const SizedBox(width: 2),
+              AnimatedRotation(
+                turns: _reminderExpanded ? 0.5 : 0,
+                duration: const Duration(milliseconds: 180),
+                child: Icon(
+                  Icons.expand_more,
+                  size: 18,
+                  color: palette.textSecondary,
+                ),
+              ),
+            ],
+          ),
+          onTap: () =>
+              setState(() => _reminderExpanded = !_reminderExpanded),
+        ),
+        if (_reminderExpanded)
+          _ReminderOptions(
+            options: <int?, String>{
+              for (final (int? lead, String label) in kReminderLeadOptions)
+                lead: label,
+            },
+            selected: _reminderLead,
+            onSelect: (int? value) => setState(() {
+              _reminderLead = value;
+              _reminderExpanded = false;
+              if (value != null) _askNotificationPermission();
+            }),
+          ),
+      ],
+    );
+  }
+
+  /// 次数 / 间隔子行：仅在提醒启用时出现，结构与「提醒」行一致。
+  Widget _buildReminderSubRow({
+    required String label,
+    required String value,
+    required bool expanded,
+    required VoidCallback onToggle,
+    required Map<int, String> options,
+    required int selected,
+    required ValueChanged<int> onSelect,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        IosSettingsRow(
+          label: label,
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(value, style: const TextStyle(fontSize: 15)),
+              const SizedBox(width: 2),
+              AnimatedRotation(
+                turns: expanded ? 0.5 : 0,
+                duration: const Duration(milliseconds: 180),
+                child: const Icon(Icons.expand_more, size: 18),
+              ),
+            ],
+          ),
+          onTap: onToggle,
+        ),
+        if (expanded)
+          _ReminderOptions(
+            options: options,
+            selected: selected,
+            onSelect: onSelect,
+          ),
+      ],
+    );
+  }
+
+  String _reminderLeadLabel() {
+    for (final (int? lead, String label) in kReminderLeadOptions) {
+      if (lead == _reminderLead) return label;
+    }
+    return '不提醒';
+  }
+
+  /// 启用提醒时请求系统通知权限（Android 13+ POST_NOTIFICATIONS）。
+  /// 结果不阻塞保存：未授权时调度照常执行，只是系统不展示。
+  Future<void> _askNotificationPermission() async {
+    if (_notificationPermissionAsked) return;
+    _notificationPermissionAsked = true;
+    try {
+      final status = await Permission.notification.status;
+      if (status.isGranted || status.isLimited || status.isPermanentlyDenied) {
+        return;
+      }
+      await Permission.notification.request();
+    } catch (error) {
+      debugPrint('通知权限请求失败: $error');
+    }
+  }
+
   Future<void> _pickDate() async {
     final picked = await showCalendarDatePicker(
       context,
@@ -277,6 +462,9 @@ class _TaskSheetFormState extends State<_TaskSheetForm> {
         allDay: _allDay,
         priority: source?.priority ?? 0,
         colorValue: source?.colorValue,
+        reminderLeadMinutes: _reminderLead,
+        reminderCount: _reminderCount,
+        reminderIntervalMinutes: _reminderInterval,
       ),
     );
   }
@@ -391,4 +579,67 @@ DateTime _shiftEndPreserveDuration(CalendarTask task, DateTime newStart) {
   final oldEnd = task.end;
   if (oldEnd == null) return newStart.add(const Duration(hours: 1));
   return newStart.add(oldEnd.difference(task.start));
+}
+
+/// 提醒配置的选项条：横向流式排布的圆角 chip，点选即收起。
+/// 泛型值：提前量走 int?（null = 不提醒），次数 / 间隔走 int。
+class _ReminderOptions<T> extends StatelessWidget {
+  const _ReminderOptions({
+    required this.options,
+    required this.selected,
+    required this.onSelect,
+  });
+
+  final Map<T, String> options;
+  final T selected;
+  final void Function(T value) onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 6, 16, 12),
+      child: Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          for (final MapEntry<T, String> entry in options.entries)
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => onSelect(entry.key),
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 6,
+                ),
+                decoration: BoxDecoration(
+                  color: entry.key == selected
+                      ? cs.primary.withValues(alpha: 0.16)
+                      : Colors.transparent,
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(
+                    color: entry.key == selected
+                        ? cs.primary
+                        : cs.outlineVariant,
+                    width: 1,
+                  ),
+                ),
+                child: Text(
+                  entry.value,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: entry.key == selected
+                        ? FontWeight.w600
+                        : FontWeight.w400,
+                    color: entry.key == selected
+                        ? cs.primary
+                        : cs.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
 }
