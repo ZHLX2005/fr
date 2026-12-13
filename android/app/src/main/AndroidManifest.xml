@@ -254,6 +254,32 @@
                 android:resource="@xml/recorder_widget_info" />
         </receiver>
 
+        <!-- 日历桌面小组件 — 今日日程一览，Dart 端刷新后写数据触发渲染 -->
+        <receiver
+            android:name=".native.widget.CalendarWidgetProvider"
+            android:label="@string/widget_label_calendar"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/calendar_widget_info" />
+        </receiver>
+
+        <!-- 单任务桌面小组件 — 日历任务「添加到桌面」按实例绑定渲染 -->
+        <receiver
+            android:name=".native.widget.CalendarTaskWidgetProvider"
+            android:label="@string/widget_label_task"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/task_widget_info" />
+        </receiver>
+
         <!-- image_picker FileProvider -->
         <provider
             android:name="androidx.core.content.FileProvider"

@@ -1,0 +1,125 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  日历桌面小组件（今日日程）
+  ─────────────────
+  · 标题行「日历」+ 右侧日期（弱级），下方最多 6 行今日任务
+  · 行 = 时刻(弱级 10sp) + 标题(12sp)；已完成的标题前缀 ✓ 且弱色
+  · 数据由 Dart 端写 SharedPreferences（calendar_widget_json），Kotlin 仅渲染
+  · 文字色全部走 w_* token（values-night 自动切深色）
+-->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/calendar_container"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:background="@drawable/widget_background"
+    android:paddingHorizontal="12dp"
+    android:paddingTop="10dp"
+    android:paddingBottom="8dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:paddingBottom="6dp">
+
+        <TextView
+            android:id="@+id/calendar_title"
+            style="@style/CalendarWidgetBrand"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:paddingRight="8dp"
+            android:text="日历"
+            android:contentDescription="打开日历" />
+
+        <TextView
+            android:id="@+id/calendar_date"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text=""
+            android:textSize="11sp"
+            android:textColor="@color/w_text_tertiary"
+            android:maxLines="1" />
+    </LinearLayout>
+
+    <ImageView
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:scaleType="fitXY"
+        android:background="@drawable/w_row_divider" />
+
+    <!-- 空态：今天没有日程 -->
+    <TextView
+        android:id="@+id/calendar_empty"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:gravity="center"
+        android:text="今天没有日程"
+        android:textSize="12sp"
+        android:textColor="@color/w_text_tertiary" />
+
+    <!-- 6 行今日任务：行高均分，每行 = 时刻 + 标题 -->
+    <LinearLayout
+        android:id="@+id/calendar_row_0"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:orientation="horizontal"
+        android:gravity="center_vertical">
+        <TextView android:id="@+id/calendar_time_0" style="@style/CalendarWidgetTime" />
+        <TextView android:id="@+id/calendar_title_0" style="@style/CalendarWidgetTaskTitle" />
+    </LinearLayout>
+    <LinearLayout
+        android:id="@+id/calendar_row_1"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:orientation="horizontal"
+        android:gravity="center_vertical">
+        <TextView android:id="@+id/calendar_time_1" style="@style/CalendarWidgetTime" />
+        <TextView android:id="@+id/calendar_title_1" style="@style/CalendarWidgetTaskTitle" />
+    </LinearLayout>
+    <LinearLayout
+        android:id="@+id/calendar_row_2"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:orientation="horizontal"
+        android:gravity="center_vertical">
+        <TextView android:id="@+id/calendar_time_2" style="@style/CalendarWidgetTime" />
+        <TextView android:id="@+id/calendar_title_2" style="@style/CalendarWidgetTaskTitle" />
+    </LinearLayout>
+    <LinearLayout
+        android:id="@+id/calendar_row_3"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:orientation="horizontal"
+        android:gravity="center_vertical">
+        <TextView android:id="@+id/calendar_time_3" style="@style/CalendarWidgetTime" />
+        <TextView android:id="@+id/calendar_title_3" style="@style/CalendarWidgetTaskTitle" />
+    </LinearLayout>
+    <LinearLayout
+        android:id="@+id/calendar_row_4"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:orientation="horizontal"
+        android:gravity="center_vertical">
+        <TextView android:id="@+id/calendar_time_4" style="@style/CalendarWidgetTime" />
+        <TextView android:id="@+id/calendar_title_4" style="@style/CalendarWidgetTaskTitle" />
+    </LinearLayout>
+    <LinearLayout
+        android:id="@+id/calendar_row_5"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:orientation="horizontal"
+        android:gravity="center_vertical">
+        <TextView android:id="@+id/calendar_time_5" style="@style/CalendarWidgetTime" />
+        <TextView android:id="@+id/calendar_title_5" style="@style/CalendarWidgetTaskTitle" />
+    </LinearLayout>
+</LinearLayout>

@@ -21,6 +21,7 @@ CalendarTask _task({
   int? lead,
   int count = 1,
   int interval = 10,
+  bool repeatsAnnually = false,
 }) {
   final base = start ?? DateTime(2026, 12, 12, 10);
   return CalendarTask(
@@ -32,6 +33,7 @@ CalendarTask _task({
     reminderLeadMinutes: lead,
     reminderCount: count,
     reminderIntervalMinutes: interval,
+    repeatsAnnually: repeatsAnnually,
     createdAt: base,
     updatedAt: base,
   );
@@ -111,6 +113,28 @@ void main() {
       expect(reminderNotificationId(7, 4), 74);
       expect(reminderNotificationId(8, 0), 80);
     });
+
+    test('每年重复：今年时刻未过 → 排今年 + 明年两个年度', () {
+      final bases = CalendarReminderScheduler.annualReminderBases(
+        DateTime(2026, 12, 12, 10),
+        DateTime(2026, 12, 10, 8),
+      );
+      expect(bases, <DateTime>[
+        DateTime(2026, 12, 12, 10),
+        DateTime(2027, 12, 12, 10),
+      ]);
+    });
+
+    test('每年重复：今年时刻已过 → 从明年起排两个年度', () {
+      final bases = CalendarReminderScheduler.annualReminderBases(
+        DateTime(2026, 12, 12, 10),
+        DateTime(2026, 12, 13, 8),
+      );
+      expect(bases, <DateTime>[
+        DateTime(2027, 12, 12, 10),
+        DateTime(2028, 12, 12, 10),
+      ]);
+    });
   });
 
   group('模型与行序列化', () {
@@ -121,6 +145,16 @@ void main() {
       expect(restored.reminderCount, 3);
       expect(restored.reminderIntervalMinutes, 5);
       expect(restored.hasReminder, isTrue);
+      expect(restored.repeatsAnnually, isFalse);
+    });
+
+    test('每年重复标志：toRow / fromRow 双向往返；旧库行默认 false', () {
+      final task = _task(lead: 15, repeatsAnnually: true);
+      final restored = CalendarTask.fromRow(task.toRow());
+      expect(restored.repeatsAnnually, isTrue);
+
+      final row = task.toRow()..remove('repeats_annually');
+      expect(CalendarTask.fromRow(row).repeatsAnnually, isFalse);
     });
 
     test('未配置提醒：lead 为 null、次数/间隔存默认值', () {

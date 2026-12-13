@@ -369,13 +369,13 @@ class _CalendarMonthPaneState extends State<CalendarMonthPane>
     );
   }
 
-  /// 卡片外观（原型 `.card`）：surface 底 + 1px line 边 + 22 圆角。
-  /// 反馈明确「月面板不要阴影」：44px 投影整体去掉（morph ghost 的
-  /// 同款投影已同步移除），层次只靠 1px 描边。
+  /// 卡片外观（原型 `.card`）：surface 底 + 22 圆角。
+  /// 反馈「月面板不要阴影」：44px 投影整体去掉（morph ghost 的
+  /// 同款投影已同步移除）。第 3 轮反馈「删除月面板所有的边框线」：
+  /// 1px 描边也一并去掉，层次只靠 surface 底色与页面背景的差。
   BoxDecoration _cardDecoration() => BoxDecoration(
     color: widget.palette.surface,
     borderRadius: BorderRadius.circular(22),
-    border: Border.all(color: widget.palette.divider),
   );
 
   /// 月历卡片（原型 `.mleft`）：周条 + 网格 + 抓手。
@@ -1419,20 +1419,17 @@ class _CalendarQuickAddState extends State<_CalendarQuickAdd> {
     final hint = '添加任务到 ${widget.date.month}月${widget.date.day}日…';
     return Padding(
       padding: const EdgeInsets.only(top: 8),
-      child: Container(
-        decoration: BoxDecoration(
-          border: Border(top: BorderSide(color: p.divider)),
-        ),
-        padding: const EdgeInsets.only(top: 8),
-        child: AnimatedContainer(
+      // 第 3 轮反馈「删除月面板所有的边框线」：快速录入区原先顶部的
+      // 1px 分隔线去掉，输入框未聚焦时也不描边（聚焦才出强调色描边）。
+      child: AnimatedContainer(
           duration: const Duration(milliseconds: 180),
           decoration: BoxDecoration(
-            // 少色块：快速录入框不垫强调色浅底，只留描边（未聚焦用发丝
-            // 分隔色，聚焦才换成强调色），底色始终透明。
+            // 少色块：快速录入框不垫强调色浅底，只留描边（聚焦才换成
+            // 强调色），底色始终透明。
             color: Colors.transparent,
             borderRadius: BorderRadius.circular(13),
             border: Border.all(
-              color: _focused ? p.accent : p.divider,
+              color: _focused ? p.accent : Colors.transparent,
               width: _focused ? 1.2 : 1,
             ),
           ),
@@ -1483,8 +1480,7 @@ class _CalendarQuickAddState extends State<_CalendarQuickAdd> {
             ],
           ),
         ),
-      ),
-    );
+      );
   }
 }
 

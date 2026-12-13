@@ -20,6 +20,7 @@ class CalendarTask {
     this.reminderLeadMinutes,
     this.reminderCount = 1,
     this.reminderIntervalMinutes = 10,
+    this.repeatsAnnually = false,
   });
 
   final int id;
@@ -55,6 +56,12 @@ class CalendarTask {
   /// 多次提醒的间隔（分钟）。
   final int reminderIntervalMinutes;
 
+  /// 每年重复：提醒时间不带年，作为每年的重要日（生日 / 纪念日）提醒。
+  ///
+  /// 任务本身仍落在一个具体日期上（「今年的这一天」）；开启后提醒按
+  /// 「每年同月同日」逐年重排（见 CalendarReminderScheduler）。
+  final bool repeatsAnnually;
+
   /// 提醒的基准时刻：非全天任务为开始时刻；全天任务定为当天 09:00
   /// （开始时刻是 0 点，「准时」在午夜响铃没有意义）。
   DateTime get reminderBase =>
@@ -83,6 +90,7 @@ class CalendarTask {
     bool clearReminderLeadMinutes = false,
     int? reminderCount,
     int? reminderIntervalMinutes,
+    bool? repeatsAnnually,
     DateTime? createdAt,
     DateTime? updatedAt,
   }) {
@@ -102,6 +110,7 @@ class CalendarTask {
       reminderCount: reminderCount ?? this.reminderCount,
       reminderIntervalMinutes:
           reminderIntervalMinutes ?? this.reminderIntervalMinutes,
+      repeatsAnnually: repeatsAnnually ?? this.repeatsAnnually,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
     );
@@ -127,6 +136,7 @@ class CalendarTask {
       reminderLeadMinutes: row['reminder_lead_minutes'] as int?,
       reminderCount: row['reminder_count'] as int? ?? 1,
       reminderIntervalMinutes: row['reminder_interval_minutes'] as int? ?? 10,
+      repeatsAnnually: (row['repeats_annually'] as int? ?? 0) != 0,
       createdAt: DateTime.fromMillisecondsSinceEpoch(row['created_at'] as int),
       updatedAt: DateTime.fromMillisecondsSinceEpoch(row['updated_at'] as int),
     );
@@ -146,6 +156,7 @@ class CalendarTask {
       'reminder_lead_minutes': reminderLeadMinutes,
       'reminder_count': reminderCount,
       'reminder_interval_minutes': reminderIntervalMinutes,
+      'repeats_annually': repeatsAnnually ? 1 : 0,
       'created_at': createdAt.millisecondsSinceEpoch,
       'updated_at': updatedAt.millisecondsSinceEpoch,
     };
@@ -166,6 +177,7 @@ class CalendarTaskDraft {
     this.reminderLeadMinutes,
     this.reminderCount = 1,
     this.reminderIntervalMinutes = 10,
+    this.repeatsAnnually = false,
   });
 
   final String title;
@@ -180,4 +192,7 @@ class CalendarTaskDraft {
   final int? reminderLeadMinutes;
   final int reminderCount;
   final int reminderIntervalMinutes;
+
+  /// 每年重复：提醒时间不带年，作为每年的重要日提醒（同 [CalendarTask.repeatsAnnually]）。
+  final bool repeatsAnnually;
 }

@@ -41,6 +41,7 @@ class IosCircleButton extends StatefulWidget {
     this.size = 44,
     this.iconSize = 20,
     this.tooltip,
+    this.shadow = true,
   });
 
   final IconData icon;
@@ -54,6 +55,9 @@ class IosCircleButton extends StatefulWidget {
 
   /// 无障碍提示；非 null 时包一层 [Tooltip]。
   final String? tooltip;
+
+  /// 是否带柔和外投影；false = 平贴（面板要求「按钮不要阴影」时用）。
+  final bool shadow;
 
   @override
   State<IosCircleButton> createState() => _IosCircleButtonState();
@@ -148,16 +152,19 @@ class _IosCircleButtonState extends State<IosCircleButton> {
               ),
               // 中性保留发丝描边；强调靠渐变与高光收边，不描边。
               border: accent ? null : Border.all(color: cs.outline),
-              boxShadow: [
-                // 柔和外投影：强调钮略实一点，让它在头部「浮」起来。
-                BoxShadow(
-                  color: cs.shadow.withValues(
-                    alpha: !enabled ? 0.10 : (accent ? 0.22 : 0.16),
-                  ),
-                  blurRadius: accent ? 12 : 10,
-                  offset: const Offset(0, 3),
-                ),
-              ],
+              // 柔和外投影：强调钮略实一点，让它在头部「浮」起来。
+              // [shadow] 为 false 时不投影（面板要求「按钮不要阴影」）。
+              boxShadow: widget.shadow
+                  ? [
+                      BoxShadow(
+                        color: cs.shadow.withValues(
+                          alpha: !enabled ? 0.10 : (accent ? 0.22 : 0.16),
+                        ),
+                        blurRadius: accent ? 12 : 10,
+                        offset: const Offset(0, 3),
+                      ),
+                    ]
+                  : null,
             ),
             child: Stack(
               alignment: Alignment.center,

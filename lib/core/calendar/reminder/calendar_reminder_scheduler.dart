@@ -22,8 +22,14 @@ import '../domain/calendar_task.dart';
 /// 单任务最大提醒次数（与表单选项一致）。
 const int kReminderMaxCount = 5;
 
-/// 系统通知 id 段位：taskId * 10 + 次序。Android 通知 id 上限 2^31-1，
-/// 本地任务 id 远小于 2.1 亿，安全。
+/// 每年重复任务预注册的年度数：排「下一次 + 再下一次」两个年度，即使
+/// 一整年不打开应用，来年的提醒也已经挂在系统通知栏上。
+const int kAnnualOccurrenceCount = 2;
+
+/// 系统通知 id 段位：taskId * 10 + 次序。每年重复任务在同一段内追加
+/// 年度偏移（次序 = 年度序 * kReminderMaxCount + 当次序号），最多占
+/// 2 * kReminderMaxCount 个 id；Android 通知 id 上限 2^31-1，本地任务
+/// id 远小于 2.1 亿，安全。
 int reminderNotificationId(int taskId, int index) => taskId * 10 + index;
 
 /// 计算提醒触发时刻（未过滤已过去时刻）。
@@ -101,21 +107,58 @@ class CalendarReminderScheduler {
     );
   }
 
+  /// 每年重复任务的基准时刻序列：「下一次发生 + 再下一次」（生日 / 纪念日
+  /// 的月日时刻取自任务，年份取未来的整年）。2 月 29 日在平年会落到 3 月 1 日
+  /// （DateTime 溢出语义），可接受。
+  @visibleForTesting
+  static List<DateTime> annualReminderBases(DateTime base, DateTime now) {
+    var next = DateTime(now.year, base.month, base.day, base.hour, base.minute);
+    if (!next.isAfter(now)) {
+      next = DateTime(
+        now.year + 1,
+        base.month,
+        base.day,
+        base.hour,
+        base.minute,
+      );
+    }
+    return [
+      for (var i = 0; i < kAnnualOccurrenceCount; i++)
+        DateTime(
+          next.year + i,
+          next.month,
+          next.day,
+          next.hour,
+          next.minute,
+        ),
+    ];
+  }
+
   /// 重排一个任务的全部提醒（增改删完成后调用）。
   ///
   /// 已完成 / 未配置提醒 → 只取消。已过去的触发时刻跳过；全部时刻都
   /// 已过去时通知不会出现。exact 精确闹钟权限缺失时自动降级为 inexact。
+  /// 每年重复任务按 [annualReminderBases] 的未来年度逐个重排。
   Future<void> syncTask(CalendarTask task) async {
     if (kIsWeb || !(Platform.isAndroid || Platform.isIOS)) return;
     await _ensureInit();
 
-    final List<DateTime> times = reminderFireTimes(
-      start: task.reminderBase,
-      leadMinutes: task.reminderLeadMinutes,
-      count: task.reminderCount,
-      intervalMinutes: task.reminderIntervalMinutes,
-    );
-    // 取消按 id 段全清（次数可能缩小，旧的高序号通知也要清掉）。
+    final bool annual = task.repeatsAnnually && !task.completed;
+    final now = DateTime.now();
+    final bases = annual
+        ? annualReminderBases(task.reminderBase, now)
+        : [task.reminderBase];
+    final List<DateTime> times = <DateTime>[
+      for (var oi = 0; oi < bases.length; oi++)
+        ...reminderFireTimes(
+          start: bases[oi],
+          leadMinutes: task.reminderLeadMinutes,
+          count: task.reminderCount,
+          intervalMinutes: task.reminderIntervalMinutes,
+        ),
+    ];
+    // 取消按 id 段全清（次数可能缩小，旧的高序号通知也要清掉；年度偏移
+    // 段一并清，普通任务多清几个从未注册的 id 无副作用）。
     await cancelTask(task.id);
     if (task.completed || times.isEmpty) return;
 
@@ -136,7 +179,6 @@ class CalendarReminderScheduler {
       android: _androidDetails(),
       iOS: _darwinDetails(),
     );
-    final DateTime now = DateTime.now();
 
     for (var i = 0; i < times.length; i++) {
       final DateTime at = times[i];
@@ -160,10 +202,11 @@ class CalendarReminderScheduler {
     }
   }
 
-  /// 取消某任务已注册的全部提醒通知。
+  /// 取消某任务已注册的全部提醒通知（含每年重复任务的年度偏移段）。
   Future<void> cancelTask(int taskId) async {
     if (kIsWeb || !(Platform.isAndroid || Platform.isIOS)) return;
-    for (var i = 0; i < kReminderMaxCount; i++) {
+    final total = kReminderMaxCount * kAnnualOccurrenceCount;
+    for (var i = 0; i < total; i++) {
       await _plugin.cancel(id: reminderNotificationId(taskId, i));
     }
   }

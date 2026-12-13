@@ -7,6 +7,14 @@
 
 ---
 
+## 2026-12-13
+
+### 日历（calendar）
+
+- **feat** **月/年观感整备 + 周日时间轴草稿条新建流程 + 每年重复提醒 + 日历桌面小组件**（任务 #80，第 3 轮反馈七项）：①月面板删除全部边框线（卡片 1px 描边与快速录入区顶部分隔线一并去掉，层次只靠 surface 底色差）。②月转年动效删除回弹：ghost 变换不再走过冲关键帧（收拢方向本就无过冲，展开方向改单调缓动），胶囊页签按钮的 easeOutBack 回弹曲线改 easeOut。③顶栏「⋯」日历设置从锚点弹出菜单改为全局 `IosSheet` 上滑抽屉（`IosSettingsCard` / `IosSettingsRow` / `IosSwitch` 承载显示已完成、周一作为一周开始、回到今天），头部圆钮支持去阴影（`IosSheet.buttonShadow` / `IosCircleButton.shadow` 新参数）。④周/日时间轴事件块的上下调整手柄从空心圆圈改为实心圆点，骑在块体上下边缘（Google Calendar 口径）。⑤点时间轴空白不再立刻弹新建面板：先落一条「+ 新建日程」实心草稿条（可拖上下边缘调起止，点别处挪位），点草稿条本身才打开新建面板并预填起止时刻；长按直接建块的行为不变。⑥提醒支持「每年重复」：任务抽屉更多设置新增开关，开启后按月日时刻每年重排（未来两个年度共至多 10 条通知），`CalendarTask.repeatsAnnually` 落库，SQLite 升 v4 自动补列（存量默认不重复）。⑦桌面小组件两枚：「今日日程」日历组件（日期行 + 最多 6 条任务、完成划勾、点按深链回日历页）与单任务组件（任务卡「⋯ → 添加到桌面」系统钉选，多实例各自绑定、增改删勾全量同步）；字体取设置页左上角同款 Nunito ExtraBold（API ≥ 26 生效，低版本回退系统字体）。实现：`lib/native/home_widget/calendar_widget_service.dart`（home_widget 全局 KV + 按实例 id 绑定）、Kotlin 侧 `CalendarWidgetProvider` / `CalendarTaskWidgetProvider` + `fr://calendar` 深链（MethodChannel 翻译表新增 `navigateToCalendar`）。
+
+---
+
 ## 2026-12-12
 
 ### 日历（calendar）

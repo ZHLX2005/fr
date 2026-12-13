@@ -184,7 +184,9 @@ class _NavButtonState extends State<_NavButton> {
           child: AnimatedScale(
             scale: _pressed ? 0.92 : 1,
             duration: const Duration(milliseconds: 130),
-            curve: Curves.easeOutBack,
+            // 第 3 轮反馈「月转年回弹两下」：松开时的回弹（easeOutBack 会
+            // 冲过 1 再落回）去掉，改成不过冲的 easeOut。
+            curve: Curves.easeOut,
             child: AnimatedDefaultTextStyle(
               duration: const Duration(milliseconds: 170),
               // easeOut 收尾柔和：pill 是弹簧（ease-out 型收敛），文字

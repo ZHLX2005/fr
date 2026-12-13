@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  API 26+ 才启用 @font 资源（Nunito ExtraBold，与设置页左上角「fr」字标
+  同一款）。低版本回落到 values/styles.xml 里的同名样式（系统字体）。
+-->
+<resources>
+    <style name="CalendarWidgetBrand">
+        <item name="android:textSize">14sp</item>
+        <item name="android:textColor">@color/w_text_primary</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:fontFamily">@font/nunito_extrabold</item>
+    </style>
+
+    <style name="CalendarWidgetTitle">
+        <item name="android:textSize">20sp</item>
+        <item name="android:includeFontPadding">false</item>
+        <item name="android:fontFamily">@font/nunito_extrabold</item>
+    </style>
+</resources>

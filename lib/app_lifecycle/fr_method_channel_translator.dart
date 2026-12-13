@@ -14,6 +14,7 @@
 //   navigateToLab              → fr://lab
 //   navigateToClock            → fr://lab/demo/clock
 //   navigateToTimetable        → fr://timetable
+//   navigateToCalendar         → fr://lab/demo/calendar
 //   navigateToNotionImage      → fr://notion/image-host?autocapture=<bool>
 //   navigateToRecorder         → fr://lab/demo/recorder?autostart=<bool>
 //   navigateToClockWidgetToggle→ fr://clock/widget-toggle
@@ -33,6 +34,7 @@ class FrMethodChannelTranslator {
       'navigateToLab' => 'fr://lab',
       'navigateToClock' => 'fr://lab/demo/clock',
       'navigateToTimetable' => 'fr://timetable',
+      'navigateToCalendar' => 'fr://lab/demo/calendar',
       'navigateToNotionImage' =>
         'fr://notion/image-host?autocapture=${(call.arguments as bool?) ?? false}',
       'navigateToRecorder' =>

@@ -27,10 +27,14 @@ const List<int> kReminderIntervalOptions = <int>[1, 3, 5, 10, 15, 30];
 
 /// 新建 / 编辑日程抽屉（iOS 抽屉）：头部左 ✕ 关闭、右 ✓ 保存，正文都是设置卡，
 /// 保存按钮不再放在抽屉最下面。
+///
+/// [initialEnd]：草稿条流程下由时间轴给的默认结束时刻（草稿条可拖拽调
+/// 起止）；null 时新建沿用「开始 + 1 小时」。
 Future<CalendarTaskDraft?> showCalendarTaskSheet(
   BuildContext context, {
   required DateTime initialDate,
   TimeOfDay? initialTime,
+  DateTime? initialEnd,
   CalendarTask? initialTask,
 }) {
   return showIosSheet<CalendarTaskDraft>(
@@ -40,6 +44,7 @@ Future<CalendarTaskDraft?> showCalendarTaskSheet(
         sheetContext: sheetContext,
         initialDate: initialDate,
         initialTime: initialTime,
+        initialEnd: initialEnd,
         initialTask: initialTask,
       );
     },
@@ -55,12 +60,14 @@ class _TaskSheetForm extends StatefulWidget {
     required this.sheetContext,
     required this.initialDate,
     this.initialTime,
+    this.initialEnd,
     this.initialTask,
   });
 
   final BuildContext sheetContext;
   final DateTime initialDate;
   final TimeOfDay? initialTime;
+  final DateTime? initialEnd;
   final CalendarTask? initialTask;
 
   @override
@@ -78,6 +85,9 @@ class _TaskSheetFormState extends State<_TaskSheetForm> {
   late int? _reminderLead;
   late int _reminderCount;
   late int _reminderInterval;
+
+  /// 每年重复：提醒时间不带年，作为每年的重要日（生日 / 纪念日）提醒。
+  late bool _repeatsAnnually;
 
   /// 三段提醒配置的内联展开态（点了对应行才展开选项）。
   late bool _reminderExpanded;
@@ -108,6 +118,7 @@ class _TaskSheetFormState extends State<_TaskSheetForm> {
     _reminderLead = source?.reminderLeadMinutes;
     _reminderCount = source?.reminderCount ?? 1;
     _reminderInterval = source?.reminderIntervalMinutes ?? 10;
+    _repeatsAnnually = source?.repeatsAnnually ?? false;
     _reminderExpanded = false;
     _countExpanded = false;
     _intervalExpanded = false;
@@ -130,13 +141,30 @@ class _TaskSheetFormState extends State<_TaskSheetForm> {
       ? calendarDayStart(_date)
       : DateTime(_date.year, _date.month, _date.day, _time.hour, _time.minute);
 
-  /// 保存用的结束时刻：编辑保持原时长、新建默认 1 小时、全天为次日 0 点。
+  /// 保存用的结束时刻：编辑保持原时长、新建默认 1 小时（草稿条流程给
+  /// [widget.initialEnd]）、全天为次日 0 点。
   DateTime get _endDateTime {
     final start = _startDateTime;
     if (_allDay) return start.add(const Duration(days: 1));
     final source = widget.initialTask;
     if (source != null && source.end != null) {
       return _shiftEndPreserveDuration(source, start);
+    }
+    final initialEnd = widget.initialEnd;
+    if (initialEnd != null) {
+      var end = DateTime(
+        start.year,
+        start.month,
+        start.day,
+        initialEnd.hour,
+        initialEnd.minute,
+      );
+      // 草稿条的结束可能是次日 0 点（24:00）：落到当天 0 点不晚于开始时
+      // 就顺延一天。
+      if (!end.isAfter(start)) {
+        end = end.add(const Duration(days: 1));
+      }
+      return end;
     }
     return start.add(const Duration(hours: 1));
   }
@@ -188,6 +216,15 @@ class _TaskSheetFormState extends State<_TaskSheetForm> {
                     ),
                     _buildReminderRow(palette),
                     if (_reminderLead != null) ...[
+                      IosSettingsRow(
+                        icon: Icons.event_repeat,
+                        label: '每年重复',
+                        trailing: IosSwitch(
+                          value: _repeatsAnnually,
+                          onChanged: (value) =>
+                              setState(() => _repeatsAnnually = value),
+                        ),
+                      ),
                       _buildReminderSubRow(
                         label: '提醒次数',
                         value: '$_reminderCount 次',
@@ -465,6 +502,7 @@ class _TaskSheetFormState extends State<_TaskSheetForm> {
         reminderLeadMinutes: _reminderLead,
         reminderCount: _reminderCount,
         reminderIntervalMinutes: _reminderInterval,
+        repeatsAnnually: _repeatsAnnually,
       ),
     );
   }

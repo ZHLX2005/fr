@@ -173,6 +173,7 @@ class MainActivity : FlutterActivity() {
         widgetChannel = WidgetChannel(messenger).apply {
             onNavigateToLab = { navigateToLab() }
             onNavigateToTimetable = { navigateToTimetable() }
+            onNavigateToCalendar = { navigateToCalendar() }
             onNavigateToNotionImage = { autocapture ->
                 navigateToNotionImage(autocapture)
             }
@@ -365,6 +366,13 @@ class MainActivity : FlutterActivity() {
                 uriStr == "fr://timetable" || uri.path == "/timetable" -> {
                     widgetChannel.notifyNavigateToTimetable()
                 }
+                // 日历桌面小组件（今日日程 / 单任务）：fr://calendar 短别名 +
+                // lab 路由全名，startsWith 语义与上面各分支一致。
+                uriStr.startsWith("fr://calendar") ||
+                    uriStr.startsWith("fr://lab/demo/calendar") ||
+                    uri.path == "/lab/demo/calendar" -> {
+                    widgetChannel.notifyNavigateToCalendar()
+                }
                 uriStr == "fr://lab" || uri.path == "/lab" -> {
                     widgetChannel.notifyNavigateToLab()
                 }
@@ -404,6 +412,10 @@ class MainActivity : FlutterActivity() {
 
     private fun navigateToTimetable() {
         widgetChannel.notifyNavigateToTimetable()
+    }
+
+    private fun navigateToCalendar() {
+        widgetChannel.notifyNavigateToCalendar()
     }
 
     private fun navigateToNotionImage(autocapture: Boolean) {

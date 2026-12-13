@@ -12,6 +12,7 @@ import '../../storage/sqlite/sqlite.dart';
 import '../../ui/global/ios/main.dart';
 import '../../ui/global/nav/quick_nav_bottom_bar.dart';
 import '../../ui/global/notification/main.dart';
+import '../../../native/home_widget/calendar_widget_service.dart';
 import '../domain/calendar_date_utils.dart';
 import '../domain/calendar_lunar.dart';
 import '../domain/calendar_task.dart';
@@ -172,6 +173,9 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
     _collapsedFlag.value = collapse0 < 0.5;
     _collapse.addListener(_syncCollapsedFlag);
     WidgetsBinding.instance.addPostFrameCallback((_) => _bindStorage());
+    // 单任务桌面小组件的绑定补齐：钉选后没等到 reconcile 就退出应用时，
+    // 实例还挂在 pending 数据上，这里进页面即补绑定（见 CalendarWidgetService）。
+    unawaited(CalendarWidgetService.reconcileTaskWidgets());
   }
 
   void _syncCollapsedFlag() {
@@ -329,6 +333,9 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
             includeCompleted: _showCompleted,
           ),
       ]);
+      // 「今日日程」桌面小组件的数据源：不带完成过滤（widget 上以 ✓ 弱化
+      // 展示），与页面四组查询并行。
+      final todayFuture = repo.tasksOnDay(_today);
 
       final selected = await selectedFuture;
       final marked = await markedFuture;
@@ -342,6 +349,13 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
           agenda.add(MapEntry(_today.add(Duration(days: i - 1)), tasks));
         }
       }
+      // 今日小组件：成功与否不影响页面（服务内部 try/catch + debugPrint）。
+      unawaited(
+        todayFuture.then(
+          (todayTasks) =>
+              CalendarWidgetService.updateToday(_today, todayTasks),
+        ),
+      );
       if (!mounted || token != _loadToken) return;
       // morph 进行中：只把数据写进字段，不触发整页 rebuild。780ms 的
       // 容器变换里任何一次 setState 都会重铺被钉住的源面板（年页 12 卡
@@ -716,7 +730,9 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
       // 目标盖满再硬切」——周条/日面板/页头原地消失就是「不同步」。
       _morphKeepFade.value = _backFadeOpacity(t, expand: expand);
       if (!expand) {
-        // 网格汇聚与 expand 同形：起点变换 → 80% 过冲 → 恒等。
+        // 第 3 轮反馈「月转年回弹两下」：年网格汇聚原先与 expand 同形
+        // （起点变换 → 80% 过冲 → 恒等），过冲后还要再弹回来一次。这里
+        // 改成单调收敛：起点变换 → 恒等，全程不过冲。
         _yearGridXform.value = _morphMatrix(
           t,
           flipDx,
@@ -724,6 +740,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
           flipSx,
           flipSy,
           expand: true,
+          overshoot: false,
         );
         _yearStagger.value = t;
       }
@@ -745,10 +762,9 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
             final radius =
                 _kMorphRadiusMonth +
                 (_kMorphRadiusMini - _kMorphRadiusMonth) * (expand ? t : 1 - t);
-            // 边框向目标卡收敛：月卡有 1px 边、迷你卡没有。
-            final borderAlpha = expand
-                ? (t / 0.7).clamp(0.0, 1.0)
-                : 1 - (t / 0.7).clamp(0.0, 1.0);
+            // 第 3 轮反馈「删除月面板所有的边框线」：月卡与年迷你卡两端
+            // 都不描边，ghost 飞行体也不再带 1px 边（否则起飞/落位帧会
+            // 出现「边框凭空消失」的跳变）。
             return Positioned(
               left: finalOrigin.dx,
               top: finalOrigin.dy,
@@ -776,15 +792,10 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
                         decoration: BoxDecoration(
                           color: palette.surface,
                           borderRadius: BorderRadius.circular(radius),
-                          border: Border.all(
-                            color: palette.divider.withValues(
-                              alpha: borderAlpha,
-                            ),
-                          ),
                           // 反馈：月面板不要阴影。月卡已平贴（无投影），
                           // ghost 作为月卡的飞行体不再带同款投影，否则
                           // 溶解落位瞬间会凭空出现阴影消失的跳变。
-                          // 层次靠 1px 描边 + 不透明 surface 底拉开。
+                          // 层次靠不透明 surface 底与页面背景的差拉开。
                         ),
                         child: Stack(
                           children: [
@@ -833,7 +844,8 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
   /// 原型 morph 关键帧（分段缓动）：
   /// - expand（卡片→月历）：起点(dx,dy,sx,sy) → 80% 轻微过冲 → 恒等；
   /// - collapse（月历→卡片）：恒等 → 80% 落到卡片矩形 → 保持并淡出。
-  /// 年网格汇聚（月→年）与 expand 同形：起点变换 → 过冲 → 恒等。
+  /// 年网格汇聚（月→年）原先与 expand 同形；第 3 轮反馈「月转年回弹两下」
+  /// 后改为 [overshoot] = false 的单调收敛（起点变换 → 恒等，无过冲）。
   Matrix4 _morphMatrix(
     double t,
     double dx,
@@ -841,6 +853,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
     double sx,
     double sy, {
     required bool expand,
+    bool overshoot = true,
   }) {
     const ease = Cubic(0.33, 0.0, 0.18, 1);
     final over = [
@@ -850,7 +863,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
       1 + 0.05 * (1 - sy),
     ];
     final List<double> r;
-    if (expand) {
+    if (expand && overshoot) {
       r = t <= 0.8
           ? _mix4([dx, dy, sx, sy], over, ease.transform(t / 0.8))
           : _mix4(over, [
@@ -859,6 +872,8 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
               1,
               1,
             ], Curves.easeOut.transform((t - 0.8) / 0.2));
+    } else if (expand) {
+      r = _mix4([dx, dy, sx, sy], [0, 0, 1, 1], ease.transform(t));
     } else {
       r = t <= 0.8
           ? _mix4([0, 0, 1, 1], [dx, dy, sx, sy], ease.transform(t / 0.8))
@@ -1055,9 +1070,13 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
     return ((dayOfYear - day.weekday + 10) / 7).floor();
   }
 
-  /// 周/日时间轴空白处点按：以点中的时间点预填表单。
-  Future<void> _addTaskAt(DateTime start) =>
-      _createTask(start, initialTime: TimeOfDay.fromDateTime(start));
+  /// 周/日时间轴草稿条上的「+ 新建日程」：以草稿条当前的起止时刻预填表单。
+  /// 点空白本身只落草稿条（见 CalendarTimeline），不再直接进这里。
+  Future<void> _addTaskAt(DateTime start, DateTime end) => _createTask(
+    start,
+    initialTime: TimeOfDay.fromDateTime(start),
+    initialEnd: end,
+  );
 
   /// 日模块时间轴空白处长按：直接在那个时刻落一条 1 小时的日程块
   /// （不弹表单），建完点块即可改名/改时间。
@@ -1103,7 +1122,11 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
     }
   }
 
-  Future<void> _createTask(DateTime date, {TimeOfDay? initialTime}) async {
+  Future<void> _createTask(
+    DateTime date, {
+    TimeOfDay? initialTime,
+    DateTime? initialEnd,
+  }) async {
     if (_repo == null) {
       AppNotification.show(
         context,
@@ -1116,6 +1139,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
       context,
       initialDate: date,
       initialTime: initialTime,
+      initialEnd: initialEnd,
     );
     if (draft == null || !mounted) return;
     try {
@@ -1178,10 +1202,13 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
         clearReminderLeadMinutes: draft.reminderLeadMinutes == null,
         reminderCount: draft.reminderCount,
         reminderIntervalMinutes: draft.reminderIntervalMinutes,
+        repeatsAnnually: draft.repeatsAnnually,
       );
       await repo.update(updated);
       if (!mounted) return;
       await CalendarReminderScheduler.instance.syncTask(updated);
+      // 单任务桌面小组件同步最新标题 / 时刻 / 完成态。
+      unawaited(CalendarWidgetService.syncTask(updated));
       await _reload();
     } catch (error) {
       if (!mounted) return;
@@ -1225,13 +1252,14 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
     try {
       await repo.toggleCompleted(task);
       if (!mounted) return;
-      // 完成即撤提醒；撤销完成按原配置重排。
-      await CalendarReminderScheduler.instance.syncTask(
-        task.copyWith(
-          completedAt: task.completed ? null : DateTime.now(),
-          clearCompletedAt: task.completed,
-        ),
+      final toggled = task.copyWith(
+        completedAt: task.completed ? null : DateTime.now(),
+        clearCompletedAt: task.completed,
       );
+      // 完成即撤提醒；撤销完成按原配置重排。
+      await CalendarReminderScheduler.instance.syncTask(toggled);
+      // 单任务桌面小组件同步完成态。
+      unawaited(CalendarWidgetService.syncTask(toggled));
       await _reload();
     } catch (error) {
       if (!mounted) return;
@@ -1256,6 +1284,8 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
       await repo.delete(task.id);
       // 删除即撤掉已注册的系统提醒（撤销删除时会经编辑重新落提醒）。
       await CalendarReminderScheduler.instance.cancelTask(task.id);
+      // 单任务桌面小组件转空态（绑定保留，撤销删除后重排时恢复）。
+      unawaited(CalendarWidgetService.syncTask(null, taskId: task.id));
       await _reload();
       if (!mounted) return;
       // 删完给一条带「撤销」的通知：误删能救回来，不需要再做一次确认。
@@ -1356,43 +1386,84 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
           destructive: true,
           onTap: () => _deleteTask(task),
         ),
+        IosPopoverItem(
+          icon: Icons.add_to_home_screen_outlined,
+          label: '添加到桌面',
+          onTap: () =>
+              unawaited(CalendarWidgetService.pinTask(task)),
+        ),
       ],
     );
   }
 
-  /// 顶栏「⋯」弹出的悬浮卡片菜单：显示已完成 / 周一开头 / 回到今天。
-  /// 旧版这里是一张底部抽屉（calendar_settings_sheet.dart），已移除。
-  Future<void> _showSettings(BuildContext anchorContext) async {
-    await showIosPopover(
+  /// 顶栏「⋯」的日历设置：上滑弹窗，整张面板由全局件装配
+  /// （IosSheet 抽屉 + IosSettingsCard 分组卡 + IosSettingsRow 行 + IosSwitch
+  /// 开关），头部 ✕ / ✓ 圆钮不带投影（[IosSheet.buttonShadow] = false）。
+  ///
+  /// 旧版这里是贴锚点的悬浮卡片菜单（showIosPopover）；第 3 轮反馈
+  /// 「设置上滑弹窗面板没有使用全局的组件，而且按钮不要阴影」。
+  Future<void> _showSettings() async {
+    await showIosSheet<void>(
       context: context,
-      anchorContext: anchorContext,
-      items: [
-        IosPopoverItem(
-          icon: Icons.check_circle_outline,
-          label: '显示已完成',
-          switchValue: _showCompleted,
-          onSwitchChanged: (value) {
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (context, setSheetState) {
+          // 开关行整行可点（与旧悬浮菜单一致）：点行 = 拨开关，写库 + 刷新。
+          void setShowCompleted(bool value) {
+            setSheetState(() => _showCompleted = value);
             setState(() => _showCompleted = value);
             unawaited(_persist(_showCompletedKey, value.toString()));
             unawaited(_reload());
-          },
-        ),
-        IosPopoverItem(
-          icon: Icons.today_outlined,
-          label: '周一作为一周开始',
-          switchValue: _mondayFirst,
-          onSwitchChanged: (value) {
+          }
+
+          void setMondayFirst(bool value) {
+            setSheetState(() => _mondayFirst = value);
             setState(() => _mondayFirst = value);
             unawaited(_persist(_mondayFirstKey, value.toString()));
             unawaited(_reload());
-          },
-        ),
-        IosPopoverItem(
-          icon: Icons.my_location_outlined,
-          label: '回到今天',
-          onTap: _goToday,
-        ),
-      ],
+          }
+
+          return IosSheet(
+            title: '日历设置',
+            fillHeight: false,
+            buttonShadow: false,
+            confirmTooltip: '完成',
+            onConfirm: () => Navigator.of(sheetContext).pop(),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+              child: IosSettingsCard(
+                children: [
+                  IosSettingsRow(
+                    icon: Icons.check_circle_outline,
+                    label: '显示已完成',
+                    onTap: () => setShowCompleted(!_showCompleted),
+                    trailing: IosSwitch(
+                      value: _showCompleted,
+                      onChanged: setShowCompleted,
+                    ),
+                  ),
+                  IosSettingsRow(
+                    icon: Icons.today_outlined,
+                    label: '周一作为一周开始',
+                    onTap: () => setMondayFirst(!_mondayFirst),
+                    trailing: IosSwitch(
+                      value: _mondayFirst,
+                      onChanged: setMondayFirst,
+                    ),
+                  ),
+                  IosSettingsRow(
+                    icon: Icons.my_location_outlined,
+                    label: '回到今天',
+                    onTap: () {
+                      Navigator.of(sheetContext).pop();
+                      _goToday();
+                    },
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
     );
   }
 
@@ -1918,14 +1989,12 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
           onTap: _goToday,
         ),
         // Builder 取到按钮自己的 context：弹出菜单要贴这个按钮定位。
-        Builder(
-          builder: (buttonContext) => CalendarPaneAction(
-            key: const ValueKey('calendar.topbar.more'),
-            icon: Icons.more_horiz,
-            palette: palette,
-            tooltip: '日历菜单',
-            onTap: () => _showSettings(buttonContext),
-          ),
+        CalendarPaneAction(
+          key: const ValueKey('calendar.topbar.more'),
+          icon: Icons.more_horiz,
+          palette: palette,
+          tooltip: '日历菜单',
+          onTap: _showSettings,
         ),
       ],
     );

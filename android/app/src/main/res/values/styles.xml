@@ -62,4 +62,47 @@
         <item name="android:autoSizeMaxTextSize">11sp</item>
         <item name="android:autoSizeStepGranularity">1sp</item>
     </style>
+
+    <!--
+        日历族桌面小组件（calendar_widget / task_widget）样式
+         ─────────────────
+        - 品牌字体（设置页左上角「fr」字标的 Nunito ExtraBold）只在 API 26+
+          生效：@font 资源在低版本无法 inflate，会直接崩 widget 渲染。
+          两档样式同名：values 这份不带 fontFamily（回退系统字体），
+          values-v26 覆盖为 @font/nunito_extrabold。
+        - 中文字形 Nunito 没有，TextView 会自动回退系统字体——与 app 内
+          「标题混排数字 + 中文」的观感一致。
+    -->
+    <style name="CalendarWidgetBrand">
+        <item name="android:textSize">14sp</item>
+        <item name="android:textColor">@color/w_text_primary</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+    </style>
+
+    <style name="CalendarWidgetTitle">
+        <item name="android:textSize">20sp</item>
+        <item name="android:includeFontPadding">false</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+    </style>
+
+    <style name="CalendarWidgetTime">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:minWidth">44dp</item>
+        <item name="android:textSize">10sp</item>
+        <item name="android:textColor">@color/w_text_tertiary</item>
+        <item name="android:maxLines">1</item>
+    </style>
+
+    <style name="CalendarWidgetTaskTitle">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:layout_marginLeft">8dp</item>
+        <item name="android:textSize">12sp</item>
+        <item name="android:textColor">@color/w_text_primary</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:ellipsize">end</item>
+    </style>
 </resources>

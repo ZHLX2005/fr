@@ -24,6 +24,10 @@ class WidgetChannel(messenger: BinaryMessenger) {
                     onNavigateToTimetable?.invoke()
                     result.success(null)
                 }
+                "navigateToCalendar" -> {
+                    onNavigateToCalendar?.invoke()
+                    result.success(null)
+                }
                 "navigateToNotionImage" -> {
                     val autocapture = call.argument<Boolean>("autocapture") ?: false
                     onNavigateToNotionImage?.invoke(autocapture)
@@ -47,6 +51,9 @@ class WidgetChannel(messenger: BinaryMessenger) {
     var onNavigateToClock: (() -> Unit)? = null
     var onNavigateToTimetable: (() -> Unit)? = null
 
+    /// 日历桌面小组件（今日日程 / 单任务）点击跳转回调。
+    var onNavigateToCalendar: (() -> Unit)? = null
+
     /// Notion 图床页面跳转回调，[autocapture] = true 表示从桌面 widget 进入，
     /// 期望自动触发拍照。
     var onNavigateToNotionImage: ((Boolean) -> Unit)? = null
@@ -68,6 +75,10 @@ class WidgetChannel(messenger: BinaryMessenger) {
 
     fun notifyNavigateToTimetable() {
         channel.invokeMethod("navigateToTimetable", null)
+    }
+
+    fun notifyNavigateToCalendar() {
+        channel.invokeMethod("navigateToCalendar", null)
     }
 
     fun notifyNavigateToNotionImage(autocapture: Boolean) {

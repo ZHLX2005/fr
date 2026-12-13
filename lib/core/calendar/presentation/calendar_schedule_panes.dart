@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/gestures.dart' show kLongPressTimeout, kTouchSlop;
 import 'package:flutter/material.dart';
 
@@ -382,7 +383,11 @@ class CalendarAllDayChips extends StatelessWidget {
 }
 
 /// 时间轴：06:00–24:00 行网格 + 绝对定位事件块（周 = 7 列 / 日 = 1 列）。
-class CalendarTimeline extends StatelessWidget {
+///
+/// 第 3 轮反馈：点空白**不立刻弹新建面板**，先在点中的时刻落一条实心的
+/// 「+ 新建日程」草稿条（上下边缘的实心圆点可拖拽调起止）；点草稿条才回调
+/// [onCreateAt] 打开新建面板。
+class CalendarTimeline extends StatefulWidget {
   const CalendarTimeline({
     super.key,
     required this.days,
@@ -412,8 +417,9 @@ class CalendarTimeline extends StatelessWidget {
   /// 勾完成只由日程/日面板的勾选圆点承担）。
   final ValueChanged<CalendarTask>? onEdit;
 
-  /// 点按空白：返回四舍五入到 30 分钟的起始时刻。
-  final ValueChanged<DateTime>? onCreateAt;
+  /// 点草稿条（「+ 新建日程」）：以草稿条当前的起止时刻预填新建表单。
+  /// 点空白本身只落草稿条，不再直接回调这里。
+  final void Function(DateTime start, DateTime end)? onCreateAt;
 
   /// 长按空白：返回同一个换算后的起始时刻，调用方直接落一条日程块
   /// （不弹表单）。null = 不启用长按新建（周页保持只有点按）。
@@ -459,243 +465,7 @@ class CalendarTimeline extends StatelessWidget {
   static const double _moreBadgeHeight = 13;
 
   @override
-  Widget build(BuildContext context) {
-    final cols = days.length;
-    return SingleChildScrollView(
-      // 顶部留 6px：首行 06:00 标签做了 -6px 上移（对齐网格线），没有这段
-      // 余量时它会被滚动视口从中间裁断，看起来像乱码「U6:UU」。
-      padding: const EdgeInsets.only(top: 6, bottom: 132),
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final contentWidth = math.max(
-            1.0,
-            constraints.maxWidth - _labelWidth,
-          );
-          // 一列最多并排画几条：多列（周视图）优先前三条，窄屏退到前二条；
-          // 少画的那几条以「+N」提示，绝不越到邻日那一列上去。
-          final dense = cols > 1;
-          // days 为空（数据还没加载出来）时 cols = 0，列宽无意义——
-          // 不做除法，直接不画任何块。
-          final maxLanes = cols == 0
-              ? 1
-              : _maxLanesForColumn(contentWidth / cols, dense: dense);
-          final colWidth = cols == 0 ? 0.0 : contentWidth / cols;
-          final events = <Widget>[];
-          // 「+N」角标单独收一份，最后再叠上去：它要压在任何块之上，
-          // 否则会被后画的块盖掉。
-          final badges = <Widget>[];
-          for (var c = 0; c < cols; c++) {
-            // 泳道分栏：同列时间重叠的事件并排铺开，而不是叠画互相盖住。
-            // 按「簇」处理：簇 = 时间上互相重叠的一组事件，簇内才有泳道竞争。
-            final clusters = layoutTimelineClusters(
-              days[c],
-              maxLanes: maxLanes,
-            );
-            // 该列对应的自然日（跨天任务只画落在本列的那一段）。
-            final dayStart = c < dayDates.length ? dayDates[c] : null;
-            final colDay = dayStart ?? calendarDateOnly(DateTime.now());
-
-            /// 事件在本列可见的纵向区间（null = 落在 06:00–24:00 之外，不画）。
-            ///
-            /// 跨天任务会在多列里各出现一次：每列只画与本列日期的交集，
-            /// 否则 top 可能是负几百像素（块体整块跑到网格上方）。
-            (double, double)? visibleSpan(CalendarTask task) {
-              final end = task.end ?? task.start.add(const Duration(hours: 1));
-              final visibleStart = task.start.isBefore(colDay)
-                  ? colDay
-                  : task.start;
-              final nextDay = colDay.add(const Duration(days: 1));
-              final visibleEnd = end.isAfter(nextDay) ? nextDay : end;
-              // 用「距本列 0 点多少分钟」换算：直接取 hour 会把次日 00:00
-              // 当成当天 00:00（= 网格顶上方 6 小时），中段整天的事件会被
-              // 误判成 bottom <= top 而整条丢弃。
-              final topMinutes =
-                  visibleStart.difference(colDay).inMinutes -
-                  _startHour.toInt() * 60;
-              final bottomMinutes =
-                  visibleEnd.difference(colDay).inMinutes -
-                  _startHour.toInt() * 60;
-              if (bottomMinutes <= 0 || topMinutes >= _hours * 60) return null;
-              final top = math.max(0, topMinutes) / 60 * _rowHeight;
-              final bottom =
-                  math.min(_hours * 60, bottomMinutes) / 60 * _rowHeight;
-              if (bottom <= top) return null;
-              return (top, bottom);
-            }
-
-            for (final cluster in clusters) {
-              final laneCount = cluster.laneCount;
-              // 被削减、且落在本列可见时间范围内的事件数——只有这些才值得
-              // 用「+N」告诉用户（时间轴上看不见的那条提示了也没意义）。
-              var hiddenVisible = 0;
-              for (final task in cluster.dropped) {
-                if (visibleSpan(task) != null) hiddenVisible++;
-              }
-              // 列内按「泳道数」均分，再扣泳道间 2px 缝——各块宽度之和
-              // 正好 = 列宽 - 两侧留白，块体一定落在本列内。
-              final width = math.max(
-                0.0,
-                (colWidth - 6 - (laneCount - 1) * _laneGap) / laneCount,
-              );
-              var clusterTop = double.infinity;
-              var clusterBottom = double.negativeInfinity;
-              for (final layout in cluster.lanes) {
-                final task = layout.task;
-                final span = visibleSpan(task);
-                if (span == null) continue;
-                final (top, bottom) = span;
-                final height = math.max(26.0, bottom - top - 2);
-                final left =
-                    _labelWidth +
-                    c * colWidth +
-                    3 +
-                    layout.lane * (width + _laneGap);
-                events.add(
-                  _TimelineEvent(
-                    // 跨天任务在 7 列里各有一块：key 必须带列号，
-                    // 只用 task.id 会在 Stack 里撞 key（debug 直接断言失败）。
-                    key: ValueKey('${task.id}:$c'),
-                    task: task,
-                    left: left,
-                    width: width,
-                    top: top,
-                    height: height,
-                    dense: dense,
-                    palette: palette,
-                    color: calendarTaskColor(task.colorValue, task.id),
-                    onTap: () {
-                      final edit = onEdit;
-                      if (edit != null) {
-                        edit(task);
-                      } else {
-                        onToggle(task);
-                      }
-                    },
-                    onResize: onResize,
-                    onLongPressMenu: onTaskMenu,
-                  ),
-                );
-                clusterTop = math.min(clusterTop, top);
-                clusterBottom = math.max(clusterBottom, top + height);
-              }
-              // 有事件被削减：在簇的下方挂一个「+N」角标，让用户知道这一格
-              // 还压着别的日程。角标落在块体**下方**（不压块体）：压在上方会
-              // 盖住标题，压在块内会盖住下边缘的拖拽圆点。
-              if (hiddenVisible > 0 && clusterTop.isFinite) {
-                badges.add(
-                  Positioned(
-                    left:
-                        _labelWidth + (c + 1) * colWidth - 3 - _moreBadgeWidth,
-                    top: clusterBottom,
-                    width: _moreBadgeWidth,
-                    height: _moreBadgeHeight,
-                    child: IgnorePointer(
-                      child: _TimelineMoreBadge(
-                        hidden: hiddenVisible,
-                        palette: palette,
-                      ),
-                    ),
-                  ),
-                );
-              }
-            }
-          }
-          final nowLine = _nowLineOrNull();
-          if (nowLine != null) events.add(nowLine);
-          events.addAll(badges);
-
-          final createAt = onCreateAt;
-          final longPressCreateAt = onLongPressCreateAt;
-          // 空白处点按 / 长按的换算只有一处：两者都要「列号 → 日期 + 30 分钟
-          // 取整的起始时刻」，分两套实现迟早会对不齐。
-          DateTime? startAt(Offset localPosition) {
-            final dx = localPosition.dx - _labelWidth;
-            if (dx < 0) return null;
-            final col = (dx / colWidth).floor().clamp(0, cols - 1);
-            if (dayDates.length != cols) return null;
-            final date = dayDates[col];
-            final rawMinutes =
-                _startHour * 60 + localPosition.dy / _rowHeight * 60;
-            final minutes = ((rawMinutes / 30).round() * 30)
-                .clamp(
-                  _startHour.toInt() * 60,
-                  (_startHour.toInt() + _hours) * 60 - 30,
-                )
-                .toInt();
-            return DateTime(
-              date.year,
-              date.month,
-              date.day,
-            ).add(Duration(minutes: minutes));
-          }
-
-          return SizedBox(
-            height: _hours * _rowHeight,
-            child: Stack(
-              children: [
-                GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTapUp: createAt == null
-                      ? null
-                      : (d) {
-                          final start = startAt(d.localPosition);
-                          if (start != null) createAt(start);
-                        },
-                  // 长按空白 = 直接在那个时刻落一条日程块。用 onLongPressStart
-                  // 而不是 onLongPress：后者拿不到触点位置，换算不出时刻。
-                  onLongPressStart: longPressCreateAt == null
-                      ? null
-                      : (d) {
-                          final start = startAt(d.localPosition);
-                          if (start != null) longPressCreateAt(start);
-                        },
-                  child: RepaintBoundary(
-                    // 18 行时刻网格是静态的：单独成层后滚动/拖拽事件块
-                    // 不必每帧重录它。
-                    child: Column(
-                      children: [
-                        for (var h = 0; h < _hours; h++)
-                          Container(
-                            height: _rowHeight,
-                            decoration: BoxDecoration(
-                              border: h == 0
-                                  ? null
-                                  : Border(
-                                      top: BorderSide(
-                                        color: palette.divider,
-                                        width: 0.6,
-                                      ),
-                                    ),
-                            ),
-                            child: Align(
-                              alignment: Alignment.topLeft,
-                              child: SizedBox(
-                                width: _labelWidth,
-                                child: Transform.translate(
-                                  offset: const Offset(0, -6),
-                                  child: Text(
-                                    '${(_startHour.toInt() + h).toString().padLeft(2, '0')}:00',
-                                    style: TextStyle(
-                                      fontSize: 10,
-                                      color: palette.textSecondary,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                ),
-                ...events,
-              ],
-            ),
-          );
-        },
-      ),
-    );
-  }
+  State<CalendarTimeline> createState() => _CalendarTimelineState();
 
   /// 泳道分栏（Google Calendar 同款口径）：
   /// 1. 按开始时间排序，切成互不重叠的「簇」（新事件开始 ≥ 簇内最晚结束 → 开新簇）；
@@ -792,12 +562,353 @@ class CalendarTimeline extends StatelessWidget {
     if (byWidth < 1) return 1;
     return dense ? math.min(_maxDenseLanes, byWidth) : byWidth;
   }
+}
+
+class _CalendarTimelineState extends State<CalendarTimeline> {
+  /// 草稿条：点空白后落下的「+ 新建日程」条（null = 没有）。
+  _TimelineDraft? _draft;
+
+  @override
+  void didUpdateWidget(covariant CalendarTimeline oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // 数据或日期换了（切日 / 刷新）：旧草稿条所在的列与时刻已失效，清掉。
+    if (!identical(oldWidget.days, widget.days) ||
+        !listEquals(oldWidget.dayDates, widget.dayDates)) {
+      _draft = null;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cols = widget.days.length;
+    return SingleChildScrollView(
+      // 顶部留 6px：首行 06:00 标签做了 -6px 上移（对齐网格线），没有这段
+      // 余量时它会被滚动视口从中间裁断，看起来像乱码「U6:UU」。
+      padding: const EdgeInsets.only(top: 6, bottom: 132),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final contentWidth = math.max(
+            1.0,
+            constraints.maxWidth - CalendarTimeline._labelWidth,
+          );
+          // 一列最多并排画几条：多列（周视图）优先前三条，窄屏退到前二条；
+          // 少画的那几条以「+N」提示，绝不越到邻日那一列上去。
+          final dense = cols > 1;
+          // days 为空（数据还没加载出来）时 cols = 0，列宽无意义——
+          // 不做除法，直接不画任何块。
+          final maxLanes = cols == 0
+              ? 1
+              : CalendarTimeline._maxLanesForColumn(
+                  contentWidth / cols,
+                  dense: dense,
+                );
+          final colWidth = cols == 0 ? 0.0 : contentWidth / cols;
+          final events = <Widget>[];
+          // 「+N」角标单独收一份，最后再叠上去：它要压在任何块之上，
+          // 否则会被后画的块盖掉。
+          final badges = <Widget>[];
+          for (var c = 0; c < cols; c++) {
+            // 泳道分栏：同列时间重叠的事件并排铺开，而不是叠画互相盖住。
+            // 按「簇」处理：簇 = 时间上互相重叠的一组事件，簇内才有泳道竞争。
+            final clusters = CalendarTimeline.layoutTimelineClusters(
+              widget.days[c],
+              maxLanes: maxLanes,
+            );
+            // 该列对应的自然日（跨天任务只画落在本列的那一段）。
+            final dayStart = c < widget.dayDates.length
+                ? widget.dayDates[c]
+                : null;
+            final colDay = dayStart ?? calendarDateOnly(DateTime.now());
+
+            /// 事件在本列可见的纵向区间（null = 落在 06:00–24:00 之外，不画）。
+            ///
+            /// 跨天任务会在多列里各出现一次：每列只画与本列日期的交集，
+            /// 否则 top 可能是负几百像素（块体整块跑到网格上方）。
+            (double, double)? visibleSpan(CalendarTask task) {
+              final end = task.end ?? task.start.add(const Duration(hours: 1));
+              final visibleStart = task.start.isBefore(colDay)
+                  ? colDay
+                  : task.start;
+              final nextDay = colDay.add(const Duration(days: 1));
+              final visibleEnd = end.isAfter(nextDay) ? nextDay : end;
+              // 用「距本列 0 点多少分钟」换算：直接取 hour 会把次日 00:00
+              // 当成当天 00:00（= 网格顶上方 6 小时），中段整天的事件会被
+              // 误判成 bottom <= top 而整条丢弃。
+              final topMinutes =
+                  visibleStart.difference(colDay).inMinutes -
+                  CalendarTimeline._startHour.toInt() * 60;
+              final bottomMinutes =
+                  visibleEnd.difference(colDay).inMinutes -
+                  CalendarTimeline._startHour.toInt() * 60;
+              if (bottomMinutes <= 0 ||
+                  topMinutes >= CalendarTimeline._hours * 60) {
+                return null;
+              }
+              final top =
+                  math.max(0, topMinutes) /
+                  60 *
+                  CalendarTimeline._rowHeight;
+              final bottom =
+                  math.min(CalendarTimeline._hours * 60, bottomMinutes) /
+                  60 *
+                  CalendarTimeline._rowHeight;
+              if (bottom <= top) return null;
+              return (top, bottom);
+            }
+
+            for (final cluster in clusters) {
+              final laneCount = cluster.laneCount;
+              // 被削减、且落在本列可见时间范围内的事件数——只有这些才值得
+              // 用「+N」告诉用户（时间轴上看不见的那条提示了也没意义）。
+              var hiddenVisible = 0;
+              for (final task in cluster.dropped) {
+                if (visibleSpan(task) != null) hiddenVisible++;
+              }
+              // 列内按「泳道数」均分，再扣泳道间 2px 缝——各块宽度之和
+              // 正好 = 列宽 - 两侧留白，块体一定落在本列内。
+              final width = math.max(
+                0.0,
+                (colWidth - 6 - (laneCount - 1) * CalendarTimeline._laneGap) /
+                    laneCount,
+              );
+              var clusterTop = double.infinity;
+              var clusterBottom = double.negativeInfinity;
+              for (final layout in cluster.lanes) {
+                final task = layout.task;
+                final span = visibleSpan(task);
+                if (span == null) continue;
+                final (top, bottom) = span;
+                final height = math.max(26.0, bottom - top - 2);
+                final left =
+                    CalendarTimeline._labelWidth +
+                    c * colWidth +
+                    3 +
+                    layout.lane * (width + CalendarTimeline._laneGap);
+                events.add(
+                  _TimelineEvent(
+                    // 跨天任务在 7 列里各有一块：key 必须带列号，
+                    // 只用 task.id 会在 Stack 里撞 key（debug 直接断言失败）。
+                    key: ValueKey('${task.id}:$c'),
+                    task: task,
+                    left: left,
+                    width: width,
+                    top: top,
+                    height: height,
+                    dense: dense,
+                    palette: widget.palette,
+                    color: calendarTaskColor(task.colorValue, task.id),
+                    onTap: () {
+                      final edit = widget.onEdit;
+                      if (edit != null) {
+                        edit(task);
+                      } else {
+                        widget.onToggle(task);
+                      }
+                    },
+                    onResize: widget.onResize,
+                    onLongPressMenu: widget.onTaskMenu,
+                  ),
+                );
+                clusterTop = math.min(clusterTop, top);
+                clusterBottom = math.max(clusterBottom, top + height);
+              }
+              // 有事件被削减：在簇的下方挂一个「+N」角标，让用户知道这一格
+              // 还压着别的日程。角标落在块体**下方**（不压块体）：压在上方会
+              // 盖住标题，压在块内会盖住下边缘的拖拽圆点。
+              if (hiddenVisible > 0 && clusterTop.isFinite) {
+                badges.add(
+                  Positioned(
+                    left:
+                        CalendarTimeline._labelWidth +
+                        (c + 1) * colWidth -
+                        3 -
+                        CalendarTimeline._moreBadgeWidth,
+                    top: clusterBottom,
+                    width: CalendarTimeline._moreBadgeWidth,
+                    height: CalendarTimeline._moreBadgeHeight,
+                    child: IgnorePointer(
+                      child: _TimelineMoreBadge(
+                        hidden: hiddenVisible,
+                        palette: widget.palette,
+                      ),
+                    ),
+                  ),
+                );
+              }
+            }
+          }
+          final nowLine = _nowLineOrNull();
+          if (nowLine != null) events.add(nowLine);
+          events.addAll(badges);
+
+          final createAt = widget.onCreateAt;
+          final longPressCreateAt = widget.onLongPressCreateAt;
+          // 空白处点按 / 长按的换算只有一处：两者都要「列号 → 日期 + 30 分钟
+          // 取整的起始时刻」，分两套实现迟早会对不齐。
+          DateTime? startAt(Offset localPosition) {
+            final dx = localPosition.dx - CalendarTimeline._labelWidth;
+            if (dx < 0) return null;
+            final col = (dx / colWidth).floor().clamp(0, cols - 1);
+            if (widget.dayDates.length != cols) return null;
+            final date = widget.dayDates[col];
+            final rawMinutes =
+                CalendarTimeline._startHour * 60 +
+                localPosition.dy / CalendarTimeline._rowHeight * 60;
+            final minutes = ((rawMinutes / 30).round() * 30)
+                .clamp(
+                  CalendarTimeline._startHour.toInt() * 60,
+                  (CalendarTimeline._startHour.toInt() +
+                          CalendarTimeline._hours) *
+                      60 -
+                      30,
+                )
+                .toInt();
+            return DateTime(
+              date.year,
+              date.month,
+              date.day,
+            ).add(Duration(minutes: minutes));
+          }
+
+          // 草稿条：点空白先落条，点条上的「+ 新建日程」才回调 onCreateAt。
+          final draft = _draft;
+          if (draft != null && createAt != null && cols > 0) {
+            final col = widget.dayDates.indexWhere(
+              (d) =>
+                  d.year == draft.start.year &&
+                  d.month == draft.start.month &&
+                  d.day == draft.start.day,
+            );
+            if (col >= 0) {
+              final day = widget.dayDates[col];
+              final startMinutes =
+                  draft.start.difference(day).inMinutes -
+                  CalendarTimeline._startHour.toInt() * 60;
+              final endMinutes =
+                  draft.end.difference(day).inMinutes -
+                  CalendarTimeline._startHour.toInt() * 60;
+              events.add(
+                _TimelineDraftBar(
+                  key: const ValueKey('timeline-draft'),
+                  day: day,
+                  left: CalendarTimeline._labelWidth + col * colWidth + 3,
+                  width: math.max(0.0, colWidth - 6),
+                  top: startMinutes / 60 * CalendarTimeline._rowHeight,
+                  height:
+                      (endMinutes - startMinutes) /
+                      60 *
+                      CalendarTimeline._rowHeight,
+                  palette: widget.palette,
+                  onCreate: () {
+                    final current = _draft;
+                    if (current == null) return;
+                    setState(() => _draft = null);
+                    createAt(current.start, current.end);
+                  },
+                  onResize: (start, end) => setState(
+                    () => _draft = _TimelineDraft(start: start, end: end),
+                  ),
+                ),
+              );
+            }
+          }
+
+          return SizedBox(
+            height: CalendarTimeline._hours * CalendarTimeline._rowHeight,
+            child: Stack(
+              children: [
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTapUp: createAt == null
+                      ? null
+                      : (d) {
+                          final start = startAt(d.localPosition);
+                          if (start == null) return;
+                          // 点空白只落草稿条（默认 1 小时，贴到网格底为止），
+                          // 不立刻弹新建面板。
+                          final gridEnd = DateTime(
+                            start.year,
+                            start.month,
+                            start.day,
+                          ).add(
+                            Duration(
+                              minutes:
+                                  (CalendarTimeline._startHour.toInt() +
+                                      CalendarTimeline._hours) *
+                                  60,
+                            ),
+                          );
+                          final end = start.add(const Duration(hours: 1));
+                          setState(
+                            () => _draft = _TimelineDraft(
+                              start: start,
+                              end: end.isAfter(gridEnd) ? gridEnd : end,
+                            ),
+                          );
+                        },
+                  // 长按空白 = 直接在那个时刻落一条日程块。用 onLongPressStart
+                  // 而不是 onLongPress：后者拿不到触点位置，换算不出时刻。
+                  onLongPressStart: longPressCreateAt == null
+                      ? null
+                      : (d) {
+                          final start = startAt(d.localPosition);
+                          if (start != null) longPressCreateAt(start);
+                        },
+                  child: RepaintBoundary(
+                    // 18 行时刻网格是静态的：单独成层后滚动/拖拽事件块
+                    // 不必每帧重录它。
+                    child: Column(
+                      children: [
+                        for (var h = 0; h < CalendarTimeline._hours; h++)
+                          Container(
+                            height: CalendarTimeline._rowHeight,
+                            decoration: BoxDecoration(
+                              border: h == 0
+                                  ? null
+                                  : Border(
+                                      top: BorderSide(
+                                        color: widget.palette.divider,
+                                        width: 0.6,
+                                      ),
+                                    ),
+                            ),
+                            child: Align(
+                              alignment: Alignment.topLeft,
+                              child: SizedBox(
+                                width: CalendarTimeline._labelWidth,
+                                child: Transform.translate(
+                                  offset: const Offset(0, -6),
+                                  child: Text(
+                                    '${(CalendarTimeline._startHour.toInt() + h).toString().padLeft(2, '0')}:00',
+                                    style: TextStyle(
+                                      fontSize: 10,
+                                      color: widget.palette.textSecondary,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+                ...events,
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
 
   Widget? _nowLineOrNull() {
-    if (!showNowLine) return null;
+    if (!widget.showNowLine) return null;
     final now = DateTime.now();
     final top =
-        (now.hour - _startHour) * _rowHeight + now.minute / 60 * _rowHeight;
+        (now.hour - CalendarTimeline._startHour) *
+            CalendarTimeline._rowHeight +
+        now.minute / 60 * CalendarTimeline._rowHeight;
     if (top < 0) return null;
     return Positioned(
       left: 0,
@@ -808,14 +919,14 @@ class CalendarTimeline extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             // 原型 .tl-now：1.5px 柿朱横线 + 左端 8px 圆点（原 height:0 不画线）。
-            Container(height: 1.5, color: palette.danger),
+            Container(height: 1.5, color: widget.palette.danger),
             Transform.translate(
               offset: const Offset(34, -4),
               child: Container(
                 width: 8,
                 height: 8,
                 decoration: BoxDecoration(
-                  color: palette.danger,
+                  color: widget.palette.danger,
                   shape: BoxShape.circle,
                 ),
               ),
@@ -1186,14 +1297,14 @@ class _TimelineEventState extends State<_TimelineEvent> {
             left: 0,
             right: 0,
             height: zoneH,
-            child: Center(child: _handle(true, height >= 30)),
+            child: _handle(true, height >= 30, zoneH),
           ),
           Positioned(
             bottom: 0,
             left: 0,
             right: 0,
             height: zoneH,
-            child: Center(child: _handle(false, height >= 30)),
+            child: _handle(false, height >= 30, zoneH),
           ),
         ],
       ],
@@ -1232,7 +1343,10 @@ class _TimelineEventState extends State<_TimelineEvent> {
         '${(clamped % 60).toString().padLeft(2, '0')}';
   }
 
-  Widget _handle(bool topEdge, bool showDot) {
+  Widget _handle(bool topEdge, bool showDot, double zoneH) {
+    // 圆点骑在块体边缘上：第 3 轮反馈「上下 border 不要圆圈」+ 参考图
+    // （实心条 + 骑在条两端的实心圆点）。热区仍在块内（Positioned 超出
+    // 父盒的部分不参与命中测试），圆点只是画出去一半。
     return GestureDetector(
       key: ValueKey(
         'timeline-resize-${topEdge ? 'start' : 'end'}-${widget.task.id}',
@@ -1246,13 +1360,15 @@ class _TimelineEventState extends State<_TimelineEvent> {
         // 短事件不画圆点（会压住标题），整条边缘就是拖拽热区。
         child: showDot
             ? Center(
-                child: Container(
-                  width: 9,
-                  height: 9,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: widget.palette.overlay,
-                    border: Border.all(color: widget.color, width: 1.5),
+                child: Transform.translate(
+                  offset: Offset(0, topEdge ? -zoneH / 2 : zoneH / 2),
+                  child: Container(
+                    width: 9,
+                    height: 9,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: widget.color,
+                    ),
                   ),
                 ),
               )
@@ -1260,6 +1376,277 @@ class _TimelineEventState extends State<_TimelineEvent> {
       ),
     );
   }
+}
+
+/// 草稿条的数据：起止时刻（点击空白换算 + 拖拽圆点调整后的最终值）。
+class _TimelineDraft {
+  const _TimelineDraft({required this.start, required this.end});
+
+  final DateTime start;
+  final DateTime end;
+}
+
+/// 「+ 新建日程」草稿条（参考图的实心条形）：点空白后先落下这一条，
+/// 点它才打开新建面板。上下边缘的实心圆点可拖拽调起止（15 分钟吸附），
+/// 调整结果经 [onResize] 回给时间轴更新 [_TimelineDraft]。
+class _TimelineDraftBar extends StatefulWidget {
+  const _TimelineDraftBar({
+    super.key,
+    required this.day,
+    required this.left,
+    required this.width,
+    required this.top,
+    required this.height,
+    required this.palette,
+    required this.onCreate,
+    required this.onResize,
+  });
+
+  /// 本条所在列的自然日（拖拽边缘换算回时刻用）。
+  final DateTime day;
+  final double left;
+  final double width;
+  final double top;
+  final double height;
+  final CalendarPalette palette;
+  final VoidCallback onCreate;
+  final void Function(DateTime start, DateTime end) onResize;
+
+  @override
+  State<_TimelineDraftBar> createState() => _TimelineDraftBarState();
+}
+
+class _TimelineDraftBarState extends State<_TimelineDraftBar> {
+  static const int _snapMinutes = 15;
+  static const double _minHeight = 26;
+  static const double _handleZone = 14;
+  static const double _edgeGap = 2.0;
+
+  double _adjustTop = 0;
+  double _adjustBottom = 0;
+  bool _dragging = false;
+  bool? _dragTopEdge;
+
+  @override
+  void didUpdateWidget(covariant _TimelineDraftBar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.top != widget.top || oldWidget.height != widget.height) {
+      _adjustTop = 0;
+      _adjustBottom = 0;
+    }
+  }
+
+  double get _gridHeight =>
+      CalendarTimeline._hours * CalendarTimeline._rowHeight;
+
+  /// 15 分钟网格吸附（px 口径），与事件块同参。
+  double _snapPx(double px) {
+    final minutes = px / CalendarTimeline._rowHeight * 60;
+    final snapped = (minutes / _snapMinutes).round() * _snapMinutes;
+    return snapped / 60 * CalendarTimeline._rowHeight;
+  }
+
+  /// 拖拽中的吸附显示几何（含缝口径与事件块一致：height = 底 - 顶 - 2）。
+  (double, double) _geometry() {
+    final rawBottom = widget.top + widget.height + _edgeGap;
+    var top = widget.top + _adjustTop;
+    var bottom = rawBottom + _adjustBottom;
+    if (_dragging && _dragTopEdge != null) {
+      if (_dragTopEdge!) {
+        top = _snapPx(top).clamp(0.0, bottom - _minHeight - _edgeGap);
+      } else {
+        bottom = _snapPx(bottom).clamp(
+          top + _minHeight + _edgeGap,
+          _gridHeight,
+        );
+      }
+    }
+    return (top.clamp(0.0, _gridHeight), bottom.clamp(0.0, _gridHeight));
+  }
+
+  void _dragStart(bool topEdge) {
+    _dragging = true;
+    _dragTopEdge = topEdge;
+  }
+
+  void _dragUpdate(bool topEdge, DragUpdateDetails d) {
+    setState(() {
+      if (topEdge) {
+        final maxTop = widget.height + _adjustBottom - _minHeight;
+        _adjustTop = (_adjustTop + d.delta.dy).clamp(-widget.top, maxTop);
+      } else {
+        final minBottom = _minHeight - widget.height + _adjustTop;
+        final maxBottom =
+            _gridHeight - widget.top - widget.height - _edgeGap - _adjustTop;
+        _adjustBottom = (_adjustBottom + d.delta.dy).clamp(
+          minBottom,
+          maxBottom,
+        );
+      }
+    });
+  }
+
+  void _dragEnd() {
+    if (!_dragging) return;
+    final (top, bottom) = _geometry();
+    _dragging = false;
+    _dragTopEdge = null;
+    // 吸附后的几何换算回时刻，交父级更新草稿（重建时几何变化会清零
+    // 本地位移，条停在松手所见位置，不闪回旧值）。
+    final baseMinutes = CalendarTimeline._startHour.toInt() * 60;
+    DateTime at(double px) {
+      final minutes =
+          (px / CalendarTimeline._rowHeight * 60).round() + baseMinutes;
+      return DateTime(
+        widget.day.year,
+        widget.day.month,
+        widget.day.day,
+      ).add(Duration(minutes: minutes));
+    }
+
+    widget.onResize(at(top), at(bottom));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = widget.palette;
+    final (displayTop, displayBottom) = _geometry();
+    final top = displayTop;
+    final height = math.max(_minHeight, displayBottom - displayTop);
+    final zoneH = math.min(_handleZone, height / 2);
+    final showTime = height >= 42;
+    final bar = Stack(
+      clipBehavior: Clip.none,
+      children: [
+        Positioned.fill(
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: widget.onCreate,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+              decoration: BoxDecoration(
+                color: palette.accent,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              clipBehavior: Clip.hardEdge,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.add, size: 14, color: palette.onAccent),
+                      const SizedBox(width: 2),
+                      Flexible(
+                        child: Text(
+                          '新建日程',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12,
+                            height: 1.2,
+                            fontWeight: FontWeight.w700,
+                            color: palette.onAccent,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (showTime)
+                    Text(
+                      '${_formatClock(displayTop)} – ${_formatClock(displayBottom)}',
+                      style: TextStyle(
+                        fontSize: 9.5,
+                        height: 1.2,
+                        color: palette.onAccent.withValues(alpha: 0.85),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        // 上下边缘的实心圆点骑在条体边缘上（画出去一半）；拖拽热区仍在
+        // 条内（Positioned 超出父盒的部分不参与命中测试）。
+        Positioned(
+          top: 0,
+          left: 0,
+          right: 0,
+          height: zoneH,
+          child: GestureDetector(
+            key: const ValueKey('timeline-draft-resize-start'),
+            behavior: HitTestBehavior.opaque,
+            onVerticalDragStart: (_) => _dragStart(true),
+            onVerticalDragUpdate: (d) => _dragUpdate(true, d),
+            onVerticalDragEnd: (_) => _dragEnd(),
+            onVerticalDragCancel: () => _dragEnd(),
+            child: SizedBox.expand(
+              child: Center(
+                child: Transform.translate(
+                  offset: Offset(0, -zoneH / 2),
+                  child: Container(
+                    width: 10,
+                    height: 10,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: palette.accent,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+        Positioned(
+          bottom: 0,
+          left: 0,
+          right: 0,
+          height: zoneH,
+          child: GestureDetector(
+            key: const ValueKey('timeline-draft-resize-end'),
+            behavior: HitTestBehavior.opaque,
+            onVerticalDragStart: (_) => _dragStart(false),
+            onVerticalDragUpdate: (d) => _dragUpdate(false, d),
+            onVerticalDragEnd: (_) => _dragEnd(),
+            onVerticalDragCancel: () => _dragEnd(),
+            child: SizedBox.expand(
+              child: Center(
+                child: Transform.translate(
+                  offset: Offset(0, zoneH / 2),
+                  child: Container(
+                    width: 10,
+                    height: 10,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: palette.accent,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+
+    return Positioned(
+      left: widget.left,
+      width: widget.width,
+      top: top,
+      height: height,
+      child: bar,
+    );
+  }
+}
+
+/// 拖拽气泡/草稿条时刻标签用的时钟文案（px → HH:MM）。
+String _formatClock(double px) {
+  final minutes =
+      (px / CalendarTimeline._rowHeight * 60).round() +
+      CalendarTimeline._startHour.toInt() * 60;
+  final clamped = minutes.clamp(0, 24 * 60 - 1);
+  return '${(clamped ~/ 60).toString().padLeft(2, '0')}:'
+      '${(clamped % 60).toString().padLeft(2, '0')}';
 }
 
 /// 泳道布局结果：任务 + 在簇内的泳道号 / 簇内总泳道数。

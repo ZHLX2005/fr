@@ -218,6 +218,7 @@ class CalendarLabRepository implements CalendarTaskRepository {
       reminderLeadMinutes: draft.reminderLeadMinutes,
       reminderCount: draft.reminderCount,
       reminderIntervalMinutes: draft.reminderIntervalMinutes,
+      repeatsAnnually: draft.repeatsAnnually,
       createdAt: now,
       updatedAt: now,
     );

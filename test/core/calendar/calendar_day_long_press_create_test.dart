@@ -5,7 +5,9 @@
 //
 // 口径：
 //   · 只对日模块生效 —— 周页共用 CalendarTimeline，但不传长按回调；
-//   · 长按 = 立刻落一条 1 小时日程块（不弹表单），点按仍是「预填表单」；
+//   · 长按 = 立刻落一条 1 小时日程块（不弹表单）；
+//   · 点按 = 先落一条「+ 新建日程」草稿条（第 3 轮反馈），点草稿条才回调
+//     onCreateAt(start, end) 打开新建面板；
 //   · 时刻换算与点按共用同一套（30 分钟取整，夹在 06:00–23:30）。
 
 import 'package:flutter/material.dart';
@@ -27,7 +29,7 @@ const double _kRowHeight = 52;
 
 Widget _timeline({
   required List<DateTime> dayDates,
-  required ValueChanged<DateTime> onCreateAt,
+  required void Function(DateTime start, DateTime end) onCreateAt,
   ValueChanged<DateTime>? onLongPressCreateAt,
 }) {
   return MaterialApp(
@@ -142,18 +144,18 @@ Future<_MemoryRepo> _pumpDayPage(WidgetTester tester) async {
 
 void main() {
   group('CalendarTimeline 长按空白', () {
-    testWidgets('长按返回长按时刻（30 分钟取整），点按不受影响', (tester) async {
+    testWidgets('长按返回长按时刻；点按落草稿条，点草稿条才回调起止', (tester) async {
       tester.view.physicalSize = const Size(390, 844);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.reset);
 
-      final taps = <DateTime>[];
+      final creates = <(DateTime, DateTime)>[];
       final longPresses = <DateTime>[];
       final day = DateTime(2026, 12, 10);
       await tester.pumpWidget(
         _timeline(
           dayDates: [day],
-          onCreateAt: taps.add,
+          onCreateAt: (start, end) => creates.add((start, end)),
           onLongPressCreateAt: longPresses.add,
         ),
       );
@@ -164,14 +166,44 @@ void main() {
       expect(longPresses, hasLength(1));
       expect(longPresses.single, DateTime(2026, 12, 10, 14));
       // 长按已经消费了这次手势，不应再触发点按。
-      expect(taps, isEmpty);
+      expect(creates, isEmpty);
 
-      // 点按仍走原来的回调。
+      // 点按：只落草稿条，不回调（第 3 轮反馈「点击不要立刻出现新建面板」）。
       await tester.tapAt(_pointAtHour(tester, 9));
       await tester.pump();
-      expect(taps, hasLength(1));
-      expect(taps.single, DateTime(2026, 12, 10, 9));
+      expect(creates, isEmpty);
+      expect(find.byKey(const ValueKey('timeline-draft')), findsOneWidget);
+
+      // 点草稿条：以草稿条起止回调（默认 1 小时）。
+      await tester.tap(find.byKey(const ValueKey('timeline-draft')));
+      await tester.pump();
+      expect(creates, hasLength(1));
+      expect(creates.single.$1, DateTime(2026, 12, 10, 9));
+      expect(creates.single.$2, DateTime(2026, 12, 10, 10));
       expect(longPresses, hasLength(1));
+      // 回调后草稿条消失。
+      expect(find.byKey(const ValueKey('timeline-draft')), findsNothing);
+    });
+
+    testWidgets('点空白落草稿条：再次点别处把草稿条挪过去', (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(
+        _timeline(
+          dayDates: [DateTime(2026, 12, 10)],
+          onCreateAt: (_, _) {},
+        ),
+      );
+
+      await tester.tapAt(_pointAtHour(tester, 9));
+      await tester.pump();
+      expect(find.text('新建日程'), findsOneWidget);
+
+      await tester.tapAt(_pointAtHour(tester, 15));
+      await tester.pump();
+      expect(find.text('新建日程'), findsOneWidget);
     });
 
     testWidgets('最底一行后半小时 → 23:30；刻度栏上不触发', (tester) async {
@@ -183,7 +215,7 @@ void main() {
       await tester.pumpWidget(
         _timeline(
           dayDates: [DateTime(2026, 12, 10)],
-          onCreateAt: (_) {},
+          onCreateAt: (_, _) {},
           onLongPressCreateAt: longPresses.add,
         ),
       );
@@ -213,25 +245,25 @@ void main() {
       expect(longPresses, hasLength(1), reason: '刻度栏上长按不应新建');
     });
 
-    testWidgets('不传长按回调时：长按不新建，只退化成原来的点按', (tester) async {
+    testWidgets('不传长按回调时：长按退化成点按（落草稿条），不凭空建日程', (tester) async {
       tester.view.physicalSize = const Size(390, 844);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.reset);
 
-      final taps = <DateTime>[];
+      final creates = <(DateTime, DateTime)>[];
       await tester.pumpWidget(
         _timeline(
           dayDates: [DateTime(2026, 12, 10)],
-          onCreateAt: taps.add,
+          onCreateAt: (start, end) => creates.add((start, end)),
         ),
       );
       await tester.longPressAt(_pointAtHour(tester, 11));
       await tester.pump();
       expect(tester.takeException(), isNull);
-      // 没有长按识别器：按住再松手只会被点按识别器认领 —— 周模块保持
-      // 「点空白 → 预填表单」的旧行为，不会凭空多出日程。
-      expect(taps, hasLength(1));
-      expect(taps.single, DateTime(2026, 12, 10, 11));
+      // 没有长按识别器：按住再松手只会被点按识别器认领 —— 落草稿条，
+      // 不回调也不建任务（周模块保持「先草稿条」的行为，不会凭空多出日程）。
+      expect(find.byKey(const ValueKey('timeline-draft')), findsOneWidget);
+      expect(creates, isEmpty);
     });
   });
 
@@ -270,6 +302,44 @@ void main() {
 
       // 让 toast 的延时移除计时器走完。
       await tester.pump(const Duration(seconds: 3));
+    });
+
+    testWidgets('点空白：先落草稿条不弹表单，点草稿条才弹新建面板', (tester) async {
+      await _pumpDayPage(tester);
+
+      // 点空白 → 草稿条出现，新建面板不出现。
+      await tester.tapAt(_pointAtHour(tester, 9));
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: dayTimeline(),
+          matching: find.text('新建日程'),
+        ),
+        findsOneWidget,
+      );
+      expect(find.byKey(kIosSheetConfirmKey), findsNothing);
+
+      // 点草稿条 → 新建面板打开（预填起止），草稿条消失。
+      await tester.tap(
+        find.descendant(
+          of: dayTimeline(),
+          matching: find.byKey(const ValueKey('timeline-draft')),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(kIosSheetConfirmKey), findsOneWidget);
+      expect(
+        find.descendant(
+          of: dayTimeline(),
+          matching: find.text('新建日程'),
+        ),
+        findsNothing,
+      );
+
+      // 关闭表单（点 ✕），不产生任务。
+      await tester.tap(find.byKey(kIosSheetCloseKey));
+      await tester.pumpAndSettle();
+      expect(find.byKey(kIosSheetConfirmKey), findsNothing);
     });
   });
 }

@@ -14,6 +14,8 @@
     <string name="widget_label_timetable">小豆子 · 课表</string>
     <string name="widget_label_notion">小豆子 · 拍照</string>
     <string name="widget_label_recorder">小豆子 · 录音</string>
+    <string name="widget_label_calendar">小豆子 · 日历</string>
+    <string name="widget_label_task">小豆子 · 日历任务</string>
 
     <!-- 桌面小组件 description —— 显示在 picker 中 label 下方。
          简短描述 widget 行为，长度建议 < 30 字符。 -->
@@ -21,4 +23,6 @@
     <string name="widget_description_timetable">今日 / 明日课表</string>
     <string name="widget_description_notion">一键拍照上传到 Notion</string>
     <string name="widget_description_recorder">一键开始录音</string>
+    <string name="widget_description_calendar">今天的日程一览</string>
+    <string name="widget_description_task">把单个日历任务钉到桌面</string>
 </resources>

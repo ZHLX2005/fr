@@ -468,8 +468,10 @@ void main() {
       expect(find.text('显示已完成'), findsOneWidget);
       expect(find.text('周一作为一周开始'), findsOneWidget);
       expect(find.text('回到今天'), findsOneWidget);
-      // 不是底部抽屉：没有「日历设置」标题行，也没有「完成」按钮。
-      expect(find.text('日历设置'), findsNothing);
+      // 第 3 轮反馈「设置上滑弹窗没用全局组件」：现在就是全局 IosSheet
+      // 底部抽屉——有「日历设置」标题行与「完成」圆钮（无阴影）。
+      expect(find.text('日历设置'), findsOneWidget);
+      expect(find.byKey(kIosSheetConfirmKey), findsOneWidget);
 
       await tester.tap(find.text('显示已完成'));
       await tester.pump();
