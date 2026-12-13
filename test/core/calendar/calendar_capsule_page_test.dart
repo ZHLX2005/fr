@@ -139,17 +139,27 @@ void main() {
       );
     }
 
-    // 任务面板头部：日期标签与计数。
+    // 任务面板：第 5 轮反馈删掉了头部（日期/计数/「＋」），日期上下文由
+    // 快速添加占位文案承担，任务列表直接从面板顶开始。
     final monthPane = find.byType(CalendarMonthPane);
     expect(
-      find.descendant(of: monthPane, matching: find.textContaining('已完成')),
+      find.descendant(
+        of: monthPane,
+        matching: find.textContaining('添加任务到'),
+      ),
       findsOneWidget,
-      reason: '月页下半区应显示选中日任务计数',
+      reason: '快速添加占位应带选中日上下文',
     );
     // 今天的任务出现在面板。
     expect(
       find.descendant(of: monthPane, matching: find.text('晨会')),
       findsOneWidget,
+    );
+    // 头部已删：计数文案不应再出现。
+    expect(
+      find.descendant(of: monthPane, matching: find.textContaining('已完成')),
+      findsNothing,
+      reason: '第 5 轮已移除面板头部计数行',
     );
   });
 

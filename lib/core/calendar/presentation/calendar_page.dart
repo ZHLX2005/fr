@@ -1071,56 +1071,12 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
   }
 
   /// 周/日时间轴草稿条上的「+ 新建日程」：以草稿条当前的起止时刻预填表单。
-  /// 点空白本身只落草稿条（见 CalendarTimeline），不再直接进这里。
+  /// 点空白本身只落草稿条（见 CalendarTimeline），这是唯一的新建入口。
   Future<void> _addTaskAt(DateTime start, DateTime end) => _createTask(
     start,
     initialTime: TimeOfDay.fromDateTime(start),
     initialEnd: end,
   );
-
-  /// 日模块时间轴空白处长按：直接在那个时刻落一条 1 小时的日程块
-  /// （不弹表单），建完点块即可改名/改时间。
-  ///
-  /// 与点按（[_addTaskAt] 预填表单）分工：长按 = 立刻有块，点按 = 细调。
-  /// 时长沿用「快速添加」的 1 小时口径；标题给默认值，仓储层拒绝空标题。
-  Future<void> _quickCreateAt(DateTime start) async {
-    final repo = _repo;
-    if (repo == null) {
-      AppNotification.show(
-        context,
-        _storageError ?? '本地数据库未就绪，请先重试',
-        type: AppNotificationType.error,
-      );
-      return;
-    }
-    try {
-      await repo.create(
-        CalendarTaskDraft(
-          title: '新建日程',
-          start: start,
-          end: start.add(const Duration(hours: 1)),
-        ),
-      );
-      // 触感放在落库成功之后：仓储抛错时只报失败，不震。
-      HapticFeedback.mediumImpact();
-      await _reload();
-      if (!mounted) return;
-      final hh = start.hour.toString().padLeft(2, '0');
-      final mm = start.minute.toString().padLeft(2, '0');
-      AppNotification.show(
-        context,
-        '已添加 · ${start.month}月${start.day}日 $hh:$mm',
-        type: AppNotificationType.success,
-      );
-    } catch (error) {
-      if (!mounted) return;
-      AppNotification.show(
-        context,
-        '添加任务失败: $error',
-        type: AppNotificationType.error,
-      );
-    }
-  }
 
   Future<void> _createTask(
     DateTime date, {
@@ -1760,9 +1716,10 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
               onToggleTask: _toggleTask,
               onEditTask: _editTask,
               onTaskMenu: _showTaskMenu,
-              onAddTask: _addTask,
               onQuickAdd: _quickAddTask,
               rowHeight: calendarRowHeightFor(MediaQuery.sizeOf(context)),
+              fabBandBottom: _fabBandBottom,
+              fabBandHeight: _kFabBandHeight,
             ),
           ),
         );
@@ -1777,7 +1734,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
           title:
               '${weekStart.month}月${weekStart.day}日 – '
               '${weekEnd.month}月${weekEnd.day}日',
-          subtitle: '第 ${_isoWeekOfYear(weekStart)} 周 · 拖动空白处新建',
+          subtitle: '第 ${_isoWeekOfYear(weekStart)} 周 · 点空白处新建',
           actions: [
             CalendarPaneAction(
               icon: Icons.chevron_left,
@@ -1805,7 +1762,11 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
                 onShift: _shiftWeek,
                 onSelect: _selectDate,
               ),
-              CalendarAllDayChips(days: _weekTasks, palette: palette),
+              CalendarAllDayChips(
+                days: _weekTasks,
+                palette: palette,
+                onEdit: _editTask,
+              ),
               Expanded(
                 child: CalendarTimeline(
                   days: _weekTasks,
@@ -1831,7 +1792,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
           title:
               '${_selectedDate.month}月${_selectedDate.day}日 '
               '${_kWeekdayCn[_selectedDate.weekday - 1]}',
-          subtitle: '${_selectedDayTasks.length} 项安排 · 长按空白处直接新建',
+          subtitle: '${_selectedDayTasks.length} 项安排 · 点空白处新建',
           actions: [
             CalendarPaneAction(
               icon: Icons.chevron_left,
@@ -1870,7 +1831,6 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
                   onToggle: _toggleTask,
                   onEdit: _editTask,
                   onCreateAt: _addTaskAt,
-                  onLongPressCreateAt: _quickCreateAt,
                   onTaskMenu: _showTaskMenu,
                   onResize: _resizeTask,
                 ),
@@ -2176,14 +2136,28 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
     '星期日',
   ];
 
+  /// 「＋」圆钮底边到面板底（pane 底）的距离：主壳模式下面板整体收在
+  /// 底栏之上（bottomBarReserve 由页面内容 inset），FAB 相对面板底让
+  /// 68；独立路由没有底栏，让位 = 底栏高 + 底间距 + 24。
+  double get _fabBandBottom => widget.bottomBarReserve > 0
+      ? 68
+      : QuickNavBottomBar.barHeight + QuickNavBottomBar.barBottomGap + 24;
+
+  /// FAB 纵向带总高（36 今 + 10 间距 + 42 ＋）。改 _buildFabs 里的圆钮
+  /// 尺寸时同步这里：月面板靠它判定「快速添加」行是否落进 FAB 带。
+  static const double _kFabBandHeight = 88;
+
   Widget _buildFabs(CalendarPalette palette) {
     // 主壳的悬浮底栏以 Stack 叠在页面之上。钉在底栏时页面内容已整体收在
     // 底栏之上（widget.bottomBarReserve），FAB 再抬高到日面板「快速添加」
     // 之上（否则会盖住输入框右侧的提交按钮）；独立路由没有底栏，FAB 仍
     // 抬高到快速添加之上。
+    //
+    // 第 5 轮反馈「缩小【今】【＋】的大小和半径」：两钮从 44/52 收到
+    // 36/42（圆钮半径随尺寸收缩），图标与投影等比收小。
     final bottom = widget.bottomBarReserve > 0
-        ? widget.bottomBarReserve + 68
-        : QuickNavBottomBar.barHeight + QuickNavBottomBar.barBottomGap + 24;
+        ? widget.bottomBarReserve + _fabBandBottom
+        : _fabBandBottom;
     return Padding(
       padding: EdgeInsets.only(bottom: bottom),
       child: Column(
@@ -2191,30 +2165,30 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
           _CalendarFab(
-            size: 44,
+            size: 36,
             color: palette.surfaceAlt,
             border: Border.all(color: palette.divider),
-            shadowBlur: 12,
-            shadowOffsetY: 5,
+            shadowBlur: 10,
+            shadowOffsetY: 4,
             onTap: _goToday,
             child: Text(
               '今',
               style: TextStyle(
-                fontSize: 15,
+                fontSize: 13,
                 fontWeight: FontWeight.w700,
                 color: palette.danger,
               ),
             ),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 10),
           _CalendarFab(
             key: const ValueKey('calendar.fab.add'),
-            size: 52,
+            size: 42,
             color: palette.accent,
-            shadowBlur: 14,
-            shadowOffsetY: 6,
+            shadowBlur: 12,
+            shadowOffsetY: 5,
             onTap: _addTask,
-            child: Icon(Icons.add, size: 26, color: palette.onAccent),
+            child: Icon(Icons.add, size: 22, color: palette.onAccent),
           ),
         ],
       ),

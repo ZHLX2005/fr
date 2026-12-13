@@ -318,10 +318,15 @@ class CalendarAllDayChips extends StatelessWidget {
     super.key,
     required this.days,
     required this.palette,
+    this.onEdit,
   });
 
   final List<List<CalendarTask>> days;
   final CalendarPalette palette;
+
+  /// 点全天 chip：打开编辑表单（第 5 轮交互梳理：点任意任务 = 编辑，
+  /// 此前全天 chip 是纯展示、全天任务在周页无法进入编辑）。
+  final ValueChanged<CalendarTask>? onEdit;
 
   @override
   Widget build(BuildContext context) {
@@ -358,25 +363,30 @@ class CalendarAllDayChips extends StatelessWidget {
   }
 
   Widget _chip(CalendarTask task) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
-      decoration: BoxDecoration(
-        // 少色块：全天 chip 不垫任务色浅底，只留 1px 任务色描边。
-        color: Colors.transparent,
-        borderRadius: BorderRadius.circular(7),
-        border: Border.all(
-          color: calendarTaskColor(
-            task.colorValue,
-            task.id,
-          ).withValues(alpha: 0.55),
-          width: 1,
+    final edit = onEdit;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: edit == null ? null : () => edit(task),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+        decoration: BoxDecoration(
+          // 少色块：全天 chip 不垫任务色浅底，只留 1px 任务色描边。
+          color: Colors.transparent,
+          borderRadius: BorderRadius.circular(7),
+          border: Border.all(
+            color: calendarTaskColor(
+              task.colorValue,
+              task.id,
+            ).withValues(alpha: 0.55),
+            width: 1,
+          ),
         ),
-      ),
-      child: Text(
-        task.title,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: TextStyle(fontSize: 11, color: palette.textPrimary),
+        child: Text(
+          task.title,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(fontSize: 11, color: palette.textPrimary),
+        ),
       ),
     );
   }
@@ -387,6 +397,12 @@ class CalendarAllDayChips extends StatelessWidget {
 /// 第 3 轮反馈：点空白**不立刻弹新建面板**，先在点中的时刻落一条实心的
 /// 「+ 新建日程」草稿条（上下边缘的实心圆点可拖拽调起止）；点草稿条才回调
 /// [onCreateAt] 打开新建面板。
+///
+/// 第 5 轮反馈「任务操作重复、冲突，梳理统一」：新建收敛为
+/// 「点空白 → 草稿条 → 点草稿条 → 表单」一条链，周/日两页完全一致；
+/// 旧日页独有的「长按空白直接落块」已移除（与草稿条链重复、且两页
+/// 行为不一致）。任务块：点按 = 编辑表单，长按 = 悬浮菜单
+/// （编辑 / 完成 / 删除 / 添加到桌面），上下边缘圆点 = 拖拽改时长。
 class CalendarTimeline extends StatefulWidget {
   const CalendarTimeline({
     super.key,
@@ -397,7 +413,6 @@ class CalendarTimeline extends StatefulWidget {
     this.onEdit,
     this.dayDates = const [],
     this.onCreateAt,
-    this.onLongPressCreateAt,
     this.onTaskMenu,
     this.onResize,
   });
@@ -418,15 +433,11 @@ class CalendarTimeline extends StatefulWidget {
   final ValueChanged<CalendarTask>? onEdit;
 
   /// 点草稿条（「+ 新建日程」）：以草稿条当前的起止时刻预填新建表单。
-  /// 点空白本身只落草稿条，不再直接回调这里。
+  /// 点空白本身只落草稿条，不直接回调这里。
   final void Function(DateTime start, DateTime end)? onCreateAt;
 
-  /// 长按空白：返回同一个换算后的起始时刻，调用方直接落一条日程块
-  /// （不弹表单）。null = 不启用长按新建（周页保持只有点按）。
-  final ValueChanged<DateTime>? onLongPressCreateAt;
-
   /// 长按事件块：在块旁弹出悬浮卡片菜单（编辑 / 完成 / 删除）。
-  /// null = 长按块不做任何事。块在 Stack 上层先命中，空白区的长按新建
+  /// null = 长按块不做任何事。块在 Stack 上层先命中，空白区的点按
   /// 收不到它的指针——两者互不干扰。
   final void Function(BuildContext anchorContext, CalendarTask task)?
   onTaskMenu;
@@ -742,9 +753,7 @@ class _CalendarTimelineState extends State<CalendarTimeline> {
           events.addAll(badges);
 
           final createAt = widget.onCreateAt;
-          final longPressCreateAt = widget.onLongPressCreateAt;
-          // 空白处点按 / 长按的换算只有一处：两者都要「列号 → 日期 + 30 分钟
-          // 取整的起始时刻」，分两套实现迟早会对不齐。
+          // 空白处点按的时刻换算：列号 → 日期 + 30 分钟取整的起始时刻。
           DateTime? startAt(Offset localPosition) {
             final dx = localPosition.dx - CalendarTimeline._labelWidth;
             if (dx < 0) return null;
@@ -825,7 +834,7 @@ class _CalendarTimelineState extends State<CalendarTimeline> {
                           final start = startAt(d.localPosition);
                           if (start == null) return;
                           // 点空白只落草稿条（默认 1 小时，贴到网格底为止），
-                          // 不立刻弹新建面板。
+                          // 不立刻弹新建面板。新建的唯一入口 = 草稿条链。
                           final gridEnd = DateTime(
                             start.year,
                             start.month,
@@ -845,14 +854,6 @@ class _CalendarTimelineState extends State<CalendarTimeline> {
                               end: end.isAfter(gridEnd) ? gridEnd : end,
                             ),
                           );
-                        },
-                  // 长按空白 = 直接在那个时刻落一条日程块。用 onLongPressStart
-                  // 而不是 onLongPress：后者拿不到触点位置，换算不出时刻。
-                  onLongPressStart: longPressCreateAt == null
-                      ? null
-                      : (d) {
-                          final start = startAt(d.localPosition);
-                          if (start != null) longPressCreateAt(start);
                         },
                   child: RepaintBoundary(
                     // 18 行时刻网格是静态的：单独成层后滚动/拖拽事件块
@@ -938,7 +939,8 @@ class _CalendarTimelineState extends State<CalendarTimeline> {
   }
 }
 
-/// 时间轴事件块：点按切换完成；上下边缘的圆点可拖拽调整起止时间。
+/// 时间轴事件块：点按 = 编辑表单；长按 = 悬浮菜单；上下边缘的圆点可
+/// 拖拽调整起止时间。
 ///
 /// 拖拽全程 1:1 跟手，位移在**拖动中就实时吸附到 15 分钟网格**（块体
 /// 以吸附后的几何渲染，松手即所见即所得，无松手瞬间跳变）；拖动时
@@ -1313,7 +1315,7 @@ class _TimelineEventState extends State<_TimelineEvent> {
     // 长按块 = 悬浮卡片菜单（iOS 上下文菜单）。用 Listener + 定时器自己判
     // （见 [_armLongPress] 为什么不走 GestureDetector，以及手柄区为什么
     // 推迟到抬手）：块体 tap、手柄 verticalDrag 的竞技场成员与改动前完全
-    // 一致。块在 Stack 上层先命中，空白区的长按新建收不到它的指针。
+    // 一致。块在 Stack 上层先命中，空白区的点按新建收不到它的指针。
     return Positioned(
       left: widget.left,
       width: widget.width,
