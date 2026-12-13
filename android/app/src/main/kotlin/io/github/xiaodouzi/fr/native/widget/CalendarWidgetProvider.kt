@@ -119,6 +119,15 @@ class CalendarWidgetProvider : AppWidgetProvider() {
                 setOnClickPendingIntent(R.id.calendar_container, openPi)
             }
 
+            // 自定义背景（第 7 轮反馈）：跟随主题时两层 GONE，露出根上底板。
+            WidgetBackground.apply(
+                context,
+                views,
+                appWidgetId,
+                R.id.calendar_widget_bg,
+                R.id.calendar_widget_scrim,
+            )
+
             mgr.updateAppWidget(appWidgetId, views)
         }
     }

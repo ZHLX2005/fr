@@ -49,6 +49,10 @@
     <color name="c_surface">#FBF8F1</color>
     <color name="c_stroke">#1FD9D5C8</color>          <!-- 暖灰描边（zen outline 12%） -->
 
+    <!-- 自定义背景图上的主题色薄纱（第 7 轮反馈「支持自定义背景」）：
+         50% 暖米底盖在任意图片上：图片仍清晰可见，深色文字对比度足够 -->
+    <color name="c_widget_scrim">#80FBF8F1</color>
+
     <!-- 文字 -->
     <color name="w_text_primary">#1B1C1E</color>
     <color name="w_text_secondary">#5A5E63</color>

@@ -3,6 +3,8 @@
   单任务桌面小组件
   ─────────────────
   · 自有底板 calendar_widget_background（暖米底，第 6 轮反馈）
+  · 第 7 轮反馈「支持自定义背景」：background_image + 主题色薄纱（scrim）
+    叠在根下，跟随主题时 GONE（见 WidgetBackground.kt）
   · 文字全部走 CalendarWidget* 样式（API 26+ 品牌字体 Nunito ExtraBold，
     设置页左上角「fr」字标同款；低版本回退系统字体）
   · 时刻行(弱级) + 标题(20sp) + 完成态；数据按实例 key 渲染，见 Kotlin 端
@@ -11,49 +13,72 @@
     android:id="@+id/task_widget_container"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/calendar_widget_background"
-    android:padding="14dp">
+    android:background="@drawable/calendar_widget_background">
 
-    <LinearLayout
-        android:id="@+id/task_widget_body"
+    <ImageView
+        android:id="@+id/task_widget_bg"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_gravity="center_vertical"
-        android:orientation="vertical">
+        android:layout_height="match_parent"
+        android:scaleType="centerCrop"
+        android:visibility="gone"
+        android:importantForAccessibility="no" />
 
-        <TextView
-            android:id="@+id/task_widget_time"
-            style="@style/CalendarWidgetDate"
+    <!-- 主题色薄纱：RemoteViews 不允许裸 android.view.View，用 ImageView -->
+    <ImageView
+        android:id="@+id/task_widget_scrim"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:scaleType="fitXY"
+        android:background="@color/c_widget_scrim"
+        android:visibility="gone"
+        android:importantForAccessibility="no" />
+
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:padding="14dp">
+
+        <LinearLayout
+            android:id="@+id/task_widget_body"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="" />
+            android:layout_gravity="center_vertical"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/task_widget_time"
+                style="@style/CalendarWidgetDate"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="" />
+
+            <TextView
+                android:id="@+id/task_widget_title"
+                style="@style/CalendarWidgetTitle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:textColor="@color/w_text_primary"
+                android:maxLines="3"
+                android:ellipsize="end" />
+
+            <TextView
+                android:id="@+id/task_widget_state"
+                style="@style/CalendarWidgetMuted"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:textColor="@color/w_accent"
+                android:text="未完成" />
+        </LinearLayout>
 
         <TextView
-            android:id="@+id/task_widget_title"
-            style="@style/CalendarWidgetTitle"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:textColor="@color/w_text_primary"
-            android:maxLines="3"
-            android:ellipsize="end" />
-
-        <TextView
-            android:id="@+id/task_widget_state"
+            android:id="@+id/task_widget_empty"
             style="@style/CalendarWidgetMuted"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:textColor="@color/w_accent"
-            android:text="未完成" />
-    </LinearLayout>
-
-    <TextView
-        android:id="@+id/task_widget_empty"
-        style="@style/CalendarWidgetMuted"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_gravity="center_vertical"
-        android:gravity="center"
-        android:text="在日历长按任务可添加到桌面" />
+            android:layout_gravity="center_vertical"
+            android:gravity="center"
+            android:text="在日历长按任务可添加到桌面" />
+    </FrameLayout>
 </FrameLayout>

@@ -98,6 +98,15 @@ class CalendarTaskWidgetProvider : AppWidgetProvider() {
                 setOnClickPendingIntent(R.id.task_widget_container, openPi)
             }
 
+            // 自定义背景（第 7 轮反馈）：与「今日日程」共用同一份设置。
+            WidgetBackground.apply(
+                context,
+                views,
+                appWidgetId,
+                R.id.task_widget_bg,
+                R.id.task_widget_scrim,
+            )
+
             mgr.updateAppWidget(appWidgetId, views)
         }
     }

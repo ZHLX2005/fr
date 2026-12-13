@@ -1,7 +1,8 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, ValueListenable, defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -12,6 +13,7 @@ import '../../storage/sqlite/sqlite.dart';
 import '../../ui/global/ios/main.dart';
 import '../../ui/global/nav/quick_nav_bottom_bar.dart';
 import '../../ui/global/notification/main.dart';
+import '../../../native/home_widget/calendar_widget_background.dart';
 import '../../../native/home_widget/calendar_widget_service.dart';
 import '../domain/calendar_date_utils.dart';
 import '../domain/calendar_lunar.dart';
@@ -25,6 +27,7 @@ import 'calendar_palette.dart';
 import 'calendar_pane_header.dart';
 import 'calendar_schedule_panes.dart';
 import 'calendar_task_sheet.dart';
+import 'calendar_widget_background_sheet.dart';
 import 'calendar_year_pane.dart';
 
 /// 胶囊日历页（原型 docs/prototypes/calendar-capsule-nav.html 的 Flutter 落地）。
@@ -91,6 +94,9 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
 
   bool _showCompleted = true;
   bool _mondayFirst = true;
+
+  /// 桌面小组件背景（图片模式 + 路径）；仅 Android 有设置行。
+  CalendarWidgetBgState _widgetBg = const CalendarWidgetBgState();
 
   bool _loading = true;
 
@@ -1350,6 +1356,47 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
                       onChanged: setMondayFirst,
                     ),
                   ),
+                  // 桌面小组件只存在于 Android；其他平台不显示该行。
+                  if (defaultTargetPlatform == TargetPlatform.android)
+                    IosSettingsRow(
+                      icon: Icons.wallpaper_outlined,
+                      label: '小组件背景',
+                      onTap: () async {
+                        // 打开抽屉时再读盘：初始加载不依赖小组件插件，
+                        // 桌面/测试环境没有 home_widget 通道也照常可用。
+                        final state = await CalendarWidgetBackground.load();
+                        if (!context.mounted || !mounted) return;
+                        final picked =
+                            await showCalendarWidgetBackgroundSheet(
+                          context,
+                          mode: state.mode,
+                        );
+                        if (picked == null || !context.mounted || !mounted) {
+                          return;
+                        }
+                        setState(() => _widgetBg = _widgetBg.withMode(picked));
+                        setSheetState(() {});
+                      },
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            _widgetBg.label,
+                            style: TextStyle(
+                              fontSize: 13,
+                              color: Theme.of(context).colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          Icon(
+                            Icons.chevron_right_rounded,
+                            size: 18,
+                            color:
+                                Theme.of(context).colorScheme.onSurfaceVariant,
+                          ),
+                        ],
+                      ),
+                    ),
                   IosSettingsRow(
                     icon: Icons.my_location_outlined,
                     label: '回到今天',

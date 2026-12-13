@@ -17,6 +17,9 @@
     <color name="c_surface">#161511</color>
     <color name="c_stroke">#26D9D5C8</color>
 
+    <!-- 自定义背景图上的主题色薄纱（深色端）：66% 暖黑，压住亮图保证浅字对比度 -->
+    <color name="c_widget_scrim">#A8161511</color>
+
     <!-- 文字 -->
     <color name="w_text_primary">#E9EAEB</color>
     <color name="w_text_secondary">#A9ADB2</color>

@@ -7,6 +7,14 @@
 
 ---
 
+## 2026-12-14
+
+### 日历（calendar）
+
+- **feat** **桌面小组件支持自定义背景**（任务 #85，第 7 轮反馈）：日历设置新增「小组件背景」行（仅 Android 显示，右侧回显当前模式），点开为全局 `IosSheet` 抽屉——跟随主题 / 自选图片 / 移除自定义图片，点中即生效。自选图片走系统相册（`image_picker`），选中后拷进应用私有目录（相册给的临时路径会被系统清理），Kotlin 端 `WidgetBackground` 按小组件实际尺寸解码、居中裁切、圆角裁切后经 `RemoteViews.setImageViewBitmap` 渲染（总像素压到 15 万以内，避开 1MB binder 事务上限）；图片上叠一层主题色薄纱（浅 #80FBF8F1 / 暗 #A8161511，随系统深色切换）保证任意图片上文字对比度。设置落 home_widget 全局 KV（`calendar_widget_bg_mode` / `calendar_widget_bg_image`），改动即时刷新「今日日程」与「单任务」两枚日历族小组件；恢复跟随主题同时删除已拷贝的图片文件。注意：RemoteViews 只允许 `@RemoteView` 标注的控件，布局里裸 `android.view.View` 会 `InflateException`（宿主显示 Can't load widget），薄纱层因此用 `ImageView` 承载。
+
+---
+
 ## 2026-12-13
 
 ### 日历（calendar）
