@@ -44,6 +44,11 @@
     <color name="w_stroke">#14000000</color>          <!-- 8% 黑，极细描边：只做边界，不做装饰 -->
     <color name="w_divider">#0F000000</color>         <!-- 6% 黑，网格分隔线 -->
 
+    <!-- 日历族小组件自有底（第 6 轮反馈「小组件自己定义背景」）：取日历页
+         暖米底（zen surface #FBF8F1 同调），与通用 widget 底 #F7F7F5 区分 -->
+    <color name="c_surface">#FBF8F1</color>
+    <color name="c_stroke">#1FD9D5C8</color>          <!-- 暖灰描边（zen outline 12%） -->
+
     <!-- 文字 -->
     <color name="w_text_primary">#1B1C1E</color>
     <color name="w_text_secondary">#5A5E63</color>

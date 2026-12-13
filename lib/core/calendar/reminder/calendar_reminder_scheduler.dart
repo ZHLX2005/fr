@@ -91,7 +91,7 @@ class CalendarReminderScheduler {
     return const AndroidNotificationDetails(
       _channelId,
       _channelName,
-      channelDescription: '茶禅日历的任务到点提醒',
+      channelDescription: '日历的任务到点提醒',
       importance: Importance.high,
       priority: Priority.high,
       category: AndroidNotificationCategory.reminder,

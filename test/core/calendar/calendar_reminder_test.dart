@@ -235,15 +235,16 @@ void main() {
       expect(find.text('提醒间隔'), findsNothing);
     });
 
-    testWidgets('启用提醒：选「准时」后子行出现，可改次数与间隔并落 draft', (
+    testWidgets('启用提醒：点行弹全局件选择抽屉，选「准时」后子行出现，次数/间隔可改并落 draft', (
       tester,
     ) async {
       CalendarTaskDraft? draft;
       await pumpSheet(tester, onDraft: (d) => draft = d);
 
+      // 提前行：点行弹选择抽屉（第 6 轮反馈：不再内联展开 chip）。
       await tester.tap(find.text('提醒'));
       await tester.pumpAndSettle();
-      expect(find.text('5 分钟前'), findsOneWidget, reason: '提前量选项条展开');
+      expect(find.text('5 分钟前'), findsOneWidget, reason: '提前量选择抽屉展开');
 
       await tester.tap(find.text('准时'));
       await tester.pumpAndSettle();
@@ -252,14 +253,32 @@ void main() {
       expect(find.text('提醒间隔'), findsOneWidget);
       expect(find.text('10 分钟'), findsOneWidget);
 
-      // 改次数为 3、间隔为 5 分钟。
+      // 次数：点行弹选择抽屉，点「3 次」即回。
       await tester.tap(find.text('提醒次数'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('3 次'));
       await tester.pumpAndSettle();
+
+      // 间隔：点行弹滚轮时间 picker（时 + 分），把分钟轮从 10 拨到 05。
+      // 触控 slop 的消耗量不确定，单次大拖拽落点不稳；40px 小步下拖每步
+      // 至多降 1 档（单调不跳档），用拨轮下方的换算说明行做自校验。
       await tester.tap(find.text('提醒间隔'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('5 分钟'));
+      final wheels = find.byType(ListWheelScrollView);
+      expect(wheels, findsNWidgets(2), reason: '时 + 分两列滚轮');
+      final caption = find.byKey(const ValueKey('calendar.intervalCaption'));
+      String captionText() => tester.widget<Text>(caption).data!;
+      for (var i = 0; i < 24 && captionText() != '提醒间隔 5 分钟'; i++) {
+        await tester.drag(wheels.last, const Offset(0, 40)); // 下拖 = 数字减小
+        await tester.pumpAndSettle();
+      }
+      expect(captionText(), '提醒间隔 5 分钟', reason: '分钟轮应拨到 05');
+      await tester.tap(
+        find.descendant(
+          of: find.byType(IosSheet).last,
+          matching: find.byKey(kIosSheetConfirmKey),
+        ),
+      );
       await tester.pumpAndSettle();
 
       await tester.enterText(find.byType(TextField).first, '晨会');
@@ -282,10 +301,16 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('准时'));
       await tester.pumpAndSettle();
+      // 再次点行弹抽屉：抽屉里的「不提醒」选项与行尾摘要文案同名，按
+      // 顶层抽屉作用域收窄。
       await tester.tap(find.text('提醒'));
       await tester.pumpAndSettle();
-      expect(find.text('不提醒'), findsOneWidget);
-      await tester.tap(find.text('不提醒'));
+      await tester.tap(
+        find.descendant(
+          of: find.byType(IosSheet).last,
+          matching: find.text('不提醒'),
+        ),
+      );
       await tester.pumpAndSettle();
       expect(find.text('提醒次数'), findsNothing);
 

@@ -362,17 +362,11 @@ class _EmptyState extends StatelessWidget {
               color: palette.textSecondary.withValues(alpha: 0.45),
             ),
             const SizedBox(height: 8),
+            // 第 6 轮反馈「冗余解释语清理」：原副行「下方面板可直接添加」
+            // 指向已随快速添加行一起删除的入口，留一行空态即可。
             Text(
               '这一天还空着',
               style: TextStyle(fontSize: 12, color: palette.textSecondary),
-            ),
-            const SizedBox(height: 3),
-            Text(
-              '下方面板可直接添加',
-              style: TextStyle(
-                fontSize: 11,
-                color: palette.textSecondary.withValues(alpha: 0.7),
-              ),
             ),
           ],
         ),

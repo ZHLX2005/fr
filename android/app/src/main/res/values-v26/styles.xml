@@ -2,6 +2,8 @@
 <!--
   API 26+ 才启用 @font 资源（Nunito ExtraBold，与设置页左上角「fr」字标
   同一款）。低版本回落到 values/styles.xml 里的同名样式（系统字体）。
+  第 6 轮反馈：日历族小组件的**全部**文字（不只标题）都用这款品牌字体；
+  中文字形 Nunito 没有，TextView 自动回退系统字体。
 -->
 <resources>
     <style name="CalendarWidgetBrand">
@@ -14,6 +16,43 @@
     <style name="CalendarWidgetTitle">
         <item name="android:textSize">20sp</item>
         <item name="android:includeFontPadding">false</item>
+        <item name="android:fontFamily">@font/nunito_extrabold</item>
+    </style>
+
+    <style name="CalendarWidgetTime">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:minWidth">44dp</item>
+        <item name="android:textSize">10sp</item>
+        <item name="android:textColor">@color/w_text_tertiary</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:fontFamily">@font/nunito_extrabold</item>
+    </style>
+
+    <style name="CalendarWidgetTaskTitle">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:layout_marginLeft">8dp</item>
+        <item name="android:textSize">12sp</item>
+        <item name="android:textColor">@color/w_text_primary</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:ellipsize">end</item>
+        <item name="android:fontFamily">@font/nunito_extrabold</item>
+    </style>
+
+    <style name="CalendarWidgetDate">
+        <item name="android:textSize">11sp</item>
+        <item name="android:textColor">@color/w_text_tertiary</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:ellipsize">end</item>
+        <item name="android:fontFamily">@font/nunito_extrabold</item>
+    </style>
+
+    <style name="CalendarWidgetMuted">
+        <item name="android:textSize">12sp</item>
+        <item name="android:textColor">@color/w_text_tertiary</item>
+        <item name="android:maxLines">1</item>
         <item name="android:fontFamily">@font/nunito_extrabold</item>
     </style>
 </resources>

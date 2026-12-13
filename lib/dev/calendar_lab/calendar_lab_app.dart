@@ -57,7 +57,7 @@ class _CalendarLabAppState extends State<CalendarLabApp> {
       ],
       child: MaterialApp(
         debugShowCheckedModeBanner: false,
-        title: '茶禅日历 · 调试台',
+        title: '日历 · 调试台',
         theme: AppTheme.getThemeData(mode),
         home: Scaffold(
           body: CalendarPage(

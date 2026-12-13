@@ -2,15 +2,16 @@
 <!--
   单任务桌面小组件
   ─────────────────
-  · 标题用品牌字体（设置页左上角「fr」字标的 Nunito ExtraBold，API 26+
-    经 values-v26 的 CalendarWidgetTitle 样式启用；低版本回退系统字体）
+  · 自有底板 calendar_widget_background（暖米底，第 6 轮反馈）
+  · 文字全部走 CalendarWidget* 样式（API 26+ 品牌字体 Nunito ExtraBold，
+    设置页左上角「fr」字标同款；低版本回退系统字体）
   · 时刻行(弱级) + 标题(20sp) + 完成态；数据按实例 key 渲染，见 Kotlin 端
 -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/task_widget_container"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/widget_background"
+    android:background="@drawable/calendar_widget_background"
     android:padding="14dp">
 
     <LinearLayout
@@ -22,13 +23,10 @@
 
         <TextView
             android:id="@+id/task_widget_time"
+            style="@style/CalendarWidgetDate"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text=""
-            android:textSize="11sp"
-            android:textColor="@color/w_text_tertiary"
-            android:maxLines="1"
-            android:ellipsize="end" />
+            android:text="" />
 
         <TextView
             android:id="@+id/task_widget_title"
@@ -42,22 +40,20 @@
 
         <TextView
             android:id="@+id/task_widget_state"
+            style="@style/CalendarWidgetMuted"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
-            android:text="未完成"
-            android:textSize="11sp"
             android:textColor="@color/w_accent"
-            android:maxLines="1" />
+            android:text="未完成" />
     </LinearLayout>
 
     <TextView
         android:id="@+id/task_widget_empty"
+        style="@style/CalendarWidgetMuted"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="center_vertical"
         android:gravity="center"
-        android:text="在日历长按任务可添加到桌面"
-        android:textSize="12sp"
-        android:textColor="@color/w_text_tertiary" />
+        android:text="在日历长按任务可添加到桌面" />
 </FrameLayout>

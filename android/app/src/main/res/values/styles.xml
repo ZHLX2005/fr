@@ -105,4 +105,20 @@
         <item name="android:maxLines">1</item>
         <item name="android:ellipsize">end</item>
     </style>
+
+    <!-- 弱级单行文字（日期行 / 单任务时刻行）：同 11sp 弱色，品牌字体经
+         values-v26 覆盖启用 -->
+    <style name="CalendarWidgetDate">
+        <item name="android:textSize">11sp</item>
+        <item name="android:textColor">@color/w_text_tertiary</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:ellipsize">end</item>
+    </style>
+
+    <!-- 弱级说明文字（空态 / 完成态）：12sp 弱色 -->
+    <style name="CalendarWidgetMuted">
+        <item name="android:textSize">12sp</item>
+        <item name="android:textColor">@color/w_text_tertiary</item>
+        <item name="android:maxLines">1</item>
+    </style>
 </resources>

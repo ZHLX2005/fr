@@ -116,6 +116,175 @@ Future<DateTime?> showCalendarDatePicker(
   );
 }
 
+/// 通用选项选择抽屉（第 6 轮反馈「弹窗面板复用全局组件」）：整张面板由
+/// 全局件装配（IosSheet 抽屉 + IosSettingsCard 分组卡 + IosSettingsRow 行），
+/// 点中一行即带回该值收场，✓ 只作确认/关闭用。
+///
+/// 返回单字段 record：点中行 → `(value,)`；关闭/取消 → null。这样 T 本身
+/// 允许为 null（提前量的「不提醒」）也不会与「没选」混淆。
+///
+/// [options] 值允许为 null（如提前量的「不提醒」），故用记录元组而非 Map。
+Future<(T,)?> showCalendarOptionPicker<T>(
+  BuildContext context, {
+  required String title,
+  required List<(T, String)> options,
+  required T selected,
+  String confirmTooltip = '完成',
+}) {
+  T picked = selected;
+  return showIosSheet<(T,)>(
+    context: context,
+    builder: (sheetContext) => IosSheet(
+      title: title,
+      fillHeight: false,
+      confirmTooltip: confirmTooltip,
+      onConfirm: () => Navigator.of(sheetContext).pop((picked,)),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        child: IosSettingsCard(
+          children: [
+            for (final (T value, String label) in options)
+              IosSettingsRow(
+                label: label,
+                onTap: () => Navigator.of(sheetContext).pop((value,)),
+                trailing: value == selected
+                        // 选中行右侧 ✓（全局件只提供行壳，选中态由调用方画）。
+                        ? const Icon(
+                            Icons.check_rounded,
+                            size: 20,
+                          )
+                        : null,
+              ),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
+/// 提醒间隔展示文案：60 以下「N 分钟」，整小时「N 小时」，混合「X 小时 Y 分钟」。
+String calendarReminderIntervalLabel(int minutes) {
+  if (minutes < 60) return '$minutes 分钟';
+  final hours = minutes ~/ 60;
+  final rest = minutes % 60;
+  if (rest == 0) return '$hours 小时';
+  return '$hours 小时 $rest 分钟';
+}
+
+/// 时长选择抽屉（第 6 轮反馈「提醒间隔用时间 picker，不要 tab 选择」）：
+/// 与 [showCalendarTimePicker] 同款滚轮（时 + 分），确认带回总分钟数。
+Future<int?> showCalendarDurationPicker(
+  BuildContext context, {
+  required int initialMinutes,
+}) {
+  return showIosSheet<int>(
+    context: context,
+    builder: (sheetContext) => _DurationPickerForm(
+      sheetContext: sheetContext,
+      initialMinutes: initialMinutes,
+    ),
+  );
+}
+
+/// 时长选择器主体。滚轮 controller 的生命周期绑在 State 上，理由同
+/// [_TimePickerForm]：抽屉退场动画期间滚轮仍会重建。
+class _DurationPickerForm extends StatefulWidget {
+  const _DurationPickerForm({
+    required this.sheetContext,
+    required this.initialMinutes,
+  });
+
+  final BuildContext sheetContext;
+  final int initialMinutes;
+
+  @override
+  State<_DurationPickerForm> createState() => _DurationPickerFormState();
+}
+
+class _DurationPickerFormState extends State<_DurationPickerForm> {
+  late final FixedExtentScrollController _hourController;
+  late final FixedExtentScrollController _minuteController;
+  late int _hour;
+  late int _minute;
+
+  @override
+  void initState() {
+    super.initState();
+    _hour = widget.initialMinutes ~/ 60;
+    _minute = widget.initialMinutes % 60;
+    _hourController = FixedExtentScrollController(initialItem: _hour);
+    _minuteController = FixedExtentScrollController(initialItem: _minute);
+  }
+
+  @override
+  void dispose() {
+    _hourController.dispose();
+    _minuteController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = CalendarPalette.of(context);
+    return IosSheet(
+      title: '选择间隔',
+      fillHeight: false,
+      confirmTooltip: '选择',
+      onConfirm: () => Navigator.of(
+        widget.sheetContext,
+      ).pop(_hour * 60 + _minute),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        child: IosSettingsCard(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          children: [
+            SizedBox(
+              height: 180,
+              child: Row(
+                children: [
+                  Expanded(
+                    child: _WheelColumn(
+                      controller: _hourController,
+                      count: 24,
+                      selected: _hour,
+                      palette: palette,
+                      suffix: '小时',
+                      onSelected: (value) => setState(() => _hour = value),
+                    ),
+                  ),
+                  Expanded(
+                    child: _WheelColumn(
+                      controller: _minuteController,
+                      count: 60,
+                      selected: _minute,
+                      palette: palette,
+                      suffix: '分钟',
+                      onSelected: (value) => setState(() => _minute = value),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            // 换算说明行：滚轮只有时/分两列原始数字，这里把合成的总间隔
+            // 读出来（也是测试拨轮落点的自校验锚点）。
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Text(
+                '提醒间隔 ${calendarReminderIntervalLabel(_hour * 60 + _minute)}',
+                key: const ValueKey('calendar.intervalCaption'),
+                style: TextStyle(
+                  fontSize: 13,
+                  color: palette.textSecondary,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 /// 时间选择抽屉（iOS 抽屉：左 ✕ 取消、右 ✓ 确认，底部不再有确认按钮）。
 Future<TimeOfDay?> showCalendarTimePicker(
   BuildContext context, {
@@ -233,6 +402,7 @@ class _WheelColumn extends StatelessWidget {
     required this.selected,
     required this.palette,
     required this.onSelected,
+    this.suffix,
   });
 
   final FixedExtentScrollController controller;
@@ -240,6 +410,9 @@ class _WheelColumn extends StatelessWidget {
   final int selected;
   final CalendarPalette palette;
   final ValueChanged<int> onSelected;
+
+  /// 数字后缀（如「小时」「分钟」）；时间选择器不带后缀（时:分两列）。
+  final String? suffix;
 
   @override
   Widget build(BuildContext context) {
@@ -261,8 +434,25 @@ class _WheelColumn extends StatelessWidget {
                 color: active ? palette.accentSoft : Colors.transparent,
                 borderRadius: BorderRadius.circular(10),
               ),
-              child: Text(
-                index.toString().padLeft(2, '0'),
+              child: Text.rich(
+                TextSpan(
+                  text: index.toString().padLeft(2, '0'),
+                  children: [
+                    if (suffix != null)
+                      TextSpan(
+                        text: ' $suffix',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: active
+                              ? FontWeight.w600
+                              : FontWeight.w400,
+                          color: active
+                              ? palette.accent
+                              : palette.textSecondary,
+                        ),
+                      ),
+                  ],
+                ),
                 style: TextStyle(
                   fontSize: 20,
                   fontWeight: active ? FontWeight.w600 : FontWeight.w400,

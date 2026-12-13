@@ -4,15 +4,16 @@
   ─────────────────
   · 标题行「日历」+ 右侧日期（弱级），下方最多 6 行今日任务
   · 行 = 时刻(弱级 10sp) + 标题(12sp)；已完成的标题前缀 ✓ 且弱色
+  · 自有底板 calendar_widget_background（暖米底，第 6 轮反馈）
+  · 文字全部走 CalendarWidget* 样式（API 26+ 品牌字体 Nunito ExtraBold）
   · 数据由 Dart 端写 SharedPreferences（calendar_widget_json），Kotlin 仅渲染
-  · 文字色全部走 w_* token（values-night 自动切深色）
 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/calendar_container"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
-    android:background="@drawable/widget_background"
+    android:background="@drawable/calendar_widget_background"
     android:paddingHorizontal="12dp"
     android:paddingTop="10dp"
     android:paddingBottom="8dp">
@@ -35,13 +36,11 @@
 
         <TextView
             android:id="@+id/calendar_date"
+            style="@style/CalendarWidgetDate"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:text=""
-            android:textSize="11sp"
-            android:textColor="@color/w_text_tertiary"
-            android:maxLines="1" />
+            android:text="" />
     </LinearLayout>
 
     <ImageView
@@ -53,13 +52,12 @@
     <!-- 空态：今天没有日程 -->
     <TextView
         android:id="@+id/calendar_empty"
+        style="@style/CalendarWidgetMuted"
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
         android:gravity="center"
-        android:text="今天没有日程"
-        android:textSize="12sp"
-        android:textColor="@color/w_text_tertiary" />
+        android:text="今天没有日程" />
 
     <!-- 6 行今日任务：行高均分，每行 = 时刻 + 标题 -->
     <LinearLayout

@@ -33,12 +33,10 @@ class CalendarMonthPane extends StatefulWidget {
     required this.onToggleTask,
     required this.onEditTask,
     required this.onTaskMenu,
-    required this.onQuickAdd,
     this.onRetryStorage,
     this.gridAreaKey,
     this.cardKey,
     this.rowHeight = kCalendarRowHeight,
-    required this.fabBandBottom,
     required this.fabBandHeight,
   });
 
@@ -66,9 +64,6 @@ class CalendarMonthPane extends StatefulWidget {
   final void Function(BuildContext anchorContext, CalendarTask task)
   onTaskMenu;
 
-  /// 日面板底部「快速添加到 X月X日」：只提交标题，时间由页面侧排布。
-  final ValueChanged<String> onQuickAdd;
-
   final VoidCallback? onRetryStorage;
 
   /// 月历网格区（weekday 表头之下、抓手之上）的 key，供容器变换
@@ -85,10 +80,8 @@ class CalendarMonthPane extends StatefulWidget {
   /// 单行行高（原型 `--row-h`：窄屏 52，宽屏按视口高 58/62/68/76）。
   final double rowHeight;
 
-  /// 「＋」悬浮钮底边到面板底（pane 底）的距离，与 FAB 纵向带总高
-  /// （今 + 间距 + ＋）。面板贴内容收尾后，贴内容高度若把「快速添加」
-  /// 行落进这条带里，[_PanelScroll] 会回填满视口让提交键不被盖住。
-  final double fabBandBottom;
+  /// 「＋」悬浮钮纵向带总高（今 + 间距 + ＋）。面板滚动内容的尾部让位
+  /// （bottomReserve）按它计算。
   final double fabBandHeight;
 
   @override
@@ -329,39 +322,13 @@ class _CalendarMonthPaneState extends State<CalendarMonthPane>
         // 只重绘这一块，不会连带整页重录。
         final card = RepaintBoundary(child: _buildGridCard(header));
         // 日面板自带 RepaintBoundary：月历收展/翻月逐帧重绘不会带着
-        // 任务列表与快速添加输入框一起重录。
+        // 任务列表一起重录。
         final panel = RepaintBoundary(child: _buildDayPanel(context));
         if (!wide) {
-          // 键盘弹起时把整块高度让给日面板。月历卡片是固定高度，硬留在
-          // 上面会把日面板挤到几十像素（实测溢出 59px），快速添加输入框
-          // 被裁到可视区外——用户看到的就是「点一下，输入框不见了」。
-          // 面板本身用 Key 钉住，进出键盘模式不重建、不丢焦点。
-          //
-          // 键盘高度取 View.viewInsets（原始平台值）：Scaffold 在
-          // resizeToAvoidBottomInset=true 时会把 body 的 MediaQuery
-          // .viewInsets 清零，按 MediaQuery 判断永远读不到键盘。
-          MediaQuery.viewInsetsOf(context); // 订阅开合
-          final view = View.of(context);
-          final keyboard = view.viewInsets.bottom / view.devicePixelRatio;
-          // 两个分支必须是同一种 Flex 包装（Flexible + fit 切换，不能一边
-          // Expanded 一边 Flexible）：Element 复用按 runtimeType + key 匹配，
-          // 类型不同会让面板整棵重挂，输入内容与焦点在键盘开合时全丢。
-          if (keyboard > 0) {
-            // 键盘弹起：面板 tight 铺满（快速添加行贴键盘顶部）；月历卡让位。
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Flexible(
-                  key: const ValueKey('calendar.panel'),
-                  fit: FlexFit.tight,
-                  child: panel,
-                ),
-              ],
-            );
-          }
-          // 键盘收起：面板贴内容收尾（loose）——任务少时卡片不再整屏拉满，
-          // 底部大量空白的根因；任务多时 loose 上限仍是剩余空间，列表内部
-          // 滚动、快速添加行贴卡底。
+          // 面板贴内容收尾（loose）：任务少时卡片不整屏拉满（第 5 轮反馈
+          // 「底部大量空白」的根因）；任务多时 loose 上限仍是剩余空间，
+          // 列表内部滚动。面板内已无输入框（第 6 轮反馈删快速添加），
+          // 不再需要键盘让位分支。
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -583,17 +550,20 @@ class _CalendarMonthPaneState extends State<CalendarMonthPane>
     );
   }
 
-  /// 日面板（原型 `.dpanel`）：任务列表 + 快速添加。
+  /// 日面板（原型 `.dpanel`）：任务列表。
   ///
   /// 第 5 轮反馈「删除红框中的日期头」：面板头部的日期/星期/计数行、「＋」
   /// 圆钮与下面的农历行整体移除。日期上下文由月历卡承担（收起态标题
-  /// 「12月 · 第2周」+ 周条选中圆），新建入口收敛为快速添加框与全局
-  /// 「＋」FAB 两处。
+  /// 「12月 · 第2周」+ 周条选中圆），新建入口为全局「＋」FAB。
+  ///
+  /// 第 6 轮反馈「月底部的添加任务到…说明与新建按钮删除」：面板底部
+  /// 原有的快速添加行（占位文案「添加任务到 X月X日…」+ 圆形提交键）
+  /// 整行移除。
   ///
   /// 第 5 轮反馈「面板占位太低导致底部大量空白」：任务列表不再永远
   /// Expanded 撑满，面板卡片贴内容收尾（Column min + Flexible 列表）——
-  /// 任务少时卡片在快速添加行下方结束，底部不再留整段卡片内空白；
-  /// 任务多时列表仍占满剩余空间并内部滚动（[_PanelScroll]）。
+  /// 任务少时卡片贴内容结束，底部不再留整段卡片内空白；任务多时列表
+  /// 仍占满剩余空间并内部滚动（[_PanelScroll]）。
   Widget _buildDayPanel(BuildContext context) {
     return Container(
       key: const ValueKey('calendar.dayPanel'),
@@ -614,8 +584,6 @@ class _CalendarMonthPaneState extends State<CalendarMonthPane>
               onCollapseSettle: widget.onCollapseSettle,
               bottomReserve:
                   widget.fabBandHeight + MediaQuery.paddingOf(context).bottom,
-              fabBandBottom: widget.fabBandBottom,
-              fabBandHeight: widget.fabBandHeight,
               child: CalendarTaskList(
                 tasks: widget.tasks,
                 loading: widget.loading,
@@ -629,12 +597,6 @@ class _CalendarMonthPaneState extends State<CalendarMonthPane>
               ),
             ),
           ),
-          _CalendarQuickAdd(
-            palette: widget.palette,
-            date: widget.selectedDate,
-            enabled: widget.storageAvailable,
-            onSubmit: widget.onQuickAdd,
-          ),
         ],
       ),
     );
@@ -646,8 +608,7 @@ class _CalendarMonthPaneState extends State<CalendarMonthPane>
 /// 与原生 ListView 的差别正是本次要修的冲突点：
 /// · 内容不溢出（含完全无内容）时不可滚动，纵向拖拽整段驱动月历收展；
 ///   整体高度贴内容收尾（第 5 轮反馈「面板占位太低、底部大量空白」：
-///   短列表不再撑满视口，尾部让位也不生效）；贴内容高度若把「快速
-///   添加」行落进悬浮 FAB 带则回填满视口（提交键不被「＋」盖住）；
+///   短列表不再撑满视口，尾部让位也不生效）；
 /// · 内容溢出时先滚动内容，到达上/下端点后的剩余位移才交接给收展；
 ///   [bottomReserve] 作为滚动内容的尾部让位生效（悬浮 FAB / 底栏让位），
 ///   滚到底时最后一行恰好停在让位带上方；
@@ -661,8 +622,6 @@ class _PanelScroll extends StatefulWidget {
     required this.onCollapseDrive,
     required this.onCollapseSettle,
     required this.bottomReserve,
-    required this.fabBandBottom,
-    required this.fabBandHeight,
   });
 
   final Widget child;
@@ -676,12 +635,6 @@ class _PanelScroll extends StatefulWidget {
   /// 以滚动内容尾部留白的形式存在，滚到底时最后一行停在让位带上方；
   /// 内容装得下时为 0，不留一段固定的空白（第 5 轮反馈）。
   final double bottomReserve;
-
-  /// 「＋」悬浮钮底边到面板底（pane 底）的距离，与 FAB 纵向带总高
-  /// （今 + 间距 + ＋）。贴内容收尾的高度若把「快速添加」行落进这条
-  /// 带，「＋」会正好压住提交键——此时回填满视口（见 build）。
-  final double fabBandBottom;
-  final double fabBandHeight;
 
   @override
   State<_PanelScroll> createState() => _PanelScrollState();
@@ -885,22 +838,7 @@ class _PanelScrollState extends State<_PanelScroll>
         // 视口满高处理，量完的那一帧修正。
         final tail = _tailFor(viewport) ? widget.bottomReserve : 0.0;
         final laid = (_contentHeight <= 0 ? viewport : _contentHeight) + tail;
-        var height = math.min(laid, viewport);
-        // FAB 带避让：贴内容高度若让「快速添加」行落进悬浮钮带
-        // （fabBandBottom..+fabBandHeight，距 pane 底），「＋」会正好压住
-        // 提交键——此时回填满视口，快速添加行落到带下方（页级 FAB 的
-        // 让位本就为它设计），列表内部滚动。判定只用内容高度与几何
-        // 常量，让位/回填不进判定，无反馈回路。10 = 面板容器底 padding；
-        // 48 = 快速添加行块高（顶部 8 padding + 输入框行 ~40，
-        // 见 _CalendarQuickAdd）。
-        const qaPadBottom = 10.0;
-        const qaBlockHeight = 48.0;
-        final qaBottom = viewport + qaPadBottom - height;
-        if (height < viewport &&
-            qaBottom < widget.fabBandBottom + widget.fabBandHeight + 8 &&
-            qaBottom + qaBlockHeight > widget.fabBandBottom - 8) {
-          height = viewport;
-        }
+        final height = math.min(laid, viewport);
         return GestureDetector(
           behavior: HitTestBehavior.translucent,
           onVerticalDragStart: _onDragStart,
@@ -925,7 +863,7 @@ class _PanelScrollState extends State<_PanelScroll>
                     child: Padding(
                       // 尾部让位只在溢出时挂：滚到底时最后一行停在让位带
                       // 上方（不落进悬浮 FAB / 底栏底下）。装得下时不挂，
-                      // 短列表与快速添加行之间不留一段固定空白。
+                      // 短列表下方不留一段固定空白。
                       padding: EdgeInsets.only(bottom: tail),
                       child: KeyedSubtree(
                         key: _contentKey,
@@ -1304,183 +1242,8 @@ class _MonthCellState extends State<_MonthCell> {
 }
 
 /// 面板头部（日期 + 计数 + 「＋」）已按第 5 轮反馈整体移除：日期上下文
-/// 由月历卡（收起态标题/周条选中圈）与快速添加占位文案承担。
+/// 由月历卡（收起态标题/周条选中圈）承担。
 
 /// 月卡片底部抓手（点按/拖拽收展）的稳定 Key：页头也有同款箭头，
 /// 测试要用它区分「卡片抓手」与「页头收展按钮」。
 const Key kCalendarMonthHandleKey = Key('calendar.month.handle');
-
-/// 快速添加（原型 `.quickadd`）：虚线框输入框，回车即建任务。
-///
-/// 只收标题；起止时间由页面侧按「当天最后一个任务结束后 30 分钟」推算，
-/// 与原型 `#qaForm` 的提交逻辑一致。
-class _CalendarQuickAdd extends StatefulWidget {
-  const _CalendarQuickAdd({
-    required this.palette,
-    required this.date,
-    required this.enabled,
-    required this.onSubmit,
-  });
-
-  final CalendarPalette palette;
-  final DateTime date;
-  final bool enabled;
-  final ValueChanged<String> onSubmit;
-
-  @override
-  State<_CalendarQuickAdd> createState() => _CalendarQuickAddState();
-}
-
-class _CalendarQuickAddState extends State<_CalendarQuickAdd> {
-  final TextEditingController _controller = TextEditingController();
-  final FocusNode _focus = FocusNode();
-  bool _focused = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _focus.addListener(() => setState(() => _focused = _focus.hasFocus));
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    _focus.dispose();
-    super.dispose();
-  }
-
-  void _submit() {
-    final value = _controller.text.trim();
-    if (value.isEmpty || !widget.enabled) return;
-    _controller.clear();
-    // 不清焦点：连续录入时输入框不消失、键盘不收起；新任务会立即出现在
-    // 上方列表里，配合 toast 让「已添加」这件事看得见。
-    widget.onSubmit(value);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final p = widget.palette;
-    final hint = '添加任务到 ${widget.date.month}月${widget.date.day}日…';
-    return Padding(
-      padding: const EdgeInsets.only(top: 8),
-      // 第 3 轮反馈「删除月面板所有的边框线」：快速录入区原先顶部的
-      // 1px 分隔线去掉，输入框未聚焦时也不描边（聚焦才出强调色描边）。
-      child: AnimatedContainer(
-          duration: const Duration(milliseconds: 180),
-          decoration: BoxDecoration(
-            // 少色块：快速录入框不垫强调色浅底，只留描边（聚焦才换成
-            // 强调色），底色始终透明。
-            color: Colors.transparent,
-            borderRadius: BorderRadius.circular(13),
-            border: Border.all(
-              color: _focused ? p.accent : Colors.transparent,
-              width: _focused ? 1.2 : 1,
-            ),
-          ),
-          padding: const EdgeInsets.only(left: 11, right: 5),
-          child: Row(
-            children: [
-              Icon(
-                Icons.edit_calendar_outlined,
-                size: 16,
-                color: p.accent.withValues(alpha: widget.enabled ? 1 : 0.4),
-              ),
-              const SizedBox(width: 7),
-              Expanded(
-                child: TextField(
-                  controller: _controller,
-                  focusNode: _focus,
-                  enabled: widget.enabled,
-                  textInputAction: TextInputAction.done,
-                  onSubmitted: (_) => _submit(),
-                  style: TextStyle(fontSize: 13, color: p.textPrimary),
-                  cursorColor: p.accent,
-                  cursorHeight: 16,
-                  decoration: InputDecoration(
-                    isDense: true,
-                    border: InputBorder.none,
-                    contentPadding: const EdgeInsets.symmetric(vertical: 10),
-                    hintText: hint,
-                    hintStyle: TextStyle(
-                      fontSize: 13,
-                      color: p.textSecondary.withValues(alpha: 0.9),
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 4),
-              ValueListenableBuilder<TextEditingValue>(
-                valueListenable: _controller,
-                builder: (context, value, _) {
-                  final canSubmit =
-                      widget.enabled && value.text.trim().isNotEmpty;
-                  return _QuickAddButton(
-                    palette: p,
-                    enabled: canSubmit,
-                    onTap: _submit,
-                  );
-                },
-              ),
-            ],
-          ),
-        ),
-      );
-  }
-}
-
-/// 快速添加右侧的圆形提交键：有内容才点亮，避免「点了没反应」。
-class _QuickAddButton extends StatefulWidget {
-  const _QuickAddButton({
-    required this.palette,
-    required this.enabled,
-    required this.onTap,
-  });
-
-  final CalendarPalette palette;
-  final bool enabled;
-  final VoidCallback onTap;
-
-  @override
-  State<_QuickAddButton> createState() => _QuickAddButtonState();
-}
-
-class _QuickAddButtonState extends State<_QuickAddButton> {
-  bool _pressed = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = widget.palette;
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTapDown: widget.enabled ? (_) => setState(() => _pressed = true) : null,
-      onTapUp: widget.enabled ? (_) => setState(() => _pressed = false) : null,
-      onTapCancel: widget.enabled
-          ? () => setState(() => _pressed = false)
-          : null,
-      onTap: widget.enabled ? widget.onTap : null,
-      child: AnimatedScale(
-        scale: _pressed ? 0.9 : 1,
-        duration: const Duration(milliseconds: 120),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 150),
-          width: 34,
-          height: 34,
-          decoration: BoxDecoration(
-            color: widget.enabled
-                ? p.accent
-                : p.divider.withValues(alpha: 0.55),
-            shape: BoxShape.circle,
-          ),
-          child: Icon(
-            Icons.add,
-            size: 19,
-            color: widget.enabled
-                ? p.onAccent
-                : p.textSecondary.withValues(alpha: 0.6),
-          ),
-        ),
-      ),
-    );
-  }
-}

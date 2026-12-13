@@ -49,7 +49,7 @@ final List<UiLabPrototype> kUiLabPrototypes = [
   ),
   UiLabPrototype(
     id: 'calendar',
-    title: '茶禅日历',
+    title: '日历',
     description: '正式 CalendarPage + 内存假数据：年 / 月 / 周 / 日 / 日程五页签，'
         '月历收展、翻周翻月、事件拖拽都能直接调。',
     icon: Icons.calendar_month_rounded,

@@ -1,9 +1,11 @@
-// 日面板「快速添加」的键盘行为守卫。
+// 月面板输入框与新建入口的守卫。
 //
-// 历史缺陷：DemoDetailPage 对全屏 demo 关闭了 resizeToAvoidBottomInset，
-// 键盘弹起时月历卡片仍是固定高度，日面板被挤到几十像素（实测 RenderFlex
-// overflow 59px），快速添加输入框被裁到可视区外——用户看到的就是
-// 「点一下，输入框不见了」。修法：键盘期间窄屏只保留日面板。
+// 历史缺陷（已随功能移除而消解）：日面板曾有「快速添加」输入框，键盘弹起
+// 时月历卡片固定高度会把面板挤到几十像素（实测 RenderFlex overflow 59px）。
+// 第 6 轮反馈「月底部的添加任务到…说明与新建按钮删除」把快速添加行整行
+// 移除——面板内不再有输入框，键盘让位分支也随之删除。这里守卫两件事：
+//   · 面板中确实没有输入框（防止快速添加悄悄回流）；
+//   · 新建入口收敛在「＋」FAB：表单提交有可见反馈。
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -93,80 +95,27 @@ Future<_MemoryRepo> _pump(WidgetTester tester) async {
 }
 
 void main() {
-  testWidgets('键盘弹起：不溢出，快速添加仍在可视区，月历卡片让位', (tester) async {
+  testWidgets('月面板无输入框（第 6 轮删快速添加行），键盘弹起不溢出', (tester) async {
     await _pump(tester);
 
-    final field = find.descendant(
-      of: find.byType(CalendarMonthPane),
-      matching: find.byType(TextField),
+    // 快速添加行已删：面板中不应再有 TextField。
+    expect(
+      find.descendant(
+        of: find.byType(CalendarMonthPane),
+        matching: find.byType(TextField),
+      ),
+      findsNothing,
+      reason: '第 6 轮反馈已移除快速添加行，面板不应有输入框',
     );
-    expect(field, findsOneWidget);
-    await tester.enterText(field, '草稿');
-    await tester.pump();
 
-    // 模拟 300dp 高键盘（内层 Scaffold 会压缩 body）。
+    // 键盘弹起（面板内已无输入框，不应有任何布局异常）。
     tester.view.viewInsets = const FakeViewPadding(bottom: 300);
     await tester.pumpAndSettle();
-
-    // 进出键盘模式不得重建面板（否则输入内容与焦点都会丢）。
-    final current = find.descendant(
-      of: find.byType(CalendarMonthPane),
-      matching: find.byType(TextField),
-    );
-    expect(
-      tester.widget<TextField>(current).controller?.text,
-      '草稿',
-      reason: '键盘让位不应重建日面板/输入框',
-    );
-
-    // 溢出的 RenderFlex 会以异常形式抛出。
     expect(
       tester.takeException(),
       isNull,
       reason: '键盘弹起后不得 RenderFlex overflow',
     );
-
-    // 月历网格让出高度，日面板独占。
-    expect(
-      find.byType(CalendarMonthGridContent),
-      findsNothing,
-      reason: '键盘期间月历卡片应让位给日面板',
-    );
-    final rect = tester.getRect(
-      find.descendant(
-        of: find.byType(CalendarMonthPane),
-        matching: find.byType(TextField),
-      ),
-    );
-    expect(
-      rect.bottom,
-      lessThanOrEqualTo(915 - 300 + 1),
-      reason: '快速添加输入框必须留在键盘上方（rect=$rect）',
-    );
-  });
-
-  testWidgets('快速添加：回车建任务并立刻出现在列表', (tester) async {
-    final repo = await _pump(tester);
-    final field = find.descendant(
-      of: find.byType(CalendarMonthPane),
-      matching: find.byType(TextField),
-    );
-    await tester.enterText(field, '写周报');
-    await tester.testTextInput.receiveAction(TextInputAction.done);
-    await tester.pumpAndSettle();
-
-    expect(repo.tasks, hasLength(1));
-    expect(repo.tasks.single.title, '写周报');
-    expect(
-      find.descendant(
-        of: find.byType(CalendarMonthPane),
-        matching: find.text('写周报'),
-      ),
-      findsOneWidget,
-      reason: '新任务应立刻出现在日面板任务列表中',
-    );
-    // 让 toast 的延时移除计时器走完，避免测试结束时有 pending timer。
-    await tester.pump(const Duration(seconds: 3));
   });
 
   testWidgets('FAB 新建：表单提交后有 toast 反馈', (tester) async {

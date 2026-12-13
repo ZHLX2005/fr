@@ -76,9 +76,8 @@ class _HostState extends State<_Host> with TickerProviderStateMixin {
       onToggleTask: (_) {},
       onEditTask: (_) {},
       onTaskMenu: (_, _) {},
-      onQuickAdd: (_) {},
-      // 与日历页独立路由的真实带几何一致（底栏高 64 + 底间距 16 + 24）。
-      fabBandBottom: 104,
+      // 与日历页独立路由的 FAB 带几何一致（第 6 轮起只喂带高：滚动尾部
+      // 让位用；原 fabBandBottom 随「快速添加」回填逻辑一并移除）。
       fabBandHeight: 88,
     );
   }
@@ -174,13 +173,13 @@ void main() {
     expect(trace.last, closeTo(1.0, 1e-6), reason: '应收敛到展开态');
   });
 
-  testWidgets('贴内容高度把快速添加行落进 FAB 带时回填满视口（＋不盖提交键）', (tester) async {
+  testWidgets('短列表贴内容收尾，面板底边不随 FAB 带位置变化（第 6 轮起无回填）', (tester) async {
     tester.view.physicalSize = const Size(412, 915);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
 
     final collapse = ValueNotifier<double>(1);
-    Future<Rect> pumpPane(double fabBandBottom) async {
+    Future<Rect> pumpPane({double? fabBandHeight}) async {
       await tester.pumpWidget(
         MaterialApp(
           debugShowCheckedModeBanner: false,
@@ -206,9 +205,7 @@ void main() {
                 onToggleTask: (_) {},
                 onEditTask: (_) {},
                 onTaskMenu: (_, _) {},
-                onQuickAdd: (_) {},
-                fabBandBottom: fabBandBottom,
-                fabBandHeight: 88,
+                fabBandHeight: fabBandHeight ?? 88,
               ),
             ),
           ),
@@ -218,23 +215,21 @@ void main() {
       return tester.getRect(find.byKey(const ValueKey('calendar.dayPanel')));
     }
 
-    // FAB 带远在屏外：贴内容收尾，面板底边远高于 pane 底。
-    final hugPanel = await pumpPane(10000);
+    // 短列表（空任务）贴内容收尾，第 5 轮反馈；第 6 轮删掉快速添加行与
+    // FAB 带回填逻辑后，面板底边只由内容决定，不随 fabBandHeight 变化。
+    final hugPanel = await pumpPane(fabBandHeight: 88);
     final paneBottom = tester.getRect(find.byType(CalendarMonthPane)).bottom;
     expect(
       hugPanel.bottom,
       lessThan(paneBottom - 40),
-      reason: '带不在射程内时应贴内容收尾（第 5 轮反馈）',
+      reason: '短列表应贴内容收尾（第 5 轮反馈）',
     );
 
-    // 把带移到「快速添加」行正下方：贴内容高度会让提交行落进带内
-    // （「＋」会盖住提交键）→ 回填满视口，提交行落到带下方。
-    final qaBottomDistance = paneBottom - hugPanel.bottom + 10;
-    final fillPanel = await pumpPane(qaBottomDistance - 24);
+    final tallBandPanel = await pumpPane(fabBandHeight: 200);
     expect(
-      fillPanel.bottom,
-      closeTo(paneBottom, 0.5),
-      reason: '贴内容高度落进 FAB 带时应回填满视口',
+      tallBandPanel.bottom,
+      closeTo(hugPanel.bottom, 0.5),
+      reason: '带高只影响滚动尾部让位，不改变贴内容底边',
     );
   });
 }

@@ -139,16 +139,17 @@ void main() {
       );
     }
 
-    // 任务面板：第 5 轮反馈删掉了头部（日期/计数/「＋」），日期上下文由
-    // 快速添加占位文案承担，任务列表直接从面板顶开始。
+    // 任务面板：第 5 轮反馈删掉了头部（日期/计数/「＋」），第 6 轮反馈又
+    // 删掉了底部快速添加行（「添加任务到 X月X日…」+ 提交键）——面板只剩
+    // 任务列表，直接从面板顶开始。
     final monthPane = find.byType(CalendarMonthPane);
     expect(
       find.descendant(
         of: monthPane,
         matching: find.textContaining('添加任务到'),
       ),
-      findsOneWidget,
-      reason: '快速添加占位应带选中日上下文',
+      findsNothing,
+      reason: '第 6 轮已移除快速添加行',
     );
     // 今天的任务出现在面板。
     expect(

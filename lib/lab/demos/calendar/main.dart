@@ -59,7 +59,7 @@ class _CalendarHarnessApp extends StatelessWidget {
     final AppThemeMode mode = dark ? AppThemeMode.dark : AppThemeMode.zen;
     return MaterialApp(
       debugShowCheckedModeBanner: false,
-      title: '茶禅日历',
+      title: '日历',
       theme: AppTheme.getThemeData(mode),
       home: Scaffold(
         body: CalendarPage(

@@ -1007,62 +1007,6 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
     return _createTask(_selectedDate);
   }
 
-  /// 日面板「快速添加」：只收标题，起止时间按原型推算——
-  /// 默认 09:00–10:00；当天已有任务时接在最后一个之后 30 分钟（上限 23:00）。
-  Future<void> _quickAddTask(String title) async {
-    final repo = _repo;
-    if (repo == null) {
-      AppNotification.show(
-        context,
-        _storageError ?? '本地数据库未就绪，请先重试',
-        type: AppNotificationType.error,
-      );
-      return;
-    }
-    final day = _selectedDate;
-    final timed = _selectedDayTasks.where((t) => !t.allDay).toList()
-      ..sort((a, b) => a.start.compareTo(b.start));
-    var startMinutes = 9 * 60;
-    if (timed.isNotEmpty) {
-      final lastEnd =
-          timed.last.end ?? timed.last.start.add(const Duration(hours: 1));
-      final endMinutes = lastEnd.hour * 60 + lastEnd.minute;
-      startMinutes = math.min(23 * 60, math.max(9 * 60, endMinutes + 30));
-    }
-    final start = DateTime(
-      day.year,
-      day.month,
-      day.day,
-      startMinutes ~/ 60,
-      startMinutes % 60,
-    );
-    try {
-      await repo.create(
-        CalendarTaskDraft(
-          title: title,
-          start: start,
-          end: start.add(const Duration(hours: 1)),
-        ),
-      );
-      await _reload();
-      if (!mounted) return;
-      final hh = start.hour.toString().padLeft(2, '0');
-      final mm = start.minute.toString().padLeft(2, '0');
-      AppNotification.show(
-        context,
-        '已添加 · ${start.month}月${start.day}日 $hh:$mm',
-        type: AppNotificationType.success,
-      );
-    } catch (error) {
-      if (!mounted) return;
-      AppNotification.show(
-        context,
-        '添加任务失败: $error',
-        type: AppNotificationType.error,
-      );
-    }
-  }
-
   /// ISO 周序号（周一副标题用）。
   int _isoWeekOfYear(DateTime date) {
     final day = calendarDateOnly(date);
@@ -1716,9 +1660,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
               onToggleTask: _toggleTask,
               onEditTask: _editTask,
               onTaskMenu: _showTaskMenu,
-              onQuickAdd: _quickAddTask,
               rowHeight: calendarRowHeightFor(MediaQuery.sizeOf(context)),
-              fabBandBottom: _fabBandBottom,
               fabBandHeight: _kFabBandHeight,
             ),
           ),
@@ -1734,7 +1676,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
           title:
               '${weekStart.month}月${weekStart.day}日 – '
               '${weekEnd.month}月${weekEnd.day}日',
-          subtitle: '第 ${_isoWeekOfYear(weekStart)} 周 · 点空白处新建',
+          subtitle: '第 ${_isoWeekOfYear(weekStart)} 周',
           actions: [
             CalendarPaneAction(
               icon: Icons.chevron_left,
@@ -1792,7 +1734,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
           title:
               '${_selectedDate.month}月${_selectedDate.day}日 '
               '${_kWeekdayCn[_selectedDate.weekday - 1]}',
-          subtitle: '${_selectedDayTasks.length} 项安排 · 点空白处新建',
+          subtitle: '${_selectedDayTasks.length} 项安排',
           actions: [
             CalendarPaneAction(
               icon: Icons.chevron_left,
@@ -1904,7 +1846,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
       mainAxisSize: MainAxisSize.min,
       children: [
         Text(
-          '茶禅日历',
+          '日历',
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: TextStyle(
@@ -1917,9 +1859,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
         ),
         const SizedBox(height: 1),
         Text(
-          lunarText.isEmpty
-              ? '$dateText · 拖动、滑动、直接编辑'
-              : '$dateText · $lunarText · 拖动、滑动、直接编辑',
+          lunarText.isEmpty ? dateText : '$dateText · $lunarText',
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: TextStyle(
@@ -2041,7 +1981,9 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
             '${_lunarMonthText()} · 本月 $markedInMonth 天有安排';
         final collapsedTitle =
             '${_visibleMonth.month}月 · 第${_selectedWeekOfMonth()}周';
-        const collapsedSubtitle = '收起态 · 上滑展开整月';
+        // 第 6 轮反馈「冗余解释语删除」：收起态原副标题「收起态 · 上滑展开
+        // 整月」是手势说明，删除后收起态只留标题一行。
+        const collapsedSubtitle = '';
         return CalendarPaneHeader(
           title: collapsed ? collapsedTitle : expandedTitle,
           subtitle: collapsed ? collapsedSubtitle : expandedSubtitle,
@@ -2144,14 +2086,13 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
       : QuickNavBottomBar.barHeight + QuickNavBottomBar.barBottomGap + 24;
 
   /// FAB 纵向带总高（36 今 + 10 间距 + 42 ＋）。改 _buildFabs 里的圆钮
-  /// 尺寸时同步这里：月面板靠它判定「快速添加」行是否落进 FAB 带。
+  /// 尺寸时同步这里：月面板的滚动尾部让位（bottomReserve）按它计算。
   static const double _kFabBandHeight = 88;
 
   Widget _buildFabs(CalendarPalette palette) {
     // 主壳的悬浮底栏以 Stack 叠在页面之上。钉在底栏时页面内容已整体收在
-    // 底栏之上（widget.bottomBarReserve），FAB 再抬高到日面板「快速添加」
-    // 之上（否则会盖住输入框右侧的提交按钮）；独立路由没有底栏，FAB 仍
-    // 抬高到快速添加之上。
+    // 底栏之上（widget.bottomBarReserve），FAB 抬高让出这段底栏；独立路由
+    // 没有底栏，FAB 让位 = 底栏高 + 底间距 + 24。
     //
     // 第 5 轮反馈「缩小【今】【＋】的大小和半径」：两钮从 44/52 收到
     // 36/42（圆钮半径随尺寸收缩），图标与投影等比收小。
@@ -2265,19 +2206,21 @@ class _MonthHeaderText extends StatelessWidget {
             color: palette.textPrimary,
           ),
         ),
-        Padding(
-          padding: const EdgeInsets.only(top: 2),
-          child: Text(
-            subtitle,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 11.5,
-              height: 1.3,
-              color: palette.textSecondary.withValues(alpha: 0.72),
+        // 空副标题（收起态）不占位：副标题只在有内容时入树。
+        if (subtitle.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: Text(
+              subtitle,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 11.5,
+                height: 1.3,
+                color: palette.textSecondary.withValues(alpha: 0.72),
+              ),
             ),
           ),
-        ),
       ],
     );
   }

@@ -96,6 +96,6 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byType(CalendarPage), findsOneWidget);
-    expect(find.text('茶禅日历'), findsOneWidget);
+    expect(find.text('日历'), findsOneWidget);
   });
 }
