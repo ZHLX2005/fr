@@ -24,6 +24,7 @@ import 'demos/pigment_palette_demo.dart';
 import 'demos/price_compare_demo.dart';
 import 'demos/schema_demo.dart';
 import 'demos/sensor_demo.dart';
+import 'demos/sandglass_rive_demo.dart' show registerSandglassRiveDemo;
 import 'demos/session_host_demo.dart' show registerSessionHostDemo;
 import 'demos/snake_game_demo.dart';
 import 'demos/storage_analyze_demo.dart';
@@ -88,6 +89,7 @@ void registerAllDemos() {
   registerNovelReaderDemo();
   registerVolumeDecayDemo();
   registerRiveDemo();
+  registerSandglassRiveDemo();
   registerBlockEditorDemo();
   registerPigmentPaletteDemo();
   registerPriceCompareDemo();
