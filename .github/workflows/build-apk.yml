@@ -133,9 +133,58 @@ jobs:
   #
   # 跨境链路那点事（哪些机器必挂、为什么降 MTU 也没用）写在 scripts/publish-apk.sh
   # 的头部注释里，那里才是真正干活的地方。
+  #
+  # 两次机会：GitHub 的 ubuntu-latest 池里混着一批加速网络（SR-IOV / MTU 9001）
+  # 机器，到分发服务器的数据面不通（实测 20KB/s），runner 内部无解、只能换一台。
+  # 所以第一次上传标 continue-on-error（坏机器会被 1MB 探针在十几秒内判死），
+  # 失败后由下面的 publish-fallback 在另一台 runner 上再传一次；两次都失败才算
+  # 这条流水线红 —— 依旧不吞错误（线上包悄悄停在旧版本比红一次严重得多）。
   publish:
+    name: 分发上传（第 1 次）
     needs: build
     if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    # job 级 continue-on-error 会把失败从 needs.<job>.result 里抹成 success，
+    # 所以成败用 job 输出 publish_ok 传给下面的 publish-fallback —— 别改成
+    # 读 needs.publish.result，那样换机重试永远不会触发、错误也会被吞掉。
+    continue-on-error: true
+    outputs:
+      publish_ok: ${{ steps.upload.outputs.publish_ok }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Download APK artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: flutter-app-arm64-${{ github.sha }}
+          path: apk
+
+      - name: Publish to file server
+        id: upload
+        # 无论脚本成败都先写输出再原样退出：失败时 continue-on-error 保住整条
+        # 流水线，publish_ok=false 让换机重试接手；成功时 publish_ok=true 跳过重试。
+        run: |
+          APK_FILE=$(find apk -name "*.apk" | head -1)
+          set +e
+          bash scripts/publish-apk.sh "$APK_FILE"
+          RC=$?
+          set -e
+          if [ "$RC" = "0" ]; then
+            echo "publish_ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "publish_ok=false" >> "$GITHUB_OUTPUT"
+          fi
+          exit "$RC"
+
+  # 第一次上传撞上坏机器时自动换一台再传，不用人再点 Re-run failed jobs。
+  # 前一次成功就跳过，正常流水线不多花时间；两次都失败这条流水线才红。
+  publish-fallback:
+    name: 分发上传（换机重试）
+    needs: [build, publish]
+    # always() 保证第 1 次 job 失败时这里也会被调度；成败只看输出 publish_ok，
+    # 不看 needs.publish.result（后者已被 continue-on-error 抹成 success）。
+    if: always() && needs.build.result == 'success' && github.event_name != 'pull_request' && needs.publish.outputs.publish_ok != 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code

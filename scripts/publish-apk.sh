@@ -21,10 +21,13 @@
 # 把 guest 侧 MTU 降到 1300 也没用（实测仍 19KB/s），所以**这不是 MTU 问题，是那批
 # 机器的数据面到这台服务器不通**，从 runner 内部无法绕开。
 #
-# 结论：碰到坏机器只能换一台 —— 也就是「重跑这个 job」。所以这里做两件事：
+# 结论：碰到坏机器只能换一台。换机由工作流自动做（`publish` 失败后
+# `publish-fallback` 在新 runner 上再跑一次本脚本），不用人再点 Re-run。
+# 所以这里做两件事：
 #   1. 先用 1MB 探针（`--speed-limit` 8 秒没进度就算死）判定链路，坏机器立刻报错，
 #      把「换机器」写在错误信息里，而不是傻等 5×20 秒；
 #   2. 好机器上照旧重试（跨境链路仍会偶发劣化），5 次都失败才红。
+# 两次上传（publish + publish-fallback）都失败时流水线仍然是红的 —— 不吞错误。
 #
 # ## 不吞错误
 #
@@ -90,8 +93,8 @@ echo "链路预检: exit=$PROBE_RC · ${PROBE_SPEED:-0} B/s"
 
 if [ "$LINK_OK" != "true" ] && [ "$IFACE_MTU" != "?" ] && [ "$IFACE_MTU" -gt 1500 ]; then
   echo "::error::这台 runner 到分发服务器的数据面不通：网卡 $IFACE 是巨帧加速网络（MTU $IFACE_MTU），实测只有约 20KB/s（$SIZE 字节永远传不完）。"
-  echo "::error::降 MTU 无效（实测仍 19KB/s）—— 只能换一台机器："
-  echo "::error::在本页右上角 Re-run → Re-run failed jobs，或命令行 \`gh run rerun <run-id> --failed\`。"
+  echo "::error::降 MTU 无效（实测仍 19KB/s）—— 只能换一台机器。"
+  echo "::error::工作流会自动换机重试（publish 失败后 publish-fallback 在新 runner 上再传）；若两次都失败，才会停在红色，届时手动 Re-run failed jobs。"
   echo "::error::publish 是独立 job，只下载产物 + 上传，重跑约 1 分钟，不用再等 12 分钟构建。"
   write_summary "❌" "没通过链路预检" "$LOCAL_SHA" "网卡 $IFACE / MTU $IFACE_MTU（加速网络），预检 ${PROBE_SPEED:-0} B/s"
   exit 1
