@@ -7,6 +7,11 @@
 
 ---
 
+## 2026-12-17
+
+### Lab（lab）
+- **fix** **沙漏倒计时 Rive demo 在 Flutter 里整页空白（任务 #38 第 9 轮）**：app 内一直停在「只有卡片轮廓的骨架页」——文字全丢、流沙不动、控制无响应。根因是 `.riv` 的脚本用 AnimaScript（`scripting: wasm`）编译，而 Flutter 运行时（`rive` / `rive_native`）只带 Luau 脚本运行时、没有 WebAssembly 那一套：脚本模块加载失败（`ScriptAsset doesn't have a generator function …`），连带把整页文字一起吞掉。解决：沙图工程为三个脚本各补一份 `.luau` twin（sand/panel/stick），默认切到 `scripting: bytecode` 出 Luau 版 `.riv`（AnimaScript twin 保留，改一行 yaml 可切回），并把该 `.riv` 复制进 `assets/rive/sandglass/`；demo 的 `FileLoader` 改用 `Factory.flutter`（脚本、数据绑定、指针与文字均实测可用，且不依赖原生生图上下文）。验证：CLI `--verify`/`--screenshot` 与生命周期/拖动/预设/配色/自由流速检查全过；在 Flutter 运行时里渲染实测文字、五色卡点、流沙与暂停（暂停后 `fillWidth` 保持不变）、预设与配色点按均生效。
+
 ## 2026-12-14
 
 ### 日历（calendar）

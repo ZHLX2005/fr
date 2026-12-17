@@ -57,9 +57,12 @@ class _SandglassPageState extends State<_SandglassPage>
   /// 两次写入之间的最小变化量，避免每帧都把相同的值推给沙图。
   static const double _epsilon = 0.005;
 
+  /// 用 Flutter 渲染器：沙图的 Luau 脚本、数据绑定、文字与指针命中在它
+  /// 上面端到端实测可用；Factory.rive 走原生纹理与额外的原生生图上下文，
+  /// 本地无从验证。页面每帧只有四次 drawPath，Flutter 画布足够。
   late final rive.FileLoader _fileLoader = rive.FileLoader.fromAsset(
     _asset,
-    riveFactory: rive.Factory.rive,
+    riveFactory: rive.Factory.flutter,
   );
 
   StreamSubscription<AccelerometerEvent>? _sensorSub;
