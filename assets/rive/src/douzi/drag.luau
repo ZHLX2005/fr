@@ -6,9 +6,14 @@
 -- floating zzz).
 --
 -- The markup owns the art, the timelines (Idle / Walk / Wave / Cheer / Blink /
--- Ambient) and the state machine. This script only writes the transform of
--- dedicated wrapper nodes -- never a node a timeline keys -- and one view
--- model boolean, `held`, that switches the Drag Pose layer.
+-- Ambient / Expression Tour) and the state machine. This script only writes
+-- the transform of dedicated wrapper nodes -- never a node a timeline keys --
+-- and one view model boolean, `held`, that switches the Drag Pose layer.
+--
+-- Opening show: the machine now enters "Expression Tour" first, a keyed
+-- timeline that presents dizzy / tongue / sleepy once each. For its first
+-- TOUR_TIME seconds this script holds off writing the expression overlays so
+-- the timeline owns them; any touch ends the show and hands them right back.
 --
 -- Nodes it drives, found by name in the artboard:
 --   drag_root / swing / squash    the pulled body, its swing about the grab
@@ -58,6 +63,10 @@ local DIZZY_DIST = 68.0
 local CHEEKY_TIME = 0.7
 local SLEEPY_AFTER = 12.0
 local ZZZ_BASE_Y = -94.0
+
+-- opening "Expression Tour" handoff: the keyed tour (370 frames ≈ 6.17s)
+-- owns the expression overlays until it ends or the first touch cuts it short
+local TOUR_TIME = 6.3
 
 local MIN_SCALE = 0.001
 
@@ -117,6 +126,7 @@ type Driver = {
     cheekyUntil: number,
     sleepy: number, -- left alone: droopy eyes and floating zzz
     lastTouch: number,
+    tourUntil: number, -- while t < this, expression overlays belong to the tour timeline
 }
 
 local function clamp(v: number, lo: number, hi: number): number
@@ -324,6 +334,12 @@ local function apply(self: Driver)
         rArm.rotation = 1.0 * s - flail
     end
 
+    -- during the opening tour the keyed timeline owns the expression overlays
+    -- (both sides writing would fight, last writer wins); skip until it ends
+    if self.t < self.tourUntil then
+        return
+    end
+
     local eyes = self.eyes
     if eyes ~= nil then
         local k = clamp((1.0 + 0.25 * s) * (1.0 - hp) * (1.0 - dz), MIN_SCALE, 2.0)
@@ -408,6 +424,8 @@ local function pointerDown(self: Driver, event: PointerEvent)
     self.phase = 1
     self.tapped = false
     self.lastTouch = self.t
+    -- any touch ends the opening show; faces answer immediately from here on
+    self.tourUntil = 0.0
     event:hit()
 end
 
@@ -564,6 +582,7 @@ return function(context: Context): Layout<Driver>
         cheekyUntil = 0.0,
         sleepy = 0.0,
         lastTouch = 0.0,
+        tourUntil = TOUR_TIME,
         init = init,
         advance = advance,
         pointerDown = pointerDown,
