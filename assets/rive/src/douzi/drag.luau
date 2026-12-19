@@ -1,0 +1,492 @@
+-- Douzi drag driver: drag the character around, let go and it springs home
+-- with a bounce. While held it hangs from the grab point and swings, kicks
+-- its legs, raises its arms and pulls a surprised face; it lands with a happy
+-- one.
+--
+-- The markup owns the art, the timelines (Idle / Walk / Wave / Cheer / Blink /
+-- Ambient) and the state machine. This script only writes the transform of
+-- dedicated wrapper nodes -- never a node a timeline keys -- and one view
+-- model boolean, `held`, that switches the Drag Pose layer.
+--
+-- Nodes it drives, found by name in the artboard:
+--   drag_root / swing / squash    the pulled body, its swing about the grab
+--                                 point, and the squash-stretch about the feet
+--   head_swing, hair_swing        secondary lag
+--   larm_swing, rarm_swing        raised and flailing arms while held
+--   lleg_swing, rleg_swing        dangling legs with an alternating kick
+--   eyes_expr, eyes_happy,        expressions: wide eyes, happy ^ ^ eyes,
+--   mouth_open, mouth_smile,      open "o" / smile mouth, bigger blush
+--   blush_expr
+
+local FEET_X = 157.5
+local FEET_Y = 262.0
+local BODY_X = 157.5
+local BODY_Y = 160.0
+local BODY_RX = 90.0
+local BODY_RY = 120.0
+
+local DRAG_START = 6.0
+local SOFT_KNEE = 60.0
+local SOFT_LIMIT = 120.0
+
+-- position spring: stiff while following the pointer, underdamped on release
+local K_HELD = 1500.0
+local C_HELD = 70.0
+local K_FREE = 320.0
+local C_FREE = 13.5
+
+-- swing about the grab point, driven by horizontal speed
+local K_SWING = 130.0
+local C_SWING = 6.0
+local SWING_GAIN = 0.00075
+local SWING_MAX = 0.55
+
+-- squash and stretch: stretched by speed while held, jellied by the landing
+local K_SQUASH = 240.0
+local C_SQUASH = 10.0
+local STRETCH_GAIN = 0.00028
+local STRETCH_MAX = 0.14
+
+local MIN_SCALE = 0.001
+
+type Driver = {
+    t: number,
+    context: Context?,
+    artboard: ArtboardView?,
+    vm: ViewModel?,
+    tap: PropertyTrigger?,
+    held: Property<boolean>?,
+    -- driven wrapper nodes
+    dragRoot: NodeData?,
+    swing: NodeData?,
+    squash: NodeData?,
+    head: NodeData?,
+    lArm: NodeData?,
+    rArm: NodeData?,
+    lLeg: NodeData?,
+    rLeg: NodeData?,
+    hair: NodeData?,
+    eyes: NodeData?,
+    eyesHappy: NodeData?,
+    mouthOpen: NodeData?,
+    mouthSmile: NodeData?,
+    blush: NodeData?,
+    -- drag state
+    phase: number, -- 0 idle, 1 pressed, 2 dragging
+    springing: boolean,
+    tapped: boolean,
+    approaching: boolean,
+    landed: boolean,
+    pointerId: number,
+    downX: number,
+    downY: number,
+    grabX: number, -- the grabbed point, in home (artboard) coordinates
+    grabY: number,
+    targetX: number,
+    targetY: number,
+    posX: number, -- body displacement from home
+    posY: number,
+    velX: number,
+    velY: number,
+    angle: number, -- swing about the grab point
+    angVel: number,
+    sq: number, -- squash / stretch offset (scaleY = 1 + sq)
+    sqVel: number,
+    -- smoothed expression blends
+    surprise: number,
+    happy: number,
+    happyUntil: number,
+}
+
+local function clamp(v: number, lo: number, hi: number): number
+    if v < lo then
+        return lo
+    end
+    if v > hi then
+        return hi
+    end
+    return v
+end
+
+local function find(ab: ArtboardView?, name: string): NodeData?
+    if ab == nil then
+        return nil
+    end
+    return ab:node(name)
+end
+
+local function bindNodes(self: Driver)
+    local ab = self.artboard
+    if ab == nil then
+        return
+    end
+    self.dragRoot = find(ab, 'drag_root')
+    self.swing = find(ab, 'swing')
+    self.squash = find(ab, 'squash')
+    self.head = find(ab, 'head_swing')
+    self.lArm = find(ab, 'larm_swing')
+    self.rArm = find(ab, 'rarm_swing')
+    self.lLeg = find(ab, 'lleg_swing')
+    self.rLeg = find(ab, 'rleg_swing')
+    self.hair = find(ab, 'hair_swing')
+    self.eyes = find(ab, 'eyes_expr')
+    self.eyesHappy = find(ab, 'eyes_happy')
+    self.mouthOpen = find(ab, 'mouth_open')
+    self.mouthSmile = find(ab, 'mouth_smile')
+    self.blush = find(ab, 'blush_expr')
+end
+
+local function bindVm(self: Driver)
+    local vm = self.vm
+    if vm == nil then
+        return
+    end
+    if self.tap == nil then
+        self.tap = vm:getTrigger('Tap')
+    end
+    if self.held == nil then
+        self.held = vm:getBoolean('held')
+    end
+end
+
+-- Soft radial limit on how far the body can be pulled from home.
+local function soften(x: number, y: number): (number, number)
+    local d = math.sqrt(x * x + y * y)
+    if d <= SOFT_KNEE then
+        return x, y
+    end
+    local over = d - SOFT_KNEE
+    local span = SOFT_LIMIT - SOFT_KNEE
+    local limited = SOFT_KNEE + span * (over / (over + span))
+    local s = limited / d
+    return x * s, y * s
+end
+
+local function hitBody(self: Driver, px: number, py: number): boolean
+    local dx = (px - (BODY_X + self.posX)) / BODY_RX
+    local dy = (py - (BODY_Y + self.posY)) / BODY_RY
+    return dx * dx + dy * dy <= 1.0
+end
+
+local function step(self: Driver, h: number)
+    local held = self.phase == 2
+    local k = if held then K_HELD else K_FREE
+    local c = if held then C_HELD else C_FREE
+    local ax = -k * (self.posX - self.targetX) - c * self.velX
+    local ay = -k * (self.posY - self.targetY) - c * self.velY
+    self.velX += ax * h
+    self.velY += ay * h
+    self.posX += self.velX * h
+    self.posY += self.velY * h
+
+    local wantAngle = clamp(self.velX * SWING_GAIN, -SWING_MAX, SWING_MAX)
+    local angAcc = -K_SWING * (self.angle - wantAngle) - C_SWING * self.angVel
+    self.angVel += angAcc * h
+    self.angle += self.angVel * h
+
+    local speed = math.sqrt(self.velX * self.velX + self.velY * self.velY)
+    local wantSq = if held then clamp(speed * STRETCH_GAIN, 0.0, STRETCH_MAX) else 0.0
+    local sqAcc = -K_SQUASH * (self.sq - wantSq) - C_SQUASH * self.sqVel
+    self.sqVel += sqAcc * h
+    self.sq += self.sqVel * h
+
+    if self.springing and not held and not self.landed then
+        local approach = self.posX * self.velX + self.posY * self.velY
+        if approach < -1.0 then
+            self.approaching = true
+        elseif self.approaching and approach >= 0.0 then
+            self.landed = true
+            self.sqVel -= clamp(speed * 0.0042, 0.0, 2.2)
+        end
+    end
+end
+
+local function settle(self: Driver)
+    if math.abs(self.posX) < 0.25
+        and math.abs(self.posY) < 0.25
+        and math.abs(self.velX) < 3.0
+        and math.abs(self.velY) < 3.0
+        and math.abs(self.angle) < 0.004
+        and math.abs(self.angVel) < 0.03
+        and math.abs(self.sq) < 0.006
+        and math.abs(self.sqVel) < 0.08 then
+        self.posX = 0.0
+        self.posY = 0.0
+        self.velX = 0.0
+        self.velY = 0.0
+        self.angle = 0.0
+        self.angVel = 0.0
+        self.sq = 0.0
+        self.sqVel = 0.0
+        self.landed = false
+        self.approaching = false
+        self.springing = false
+        self.tapped = false
+    end
+end
+
+local function blendFaces(self: Driver, dt: number)
+    local wantSurprise = if self.phase == 2 then 1.0 else 0.0
+    local wantHappy = if self.t < self.happyUntil then 1.0 else 0.0
+    local rateS = if wantSurprise > self.surprise then 20.0 else 12.0
+    self.surprise += (wantSurprise - self.surprise) * (1.0 - math.exp(-rateS * dt))
+    local rateH = if wantHappy > self.happy then 18.0 else 7.0
+    self.happy += (wantHappy - self.happy) * (1.0 - math.exp(-rateH * dt))
+end
+
+local function apply(self: Driver)
+    local s = self.surprise
+    local hp = self.happy
+
+    local dr = self.dragRoot
+    if dr ~= nil then
+        dr.x = self.grabX + self.posX
+        dr.y = self.grabY + self.posY
+    end
+    local sw = self.swing
+    if sw ~= nil then
+        sw.rotation = self.angle
+    end
+    local sq = self.squash
+    if sq ~= nil then
+        sq.x = FEET_X - self.grabX
+        sq.y = FEET_Y - self.grabY
+        sq.scaleX = clamp(1.0 - self.sq * 0.55, 0.75, 1.3)
+        sq.scaleY = clamp(1.0 + self.sq, 0.6, 1.35)
+    end
+
+    local head = self.head
+    if head ~= nil then
+        head.rotation = clamp(-self.angle * 0.35, -0.3, 0.3)
+    end
+    local hair = self.hair
+    if hair ~= nil then
+        hair.rotation = clamp(-self.angVel * 0.06 - self.angle * 0.1, -0.14, 0.14)
+    end
+
+    local kick = math.sin(self.t * 12.0) * s
+    local trail = clamp(self.velX * 0.0018, -0.9, 0.9) * s
+    local lLeg = self.lLeg
+    if lLeg ~= nil then
+        lLeg.rotation = trail + kick * 0.22
+    end
+    local rLeg = self.rLeg
+    if rLeg ~= nil then
+        rLeg.rotation = trail - kick * 0.22
+    end
+    local flail = math.sin(self.t * 13.0) * 0.14 * s
+    local lArm = self.lArm
+    if lArm ~= nil then
+        lArm.rotation = -1.0 * s + flail
+    end
+    local rArm = self.rArm
+    if rArm ~= nil then
+        rArm.rotation = 1.0 * s - flail
+    end
+
+    local eyes = self.eyes
+    if eyes ~= nil then
+        local k = clamp((1.0 + 0.25 * s) * (1.0 - hp), MIN_SCALE, 2.0)
+        eyes.scaleX = k
+        eyes.scaleY = k
+    end
+    local eyesHappy = self.eyesHappy
+    if eyesHappy ~= nil then
+        local k = clamp(hp, MIN_SCALE, 1.0)
+        eyesHappy.scaleX = k
+        eyesHappy.scaleY = k
+    end
+    local mouthOpen = self.mouthOpen
+    if mouthOpen ~= nil then
+        local k = clamp(s * (1.0 - hp), MIN_SCALE, 1.2)
+        mouthOpen.scaleX = k
+        mouthOpen.scaleY = k
+    end
+    local mouthSmile = self.mouthSmile
+    if mouthSmile ~= nil then
+        local k = clamp(hp, MIN_SCALE, 1.15)
+        mouthSmile.scaleX = k
+        mouthSmile.scaleY = k
+    end
+    local blush = self.blush
+    if blush ~= nil then
+        local k = 1.0 + 0.35 * math.max(hp, s * 0.5)
+        blush.scaleX = k
+        blush.scaleY = k
+    end
+end
+
+local function syncHeld(self: Driver)
+    local prop = self.held
+    if prop == nil then
+        return
+    end
+    local want = self.phase == 2 or (self.springing and not self.tapped)
+    if prop.value ~= want then
+        prop.value = want
+    end
+end
+
+local function pointerDown(self: Driver, event: PointerEvent)
+    if self.phase ~= 0 then
+        return
+    end
+    local px = event.position.x
+    local py = event.position.y
+    if not hitBody(self, px, py) then
+        return
+    end
+    self.pointerId = event.id
+    self.downX = px
+    self.downY = py
+    self.phase = 1
+    self.tapped = false
+    event:hit()
+end
+
+local function pointerMove(self: Driver, event: PointerEvent)
+    if self.phase == 1 then
+        if event.id ~= self.pointerId then
+            return
+        end
+        local dx = event.position.x - self.downX
+        local dy = event.position.y - self.downY
+        if dx * dx + dy * dy >= DRAG_START * DRAG_START then
+            self.phase = 2
+            self.springing = false
+            self.tapped = false
+            self.landed = false
+            self.approaching = false
+            self.happyUntil = 0.0
+            self.grabX = self.downX - self.posX
+            self.grabY = self.downY - self.posY
+        end
+    end
+    if self.phase == 2 and event.id == self.pointerId then
+        local tx = event.position.x - self.grabX
+        local ty = event.position.y - self.grabY
+        self.targetX, self.targetY = soften(tx, ty)
+        event:hit()
+    end
+end
+
+local function pointerUp(self: Driver, event: PointerEvent)
+    if event.id ~= self.pointerId then
+        return
+    end
+    if self.phase == 1 then
+        -- a press that never travelled is a tap: let the machine play Cheer
+        self.phase = 0
+        if self.springing then
+            self.tapped = true
+        end
+        local tap = self.tap
+        if tap ~= nil then
+            tap:fire()
+        end
+        event:hit()
+    elseif self.phase == 2 then
+        self.phase = 0
+        self.springing = true
+        self.tapped = false
+        self.landed = false
+        self.approaching = false
+        self.targetX = 0.0
+        self.targetY = 0.0
+        self.happyUntil = self.t + 1.25
+        event:hit()
+    end
+end
+
+local function init(self: Driver, context: Context): boolean
+    self.context = context
+    self.artboard = context:artboard()
+    self.vm = context:viewModel()
+    bindNodes(self)
+    if self.vm ~= nil then
+        bindVm(self)
+    end
+    return true
+end
+
+local function advance(self: Driver, seconds: number): boolean
+    local dt = clamp(seconds, 0.0, 0.1)
+    self.t += dt
+    if self.artboard == nil and self.context ~= nil then
+        self.artboard = self.context:artboard()
+        bindNodes(self)
+    end
+    if self.vm == nil and self.context ~= nil then
+        self.vm = self.context:viewModel()
+    end
+    if self.vm ~= nil and (self.tap == nil or self.held == nil) then
+        bindVm(self)
+    end
+    if self.phase == 2 or self.springing then
+        local substeps = math.max(1, math.ceil(dt / (1.0 / 240.0)))
+        local h = dt / substeps
+        for _ = 1, substeps do
+            step(self, h)
+        end
+        if self.springing and self.phase ~= 2 then
+            settle(self)
+        end
+    end
+    blendFaces(self, dt)
+    apply(self)
+    syncHeld(self)
+    return true
+end
+
+return function(context: Context): Layout<Driver>
+    return {
+        t = 0,
+        context = context,
+        artboard = nil,
+        vm = nil,
+        tap = nil,
+        held = nil,
+        dragRoot = nil,
+        swing = nil,
+        squash = nil,
+        head = nil,
+        lArm = nil,
+        rArm = nil,
+        lLeg = nil,
+        rLeg = nil,
+        hair = nil,
+        eyes = nil,
+        eyesHappy = nil,
+        mouthOpen = nil,
+        mouthSmile = nil,
+        blush = nil,
+        phase = 0,
+        springing = false,
+        tapped = false,
+        approaching = false,
+        landed = false,
+        pointerId = -1,
+        downX = 0.0,
+        downY = 0.0,
+        grabX = FEET_X,
+        grabY = FEET_Y,
+        targetX = 0.0,
+        targetY = 0.0,
+        posX = 0.0,
+        posY = 0.0,
+        velX = 0.0,
+        velY = 0.0,
+        angle = 0.0,
+        angVel = 0.0,
+        sq = 0.0,
+        sqVel = 0.0,
+        surprise = 0.0,
+        happy = 0.0,
+        happyUntil = 0.0,
+        init = init,
+        advance = advance,
+        pointerDown = pointerDown,
+        pointerMove = pointerMove,
+        pointerUp = pointerUp,
+    }
+end

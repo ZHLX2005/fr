@@ -1,8 +1,8 @@
 name: douzi-rive
-workspace: 1449195  # joke
+workspace: 1379947  # Educational Space
 logs:
   file: build/rive.log
   problems: build/problems.log
 push:
-  projectId: 1784331
-  fileId: 2804816
+  projectId: 1837035
+  fileId: 2806550
