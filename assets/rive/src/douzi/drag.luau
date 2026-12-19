@@ -1,11 +1,10 @@
 -- Douzi drag driver: drag the character around, let go and it springs home
 -- with a bounce. While held it hangs from the grab point and swings, kicks
--- its legs, raises its arms and pulls a surprised face; it lands with a happy
--- one. Stretch it far while held and it goes dizzy (x x eyes, wavy mouth);
--- a quick tap sticks its tongue out; left alone it dozes off (droopy eyes,
--- floating zzz). Release fast while thrown at the frame and it slams into the
--- artboard edge, bounces off and pulls a hurt >< face that melts into a
--- teary T T pout before settling back to idle.
+-- its legs, raises its arms and pulls a surprised face. Stretch it far while
+-- held and it goes dizzy (x x eyes, wavy mouth); left alone it dozes off
+-- (droopy eyes, floating zzz). Release fast while thrown at the frame and it
+-- slams into the artboard edge, bounces off and pulls a hurt >< face that
+-- melts into a teary T T pout before settling back to idle.
 --
 -- The markup owns the art, the timelines (Idle / Walk / Wave / Cheer / Blink /
 -- Ambient / Expression Tour) and the state machine. This script only writes
@@ -13,14 +12,14 @@
 -- and one view model boolean, `held`, that switches the Drag Pose layer.
 --
 -- Eyes switch instantly: when the face changes the eye glyphs hard-cut in a
--- single frame (priority tt > hurt > dizzy > happy > normal), no scale-up
+-- single frame (priority tt > hurt > dizzy > normal), no scale-up
 -- cross-fade; mouths keep their eased pops and the sleepy droop stays slow.
 --
 -- Opening show: the machine now enters "Expression Tour" first, a keyed
--- timeline that presents dizzy / tongue / sleepy / hurt >< / teary T T once
--- each. For its first TOUR_TIME seconds this script holds off writing the
--- expression overlays so the timeline owns them; any touch ends the show and
--- hands them right back.
+-- timeline that presents dizzy / sleepy / hurt >< / teary T T once each. For
+-- its first TOUR_TIME seconds this script holds off writing the expression
+-- overlays so the timeline owns them; any touch ends the show and hands them
+-- right back.
 --
 -- Nodes it drives, found by name in the artboard:
 --   drag_root / swing / squash    the pulled body, its swing about the grab
@@ -28,13 +27,11 @@
 --   head_swing, hair_swing        secondary lag
 --   larm_swing, rarm_swing        raised and flailing arms while held
 --   lleg_swing, rleg_swing        dangling legs with an alternating kick
---   eyes_expr, eyes_happy,        expressions: wide eyes, happy ^ ^ eyes,
---   eyes_dizzy, eyes_squint,      dizzy x x eyes, hurt > < eyes, teary T T
---   eyes_tt, mouth_open,          eyes, open "o" / smile / wavy / pout mouth,
---   mouth_smile, mouth_wavy,      tongue, bigger blush, floating zzz,
---   mouth_sad, tongue_expr,       two trembling tears
---   blush_expr, zzz_expr,
---   tears_expr
+--   eyes_expr, eyes_dizzy,        expressions: wide eyes, dizzy x x eyes,
+--   eyes_squint, eyes_tt,         hurt > < eyes, teary T T eyes, open "o" /
+--   mouth_open, mouth_wavy,       wavy / pout mouth, bigger blush, floating
+--   mouth_sad, blush_expr,        zzz, two trembling tears
+--   zzz_expr, tears_expr
 
 local FEET_X = 157.5
 local FEET_Y = 262.0
@@ -82,20 +79,19 @@ local STRETCH_GAIN = 0.00034
 local STRETCH_MAX = 0.18
 
 -- expressions: a grab stretches it awake, pulling far out makes it dizzy,
--- a quick tap sticks the tongue out, being left alone makes it doze off,
--- a hard throw into the frame hurts (><) then turns teary (T T)
+-- being left alone makes it doze off, a hard throw into the frame hurts (><)
+-- then turns teary (T T)
 local PICKUP_STRETCH = 0.35
 local DIZZY_DIST = 68.0
-local CHEEKY_TIME = 0.7
 local SLEEPY_AFTER = 12.0
 local ZZZ_BASE_Y = -94.0
 local HURT_HOLD = 0.55
 local SAD_TIME = 1.15
 local TEARS_BASE_Y = -26.0
 
--- opening "Expression Tour" handoff: the keyed tour (590 frames ≈ 9.83s)
+-- opening "Expression Tour" handoff: the keyed tour (470 frames ≈ 7.83s)
 -- owns the expression overlays until it ends or the first touch cuts it short
-local TOUR_TIME = 10.0
+local TOUR_TIME = 8.0
 
 local MIN_SCALE = 0.001
 
@@ -117,15 +113,12 @@ type Driver = {
     rLeg: NodeData?,
     hair: NodeData?,
     eyes: NodeData?,
-    eyesHappy: NodeData?,
     eyesDizzy: NodeData?,
     eyesSquint: NodeData?,
     eyesTT: NodeData?,
     mouthOpen: NodeData?,
-    mouthSmile: NodeData?,
     mouthWavy: NodeData?,
     mouthSad: NodeData?,
-    tongueNode: NodeData?,
     blush: NodeData?,
     zzz: NodeData?,
     tears: NodeData?,
@@ -159,15 +152,11 @@ type Driver = {
     sqVel: number,
     -- smoothed expression blends
     surprise: number,
-    happy: number,
-    happyUntil: number,
     dizzy: number, -- held far from home: x x eyes and wavy mouth
     hurt: number, -- wall impact: > < eyes and wavy mouth
     hurtUntil: number,
     sad: number, -- after the hurt: T T eyes, pout and tears
     sadUntil: number,
-    cheeky: number, -- tongue out shortly after a tap
-    cheekyUntil: number,
     sleepy: number, -- left alone: droopy eyes and floating zzz
     lastTouch: number,
     tourUntil: number, -- while t < this, expression overlays belong to the tour timeline
@@ -205,15 +194,12 @@ local function bindNodes(self: Driver)
     self.rLeg = find(ab, 'rleg_swing')
     self.hair = find(ab, 'hair_swing')
     self.eyes = find(ab, 'eyes_expr')
-    self.eyesHappy = find(ab, 'eyes_happy')
     self.eyesDizzy = find(ab, 'eyes_dizzy')
     self.eyesSquint = find(ab, 'eyes_squint')
     self.eyesTT = find(ab, 'eyes_tt')
     self.mouthOpen = find(ab, 'mouth_open')
-    self.mouthSmile = find(ab, 'mouth_smile')
     self.mouthWavy = find(ab, 'mouth_wavy')
     self.mouthSad = find(ab, 'mouth_sad')
-    self.tongueNode = find(ab, 'tongue_expr')
     self.blush = find(ab, 'blush_expr')
     self.zzz = find(ab, 'zzz_expr')
     self.tears = find(ab, 'tears_expr')
@@ -259,7 +245,6 @@ local function wallImpact(self: Driver, speed: number)
     self.landed = false
     self.approaching = false
     self.tapped = false
-    self.happyUntil = 0.0
     self.sqVel -= clamp(speed * 0.0062, 0.35, 3.2)
     self.hurtUntil = self.t + HURT_HOLD
     self.sadUntil = self.hurtUntil + SAD_TIME
@@ -389,22 +374,16 @@ local function blendFaces(self: Driver, dt: number)
     local wantDizzy = if held and dist >= DIZZY_DIST then 1.0 else 0.0
     local wantHurt = if self.t < self.hurtUntil then 1.0 else 0.0
     local wantSad = if self.t >= self.hurtUntil and self.t < self.sadUntil then 1.0 else 0.0
-    local wantHappy = if self.t < self.happyUntil then 1.0 else 0.0
-    local wantCheeky = if self.t < self.cheekyUntil then 1.0 else 0.0
     local dozing = not held and not self.springing and not self.flinging
     local wantSleepy = if dozing and self.t - self.lastTouch > SLEEPY_AFTER then 1.0 else 0.0
     local rateS = if wantSurprise > self.surprise then 20.0 else 12.0
     self.surprise += (wantSurprise - self.surprise) * (1.0 - math.exp(-rateS * dt))
-    local rateH = if wantHappy > self.happy then 18.0 else 7.0
-    self.happy += (wantHappy - self.happy) * (1.0 - math.exp(-rateH * dt))
     local rateD = if wantDizzy > self.dizzy then 14.0 else 8.0
     self.dizzy += (wantDizzy - self.dizzy) * (1.0 - math.exp(-rateD * dt))
     local rateU = if wantHurt > self.hurt then 30.0 else 10.0
     self.hurt += (wantHurt - self.hurt) * (1.0 - math.exp(-rateU * dt))
     local rateA = if wantSad > self.sad then 14.0 else 6.0
     self.sad += (wantSad - self.sad) * (1.0 - math.exp(-rateA * dt))
-    local rateC = if wantCheeky > self.cheeky then 22.0 else 14.0
-    self.cheeky += (wantCheeky - self.cheeky) * (1.0 - math.exp(-rateC * dt))
     local rateL = if wantSleepy > self.sleepy then 1.1 else 5.0
     self.sleepy += (wantSleepy - self.sleepy) * (1.0 - math.exp(-rateL * dt))
 end
@@ -412,11 +391,9 @@ end
 local function apply(self: Driver)
     local held = self.phase == 2
     local s = self.surprise
-    local hp = self.happy
     local dz = self.dizzy
     local hu = self.hurt
     local sd = self.sad
-    local ck = self.cheeky
     local sl = self.sleepy
 
     local dr = self.dragRoot
@@ -474,28 +451,19 @@ local function apply(self: Driver)
     local eyes = self.eyes
     if eyes ~= nil then
         -- Eyes cut instantly between glyphs (no cross-fade): exactly one mode
-        -- shows per frame, priority tt > hurt > dizzy > happy > normal. The
+        -- shows per frame, priority tt > hurt > dizzy > normal. The
         -- sleepy droop stays a slow drowse (part of the approved zzz look).
         local far = math.sqrt(self.targetX * self.targetX + self.targetY * self.targetY)
         local wantDizzyNow = held and far >= DIZZY_DIST
         local wantHurtNow = self.t < self.hurtUntil
         local wantSadNow = self.t >= self.hurtUntil and self.t < self.sadUntil
-        local wantHappyNow = self.t < self.happyUntil
-        local wantCheekyNow = self.t < self.cheekyUntil
         local showTT = wantSadNow
         local showSquint = wantHurtNow and not showTT
         local showDizzy = wantDizzyNow and not (showSquint or showTT)
-        local showHappy = (wantHappyNow or wantCheekyNow) and not (showDizzy or showSquint or showTT)
-        local eyesHidden = showTT or showSquint or showDizzy or showHappy
+        local eyesHidden = showTT or showSquint or showDizzy
         local k = if eyesHidden then MIN_SCALE elseif held then 1.25 else 1.0
         eyes.scaleX = k
         eyes.scaleY = k * (1.0 - 0.55 * sl)
-        local eyesHappy = self.eyesHappy
-        if eyesHappy ~= nil then
-            local bounce = if showHappy then 1.0 + 0.05 * math.sin(self.t * 9.0) else 1.0
-            eyesHappy.scaleX = if showHappy then 1.0 else MIN_SCALE
-            eyesHappy.scaleY = (if showHappy then 1.0 else MIN_SCALE) * bounce
-        end
         local eyesDizzy = self.eyesDizzy
         if eyesDizzy ~= nil then
             local kD = if showDizzy then 1.0 else MIN_SCALE
@@ -522,19 +490,13 @@ local function apply(self: Driver)
     end
     local mouthOpen = self.mouthOpen
     if mouthOpen ~= nil then
-        local k = clamp(s * (1.0 - hp) * (1.0 - dz), MIN_SCALE, 1.2)
+        local k = clamp(s * (1.0 - dz), MIN_SCALE, 1.2)
         mouthOpen.scaleX = k
         mouthOpen.scaleY = k
     end
-    local mouthSmile = self.mouthSmile
-    if mouthSmile ~= nil then
-        local k = clamp((hp + 0.8 * ck * (1.0 - sl)) * (1.0 - sl * 0.6), MIN_SCALE, 1.15)
-        mouthSmile.scaleX = k
-        mouthSmile.scaleY = k
-    end
     local mouthWavy = self.mouthWavy
     if mouthWavy ~= nil then
-        local k = clamp((dz + hu) * (1.0 - hp), MIN_SCALE, 1.1)
+        local k = clamp(dz + hu, MIN_SCALE, 1.1)
         mouthWavy.scaleX = k
         mouthWavy.scaleY = k
     end
@@ -544,16 +506,9 @@ local function apply(self: Driver)
         mouthSad.scaleX = k
         mouthSad.scaleY = k
     end
-    local tongueNode = self.tongueNode
-    if tongueNode ~= nil then
-        local k = clamp(ck * (1.0 - dz) * (1.0 - sl), MIN_SCALE, 1.1)
-        tongueNode.scaleX = k
-        tongueNode.scaleY = k
-        tongueNode.rotation = 0.18 * math.sin(self.t * 11.0) * ck
-    end
     local blush = self.blush
     if blush ~= nil then
-        local k = 1.0 + 0.35 * math.max(hp, s * 0.5) + 0.12 * ck
+        local k = 1.0 + 0.35 * s * 0.5
         blush.scaleX = k
         blush.scaleY = k
     end
@@ -628,7 +583,6 @@ local function pointerMove(self: Driver, event: PointerEvent)
             self.tapped = false
             self.landed = false
             self.approaching = false
-            self.happyUntil = 0.0
             self.sqVel += PICKUP_STRETCH
             self.lastTouch = self.t
             self.grabX = self.downX - self.posX
@@ -669,7 +623,6 @@ local function pointerUp(self: Driver, event: PointerEvent)
         if self.springing then
             self.tapped = true
         end
-        self.cheekyUntil = self.t + CHEEKY_TIME
         self.lastTouch = self.t
         local tap = self.tap
         if tap ~= nil then
@@ -697,13 +650,11 @@ local function pointerUp(self: Driver, event: PointerEvent)
             self.springing = false
             self.landed = false
             self.approaching = false
-            self.happyUntil = 0.0
         else
             self.flinging = false
             self.springing = true
             self.landed = false
             self.approaching = false
-            self.happyUntil = self.t + 1.25
         end
         self.targetX = 0.0
         self.targetY = 0.0
@@ -770,15 +721,12 @@ return function(context: Context): Layout<Driver>
         rLeg = nil,
         hair = nil,
         eyes = nil,
-        eyesHappy = nil,
         eyesDizzy = nil,
         eyesSquint = nil,
         eyesTT = nil,
         mouthOpen = nil,
-        mouthSmile = nil,
         mouthWavy = nil,
         mouthSad = nil,
-        tongueNode = nil,
         blush = nil,
         zzz = nil,
         tears = nil,
@@ -810,15 +758,11 @@ return function(context: Context): Layout<Driver>
         sq = 0.0,
         sqVel = 0.0,
         surprise = 0.0,
-        happy = 0.0,
-        happyUntil = 0.0,
         dizzy = 0.0,
         hurt = 0.0,
         hurtUntil = 0.0,
         sad = 0.0,
         sadUntil = 0.0,
-        cheeky = 0.0,
-        cheekyUntil = 0.0,
         sleepy = 0.0,
         lastTouch = 0.0,
         tourUntil = TOUR_TIME,
