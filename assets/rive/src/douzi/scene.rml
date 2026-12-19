@@ -2,11 +2,18 @@
     <Artboard defaultStateMachineId="0:7" viewModelId="0:340" viewModelInstanceId="0:342" styleId="0:5" width="320" height="320" name="Douzi" id="0:2">
         <LayoutComponentStyle name="Artboard Style" id="0:5"/>
 
+        <!-- 拖拽根（脚本 drag.luau 驱动）：drag_root 写抓取点 + 位移，swing 写绕抓取点的摆角，
+             squash 绕脚底写挤压拉伸；drag_offset 静态还原回角色空间，内部原 root 与既有动画原样保留 -->
+        <Node name="drag_root" x="157.5" y="262" id="0:700">
+            <Node name="swing" id="0:701">
+                <Node name="squash" id="0:702">
+                    <Node name="drag_offset" x="-157.5" y="-262" id="0:703">
         <Node name="root" id="0:20">
             <!-- Rive 子元素声明序＝绘制层级：前面的画在最上层。
                  自顶向下：点击热区 → 点击迸发粒子 → 发饰 → 发 → 眼 → 嘴 → 头 → 手 → 裙 → 身体 → 鞋 → 腿 → 环境粒子 -->
 
-            <!-- 点击热区：全透明椭圆罩住角色，供 click listener 命中（透明不影响命中，path 即命中区） -->
+            <!-- 点击热区：全透明椭圆标示可点区域（与脚本 drag.luau 的命中椭圆 90×120@157.5,160 一致；
+                 点按 → Tap 由脚本判定并写 VM 触发属性，避免拖动时误触 Cheer） -->
             <Shape name="hit_area" x="157.5" y="160" opacity="0" id="0:280">
                 <Ellipse width="180" height="240" name="hit_area_path" id="0:281"/>
                 <Fill name="hit_area_fill" id="0:282">
@@ -46,28 +53,101 @@
                 </Fill>
             </Shape>
 
+            <!-- 头部摆动支点：head_swing 绕颈部（与 head_pivot 同点）随拖拽反相摆动 -->
+            <Node name="head_swing" x="157.5" y="198" id="0:704">
+                <Node name="head_off" x="-157.5" y="-198" id="0:705">
             <Node name="head_pivot" x="157.5" y="198" id="0:37">
-                <Image name="clip" assetId="0:109" x="-157.5" y="-198" originX="0" originY="0" id="0:112"/>
-                <Image name="hair" assetId="0:104" x="-157.5" y="-198" originX="0" originY="0" id="0:113"/>
-                <!-- 眨眼支点：originY 移到瞳线（y=157.5 → 0.4921875），y 同步 +157.5 保持像素不动，scaleY 即绕瞳线压缩 -->
-                <Image name="eyes" assetId="0:105" x="-157.5" y="-40.5" originX="0" originY="0.4921875" id="0:114"/>
-                <Image name="red" assetId="0:108" x="-157.5" y="-198" originX="0" originY="0" id="0:115"/>
+                <!-- 头发+发饰：绕头顶中心轻微甩动 -->
+                <Node name="hair_swing" x="0" y="-58" id="0:714">
+                    <Node name="hair_off" x="0" y="58" id="0:715">
+                        <Image name="clip" assetId="0:109" x="-157.5" y="-198" originX="0" originY="0" id="0:112"/>
+                        <Image name="hair" assetId="0:104" x="-157.5" y="-198" originX="0" originY="0" id="0:113"/>
+                    </Node>
+                </Node>
+                <!-- 表情眼：绕瞳线中心缩放（惊讶瞪大 / 笑时隐去交给 ^ ^） -->
+                <Node name="eyes_expr" x="0" y="-40.5" id="0:716">
+                    <Node name="eyes_off" x="0" y="40.5" id="0:717">
+                        <!-- 眨眼支点：originY 移到瞳线（y=157.5 → 0.4921875），y 同步 +157.5 保持像素不动，scaleY 即绕瞳线压缩 -->
+                        <Image name="eyes" assetId="0:105" x="-157.5" y="-40.5" originX="0" originY="0.4921875" id="0:114"/>
+                    </Node>
+                </Node>
+                <!-- 表情叠层（脚本按表情缩放，平时 0.001 隐去）：笑眼 ^ ^、张嘴 o、笑弧 -->
+                <Node name="eyes_happy" x="0" y="-40.5" scaleX="0.001" scaleY="0.001" id="0:720">
+                    <Shape name="eye_happy_l" id="0:721">
+                        <PointsPath isClosed="false" name="eye_happy_l_path" id="0:722">
+                            <CubicMirroredVertex x="-37.5" y="0" rotation="-1.37" distance="7.5" id="0:800"/>
+                            <CubicMirroredVertex x="-19.5" y="0" rotation="1.37" distance="7.5" id="0:801"/>
+                        </PointsPath>
+                        <Stroke thickness="3" cap="round" join="round" name="eye_happy_l_stroke" id="0:723">
+                            <SolidColor colorValue="FFA8486F" id="0:724"/>
+                        </Stroke>
+                    </Shape>
+                    <Shape name="eye_happy_r" id="0:725">
+                        <PointsPath isClosed="false" name="eye_happy_r_path" id="0:726">
+                            <CubicMirroredVertex x="14.5" y="0" rotation="-1.37" distance="7.5" id="0:802"/>
+                            <CubicMirroredVertex x="32.5" y="0" rotation="1.37" distance="7.5" id="0:803"/>
+                        </PointsPath>
+                        <Stroke thickness="3" cap="round" join="round" name="eye_happy_r_stroke" id="0:727">
+                            <SolidColor colorValue="FFA8486F" id="0:728"/>
+                        </Stroke>
+                    </Shape>
+                </Node>
+                <Shape name="mouth_open" x="0" y="-9" scaleX="0.001" scaleY="0.001" id="0:730">
+                    <Ellipse width="8" height="10" name="mouth_open_path" id="0:731"/>
+                    <Fill name="mouth_open_fill" id="0:732">
+                        <SolidColor colorValue="FFB84C63" id="0:733"/>
+                    </Fill>
+                </Shape>
+                <Shape name="mouth_smile" x="0" y="-9" scaleX="0.001" scaleY="0.001" id="0:735">
+                    <PointsPath isClosed="false" name="mouth_smile_path" id="0:736">
+                        <CubicMirroredVertex x="-8" y="0" rotation="-1.35" distance="6.96" id="0:804"/>
+                        <CubicMirroredVertex x="8" y="0" rotation="1.35" distance="6.96" id="0:805"/>
+                    </PointsPath>
+                    <Stroke thickness="2.6" cap="round" join="round" name="mouth_smile_stroke" id="0:737">
+                        <SolidColor colorValue="FFB84C63" id="0:738"/>
+                    </Stroke>
+                </Shape>
+                <!-- 腮红：随表情放大 -->
+                <Node name="blush_expr" x="0" y="-18" id="0:718">
+                    <Node name="blush_off" x="0" y="18" id="0:719">
+                        <Image name="red" assetId="0:108" x="-157.5" y="-198" originX="0" originY="0" id="0:115"/>
+                    </Node>
+                </Node>
                 <Image name="head" assetId="0:99" x="-157.5" y="-198" originX="0" originY="0" id="0:116"/>
             </Node>
+                </Node>
+            </Node>
+            <!-- 手臂/腿摆动支点：脚本绕各自枢轴叠加甩动，内部原 pivot 与既有动画不动 -->
+            <Node name="rarm_swing" x="202.5" y="198" id="0:706">
+                <Node name="rarm_off" x="-202.5" y="-198" id="0:707">
             <Node name="right_hand_pivot" x="202.5" y="198" id="0:36">
                 <Image name="right_hand" assetId="0:103" x="-202.5" y="-198" originX="0" originY="0" id="0:117"/>
             </Node>
+                </Node>
+            </Node>
+            <Node name="larm_swing" x="112.5" y="198" id="0:708">
+                <Node name="larm_off" x="-112.5" y="-198" id="0:709">
             <Node name="left_hand_pivot" x="112.5" y="198" id="0:35">
                 <Image name="left_hand" assetId="0:107" x="-112.5" y="-198" originX="0" originY="0" id="0:118"/>
+            </Node>
+                </Node>
             </Node>
             <Image name="dress" assetId="0:106" x="0" y="0" originX="0" originY="0" id="0:34"/>
             <Image name="body" assetId="0:100" x="0" y="0" originX="0" originY="0" id="0:33"/>
             <Image name="shoes" assetId="0:110" x="0" y="0" originX="0" originY="0" id="0:32"/>
+            <Node name="rleg_swing" x="171" y="234" id="0:710">
+                <Node name="rleg_off" x="-171" y="-234" id="0:711">
             <Node name="right_leg_pivot" x="171" y="234" id="0:31">
                 <Image name="right_leg" assetId="0:102" x="-171" y="-234" originX="0" originY="0" id="0:119"/>
             </Node>
+                </Node>
+            </Node>
+            <Node name="lleg_swing" x="144" y="234" id="0:712">
+                <Node name="lleg_off" x="-144" y="-234" id="0:713">
             <Node name="left_leg_pivot" x="144" y="234" id="0:30">
                 <Image name="left_leg" assetId="0:101" x="-144" y="-234" originX="0" originY="0" id="0:120"/>
+            </Node>
+                </Node>
             </Node>
 
             <!-- 环境粒子（AmbientLoop 循环点亮）：在角色身后缓缓漂浮闪烁的星点 -->
@@ -90,9 +170,19 @@
                 </Fill>
             </Shape>
         </Node>
+                    </Node>
+                </Node>
+            </Node>
+        </Node>
+
+        <!-- 拖拽/表情驱动脚本宿主：铺满画板，脚本收到的指针坐标即画板坐标 -->
+        <LayoutComponent width="320" height="320" styleId="0:796" name="Drag Host" id="0:795">
+            <LayoutComponentStyle layoutWidthScaleType="fill" layoutHeightScaleType="fill" widthUnitsValue="auto" heightUnitsValue="auto" name="Drag Host Style" id="0:796"/>
+            <ScriptedLayout scriptAssetId="0:798" name="Drag Driver" id="0:797"/>
+        </LayoutComponent>
 
         <StateMachine name="Douzi Behavior" id="0:7">
-            <!-- 触发链：ViewModel 触发属性 Tap（0:341），点击热区 listener 写入，AnyState 读到后进入 Cheer -->
+            <!-- 触发链：ViewModel 触发属性 Tap（0:341）由脚本 drag.luau 在「按下-抬起未移动」时 fire，AnyState 读到后进入 Cheer -->
             <StateMachineLayer name="Layer 1" id="0:8">
                 <AnyState x="200" y="-120" id="0:121">
                     <!-- 点击 → 欢跳（从任何状态可打断进入） -->
@@ -146,14 +236,40 @@
                 <AnimationState animationId="0:332" x="80" id="0:345"/>
             </StateMachineLayer>
 
-            <!-- 点击热区 listener：click → 写 ViewModel 触发属性 Tap -->
-            <StateMachineListenerSingle targetId="0:280" listenerTypeValue="click" name="Tap Douzi" id="0:318">
-                <ListenerViewModelChange id="0:631">
-                    <BindablePropertyTrigger propertyValue="1" id="0:632">
-                        <DataBindContext sourcePathIds="0:340-0:341" propertyKey="686" direction="true" id="0:633"/>
-                    </BindablePropertyTrigger>
-                </ListenerViewModelChange>
-            </StateMachineListenerSingle>
+            <!-- 拖拽姿态层（最后声明 → 覆盖前层）：脚本写 VM 布尔 held，
+                 拎起时进入 Held 把四肢/头归零（交给脚本甩动），松手回 Free 释放回原循环 -->
+            <StateMachineLayer name="Drag Pose" id="0:750">
+                <AnyState x="200" y="-120" id="0:751"/>
+                <ExitState x="400" y="-120" id="0:752"/>
+                <EntryState id="0:753">
+                    <StateTransition stateToId="0:754" id="0:755"/>
+                </EntryState>
+                <AnimationState x="80" animationId="0:760" id="0:754">
+                    <StateTransition stateToId="0:756" duration="120" id="0:757">
+                        <TransitionViewModelCondition id="0:762">
+                            <TransitionPropertyViewModelComparator id="0:763">
+                                <BindablePropertyBoolean id="0:764">
+                                    <DataBindContext sourcePathIds="0:340-0:346" propertyKey="634" id="0:765"/>
+                                </BindablePropertyBoolean>
+                            </TransitionPropertyViewModelComparator>
+                            <TransitionValueBooleanComparator value="true" id="0:766"/>
+                        </TransitionViewModelCondition>
+                    </StateTransition>
+                </AnimationState>
+                <AnimationState x="260" animationId="0:761" id="0:756">
+                    <StateTransition stateToId="0:754" duration="220" enableEarlyExit="true" id="0:758">
+                        <TransitionViewModelCondition id="0:767">
+                            <TransitionPropertyViewModelComparator id="0:768">
+                                <BindablePropertyBoolean id="0:769">
+                                    <DataBindContext sourcePathIds="0:340-0:346" propertyKey="634" id="0:770"/>
+                                </BindablePropertyBoolean>
+                            </TransitionPropertyViewModelComparator>
+                            <TransitionValueBooleanComparator value="false" id="0:781"/>
+                        </TransitionViewModelCondition>
+                    </StateTransition>
+                </AnimationState>
+            </StateMachineLayer>
+
         </StateMachine>
 
         <!-- 待机 4s：轻微上下呼吸浮动 + 头部慢摆 -->
@@ -832,13 +948,50 @@
                 </KeyedProperty>
             </KeyedObject>
         </LinearAnimation>
+
+        <!-- 拖拽空闲态（无键）：不覆盖任何属性，交还给既有循环 -->
+        <LinearAnimation loopValue="oneShot" name="Free Pose" id="0:760"/>
+
+        <!-- 拎起姿态：四肢与头部转角归零并停住原走路/挥手循环，甩动由脚本叠在 wrapper 上 -->
+        <LinearAnimation loopValue="oneShot" name="Held Pose" id="0:761">
+            <KeyedObject objectId="0:30" id="0:771">
+                <KeyedProperty propertyKey="15" id="0:772">
+                    <KeyFrameDouble value="0" id="0:773"/>
+                </KeyedProperty>
+            </KeyedObject>
+            <KeyedObject objectId="0:31" id="0:774">
+                <KeyedProperty propertyKey="15" id="0:775">
+                    <KeyFrameDouble value="0" id="0:776"/>
+                </KeyedProperty>
+            </KeyedObject>
+            <KeyedObject objectId="0:35" id="0:777">
+                <KeyedProperty propertyKey="15" id="0:778">
+                    <KeyFrameDouble value="0" id="0:779"/>
+                </KeyedProperty>
+            </KeyedObject>
+            <KeyedObject objectId="0:36" id="0:780">
+                <KeyedProperty propertyKey="15" id="0:787">
+                    <KeyFrameDouble value="0" id="0:788"/>
+                </KeyedProperty>
+            </KeyedObject>
+            <KeyedObject objectId="0:37" id="0:789">
+                <KeyedProperty propertyKey="15" id="0:790">
+                    <KeyFrameDouble value="0" id="0:791"/>
+                </KeyedProperty>
+            </KeyedObject>
+        </LinearAnimation>
     </Artboard>
 
-    <!-- 点击交互的数据通道：触发属性 Tap 由 listener 写入、AnyState 转换读取 -->
+    <!-- 拖拽/表情驱动脚本（Layout 协议，宿主 Drag Host） -->
+    <ScriptAsset file="drag.luau" scriptProtocolValue="layout" name="drag" id="0:798" codeFileId="0:818"/>
+
+    <!-- 交互数据通道：触发属性 Tap（点击/轻点 → Cheer），布尔属性 held（拎起 → Drag Pose 层，脚本写） -->
     <ViewModel defaultInstanceId="0:342" name="Douzi VM" id="0:340">
         <ViewModelPropertyTrigger name="Tap" id="0:341"/>
+        <ViewModelPropertyBoolean name="held" id="0:346"/>
         <ViewModelInstance exports="true" name="Default" id="0:342">
             <ViewModelInstanceTrigger propertyValue="1" viewModelPropertyId="0:341" id="0:634"/>
+            <ViewModelInstanceBoolean propertyValue="false" viewModelPropertyId="0:346" id="0:347"/>
         </ViewModelInstance>
     </ViewModel>
 </Rive>
