@@ -12,6 +12,10 @@
 -- the transform of dedicated wrapper nodes -- never a node a timeline keys --
 -- and one view model boolean, `held`, that switches the Drag Pose layer.
 --
+-- Eyes switch instantly: when the face changes the eye glyphs hard-cut in a
+-- single frame (priority tt > hurt > dizzy > happy > normal), no scale-up
+-- cross-fade; mouths keep their eased pops and the sleepy droop stays slow.
+--
 -- Opening show: the machine now enters "Expression Tour" first, a keyed
 -- timeline that presents dizzy / tongue / sleepy / hurt >< / teary T T once
 -- each. For its first TOUR_TIME seconds this script holds off writing the
@@ -406,6 +410,7 @@ local function blendFaces(self: Driver, dt: number)
 end
 
 local function apply(self: Driver)
+    local held = self.phase == 2
     local s = self.surprise
     local hp = self.happy
     local dz = self.dizzy
@@ -468,33 +473,52 @@ local function apply(self: Driver)
 
     local eyes = self.eyes
     if eyes ~= nil then
-        local k = clamp((1.0 + 0.25 * s) * (1.0 - hp) * (1.0 - dz) * (1.0 - hu) * (1.0 - sd), MIN_SCALE, 2.0)
+        -- Eyes cut instantly between glyphs (no cross-fade): exactly one mode
+        -- shows per frame, priority tt > hurt > dizzy > happy > normal. The
+        -- sleepy droop stays a slow drowse (part of the approved zzz look).
+        local far = math.sqrt(self.targetX * self.targetX + self.targetY * self.targetY)
+        local wantDizzyNow = held and far >= DIZZY_DIST
+        local wantHurtNow = self.t < self.hurtUntil
+        local wantSadNow = self.t >= self.hurtUntil and self.t < self.sadUntil
+        local wantHappyNow = self.t < self.happyUntil
+        local wantCheekyNow = self.t < self.cheekyUntil
+        local showTT = wantSadNow
+        local showSquint = wantHurtNow and not showTT
+        local showDizzy = wantDizzyNow and not (showSquint or showTT)
+        local showHappy = (wantHappyNow or wantCheekyNow) and not (showDizzy or showSquint or showTT)
+        local eyesHidden = showTT or showSquint or showDizzy or showHappy
+        local k = if eyesHidden then MIN_SCALE elseif held then 1.25 else 1.0
         eyes.scaleX = k
         eyes.scaleY = k * (1.0 - 0.55 * sl)
-    end
-    local eyesHappy = self.eyesHappy
-    if eyesHappy ~= nil then
-        local k = clamp(hp * (1.0 - dz), MIN_SCALE, 1.0)
-        eyesHappy.scaleX = k
-        eyesHappy.scaleY = k
-    end
-    local eyesDizzy = self.eyesDizzy
-    if eyesDizzy ~= nil then
-        local k = clamp(dz, MIN_SCALE, 1.0)
-        eyesDizzy.scaleX = k
-        eyesDizzy.scaleY = k
-    end
-    local eyesSquint = self.eyesSquint
-    if eyesSquint ~= nil then
-        local k = clamp(hu, MIN_SCALE, 1.0)
-        eyesSquint.scaleX = k
-        eyesSquint.scaleY = k
-    end
-    local eyesTT = self.eyesTT
-    if eyesTT ~= nil then
-        local k = clamp(sd, MIN_SCALE, 1.0)
-        eyesTT.scaleX = k
-        eyesTT.scaleY = k
+        local eyesHappy = self.eyesHappy
+        if eyesHappy ~= nil then
+            local bounce = if showHappy then 1.0 + 0.05 * math.sin(self.t * 9.0) else 1.0
+            eyesHappy.scaleX = if showHappy then 1.0 else MIN_SCALE
+            eyesHappy.scaleY = (if showHappy then 1.0 else MIN_SCALE) * bounce
+        end
+        local eyesDizzy = self.eyesDizzy
+        if eyesDizzy ~= nil then
+            local kD = if showDizzy then 1.0 else MIN_SCALE
+            eyesDizzy.scaleX = kD
+            eyesDizzy.scaleY = kD
+            -- a slow swim about the face centre keeps the x x alive
+            eyesDizzy.rotation = if showDizzy then 0.06 * math.sin(self.t * 8.0) else 0.0
+        end
+        local eyesSquint = self.eyesSquint
+        if eyesSquint ~= nil then
+            local kS = if showSquint then 1.0 else MIN_SCALE
+            eyesSquint.scaleX = kS
+            eyesSquint.scaleY = kS
+            -- impact rattle while the hurt window lasts
+            eyesSquint.x = if showSquint then 1.1 * math.sin(self.t * 34.0) else 0.0
+        end
+        local eyesTT = self.eyesTT
+        if eyesTT ~= nil then
+            local kT = if showTT then 1.0 else MIN_SCALE
+            -- a tiny sob tremble squashes the T T vertically
+            eyesTT.scaleX = kT
+            eyesTT.scaleY = kT * (if showTT then 1.0 + 0.04 * math.sin(self.t * 22.0) else 1.0)
+        end
     end
     local mouthOpen = self.mouthOpen
     if mouthOpen ~= nil then
