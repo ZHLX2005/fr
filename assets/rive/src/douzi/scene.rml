@@ -57,6 +57,42 @@
             <Node name="head_swing" x="157.5" y="198" id="0:704">
                 <Node name="head_off" x="-157.5" y="-198" id="0:705">
             <Node name="head_pivot" x="157.5" y="198" id="0:37">
+                <!-- 困倦 Zzz（脚本按 sleepy 混合：渐显并上下轻飘，平时 0.001 隐去）：三枚大小递增的 Z 字浮在头侧 -->
+                <Node name="zzz_expr" x="62" y="-94" scaleX="0.001" scaleY="0.001" id="0:937">
+                    <Shape name="zzz_1" x="0" y="10" id="0:938">
+                        <PointsPath isClosed="false" name="zzz_1_path" id="0:939">
+                            <StraightVertex x="-3.5" y="0" id="0:940"/>
+                            <StraightVertex x="3.5" y="0" id="0:941"/>
+                            <StraightVertex x="-3.5" y="8" id="0:942"/>
+                            <StraightVertex x="3.5" y="8" id="0:943"/>
+                        </PointsPath>
+                        <Stroke thickness="2.2" cap="round" join="round" name="zzz_1_stroke" id="0:944">
+                            <SolidColor colorValue="FF8FA6C9" id="0:945"/>
+                        </Stroke>
+                    </Shape>
+                    <Shape name="zzz_2" x="10" y="-2" id="0:946">
+                        <PointsPath isClosed="false" name="zzz_2_path" id="0:947">
+                            <StraightVertex x="-5" y="0" id="0:948"/>
+                            <StraightVertex x="5" y="0" id="0:949"/>
+                            <StraightVertex x="-5" y="11" id="0:950"/>
+                            <StraightVertex x="5" y="11" id="0:951"/>
+                        </PointsPath>
+                        <Stroke thickness="2.4" cap="round" join="round" name="zzz_2_stroke" id="0:952">
+                            <SolidColor colorValue="FF8FA6C9" id="0:953"/>
+                        </Stroke>
+                    </Shape>
+                    <Shape name="zzz_3" x="21" y="-15" id="0:954">
+                        <PointsPath isClosed="false" name="zzz_3_path" id="0:955">
+                            <StraightVertex x="-6.5" y="0" id="0:956"/>
+                            <StraightVertex x="6.5" y="0" id="0:957"/>
+                            <StraightVertex x="-6.5" y="14" id="0:958"/>
+                            <StraightVertex x="6.5" y="14" id="0:959"/>
+                        </PointsPath>
+                        <Stroke thickness="2.6" cap="round" join="round" name="zzz_3_stroke" id="0:960">
+                            <SolidColor colorValue="FF8FA6C9" id="0:961"/>
+                        </Stroke>
+                    </Shape>
+                </Node>
                 <!-- 头发+发饰：绕头顶中心轻微甩动 -->
                 <Node name="hair_swing" x="0" y="-58" id="0:714">
                     <Node name="hair_off" x="0" y="58" id="0:715">
@@ -92,6 +128,45 @@
                         </Stroke>
                     </Shape>
                 </Node>
+                <!-- 晕眼 × ×（拎起拉到软限位外时脚本放大，平时 0.001 隐去） -->
+                <Node name="eyes_dizzy" x="0" y="-40.5" scaleX="0.001" scaleY="0.001" id="0:900">
+                    <Shape name="eye_dizzy_l1" id="0:901">
+                        <PointsPath isClosed="false" name="eye_dizzy_l1_path" id="0:902">
+                            <StraightVertex x="-33.5" y="-5" id="0:903"/>
+                            <StraightVertex x="-23.5" y="5" id="0:904"/>
+                        </PointsPath>
+                        <Stroke thickness="3" cap="round" join="round" name="eye_dizzy_l1_stroke" id="0:905">
+                            <SolidColor colorValue="FFA8486F" id="0:906"/>
+                        </Stroke>
+                    </Shape>
+                    <Shape name="eye_dizzy_l2" id="0:907">
+                        <PointsPath isClosed="false" name="eye_dizzy_l2_path" id="0:908">
+                            <StraightVertex x="-33.5" y="5" id="0:909"/>
+                            <StraightVertex x="-23.5" y="-5" id="0:910"/>
+                        </PointsPath>
+                        <Stroke thickness="3" cap="round" join="round" name="eye_dizzy_l2_stroke" id="0:911">
+                            <SolidColor colorValue="FFA8486F" id="0:912"/>
+                        </Stroke>
+                    </Shape>
+                    <Shape name="eye_dizzy_r1" id="0:913">
+                        <PointsPath isClosed="false" name="eye_dizzy_r1_path" id="0:914">
+                            <StraightVertex x="18.5" y="-5" id="0:915"/>
+                            <StraightVertex x="28.5" y="5" id="0:916"/>
+                        </PointsPath>
+                        <Stroke thickness="3" cap="round" join="round" name="eye_dizzy_r1_stroke" id="0:917">
+                            <SolidColor colorValue="FFA8486F" id="0:918"/>
+                        </Stroke>
+                    </Shape>
+                    <Shape name="eye_dizzy_r2" id="0:919">
+                        <PointsPath isClosed="false" name="eye_dizzy_r2_path" id="0:920">
+                            <StraightVertex x="18.5" y="5" id="0:921"/>
+                            <StraightVertex x="28.5" y="-5" id="0:922"/>
+                        </PointsPath>
+                        <Stroke thickness="3" cap="round" join="round" name="eye_dizzy_r2_stroke" id="0:923">
+                            <SolidColor colorValue="FFA8486F" id="0:924"/>
+                        </Stroke>
+                    </Shape>
+                </Node>
                 <Shape name="mouth_open" x="0" y="-9" scaleX="0.001" scaleY="0.001" id="0:730">
                     <Ellipse width="8" height="10" name="mouth_open_path" id="0:731"/>
                     <Fill name="mouth_open_fill" id="0:732">
@@ -107,6 +182,26 @@
                         <SolidColor colorValue="FFB84C63" id="0:738"/>
                     </Stroke>
                 </Shape>
+                <!-- 晕时波浪嘴（拉太远时脚本放大，平时 0.001 隐去） -->
+                <Shape name="mouth_wavy" x="0" y="-9" scaleX="0.001" scaleY="0.001" id="0:925">
+                    <PointsPath isClosed="false" name="mouth_wavy_path" id="0:926">
+                        <StraightVertex x="-8" y="0" id="0:927"/>
+                        <StraightVertex x="0" y="3" id="0:928"/>
+                        <StraightVertex x="8" y="0" id="0:929"/>
+                    </PointsPath>
+                    <Stroke thickness="2.6" cap="round" join="round" name="mouth_wavy_stroke" id="0:930">
+                        <SolidColor colorValue="FFB84C63" id="0:931"/>
+                    </Stroke>
+                </Shape>
+                <!-- 俏皮吐舌（点按 Tap 后脚本短暂吐出并轻摆，平时 0.001 隐去）：绕舌根缩放 -->
+                <Node name="tongue_expr" x="0" y="-7" scaleX="0.001" scaleY="0.001" id="0:932">
+                    <Shape name="tongue" x="0" y="4" id="0:933">
+                        <Ellipse width="9" height="12" name="tongue_path" id="0:934"/>
+                        <Fill name="tongue_fill" id="0:935">
+                            <SolidColor colorValue="FFFF8FA8" id="0:936"/>
+                        </Fill>
+                    </Shape>
+                </Node>
                 <!-- 腮红：随表情放大 -->
                 <Node name="blush_expr" x="0" y="-18" id="0:718">
                     <Node name="blush_off" x="0" y="18" id="0:719">
