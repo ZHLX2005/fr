@@ -10,6 +10,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rive/rive.dart' as rive;
 
 import 'package:xiaodouzi_fr/screens/profile/character_profile_page.dart';
 
@@ -41,11 +42,28 @@ void main() {
   testWidgets('douzi pet: drag follows finger, spring back, tap holds still', (
     tester,
   ) async {
-    await tester.pumpWidget(const MaterialApp(home: CharacterProfilePage()));
+    // 新版 douzi.riv 内嵌 PNG，Factory.flutter 的图片解码是真实异步 IO，
+    // 在 testWidgets 的 FakeAsync zone 里永不完成——先用 runAsync 等文件
+    // 解码加载完（RiveWidget 出现），后续帧才走 FakeAsync。
+    await tester.runAsync(() async {
+      await tester.pumpWidget(const MaterialApp(home: CharacterProfilePage()));
+      final deadline = DateTime.now().add(const Duration(seconds: 15));
+      while (DateTime.now().isBefore(deadline) &&
+          find
+              .byType(rive.RiveWidget, skipOffstage: false)
+              .evaluate()
+              .isEmpty) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        await tester.pump();
+      }
+      expect(
+        find.byType(rive.RiveWidget, skipOffstage: false),
+        findsOneWidget,
+        reason: 'douzi.riv 应在 15s 内完成解码加载',
+      );
+    });
     // profile JSON 加载 + RiveWidgetBuilder 异步建 controller
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
-    await tester.pump(const Duration(milliseconds: 300));
 
     final pet = find.byKey(kDouziPetPanelKey);
     expect(pet, findsOneWidget);

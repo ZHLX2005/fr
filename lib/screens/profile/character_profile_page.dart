@@ -323,12 +323,15 @@ class _CharacterDetailPanel extends StatelessWidget {
 ///
 /// 拖拽跟手 + 按移动速度做倾斜与拉伸挤压（果冻感），抓起放大、放下回弹，
 /// 同时亮起圆形柔光与气泡表情（Flutter 侧兜底反馈）。
-/// 抓起/放下还同步写 runtime 的布尔输入：旧版 `douzi.riv` 只有 ViewModel
-/// 属性 `booleanProperty` 和遗留状态机输入 `Boolean 1`（没有 #90 源工程里
-/// 的 Tap/Cheer），未绑定到表情时是无副作用的空写。
+/// 抓起/放下同步写 runtime 数据绑定的 VM 布尔属性 `held`（Douzi VM），
+/// 驱动 `Douzi Behavior` 状态机的 Grab/Release 切换；VM 的 `Tap` trigger
+/// 由 riv 内部点击行为自触发，Flutter 侧不参与。
 ///
 /// 手势用 pan（子级优先赢得竞技场，压过 PageView 的横滑）；RiveWidget 自身
 /// 不走手势竞技场，其内部 listener 的点击行为保持不变。
+///
+/// 已知边界：pan 无重入守卫——弹簧未收敛时再次抓起，会以当前飞行偏移为
+/// 新基准续拖（视觉上偏移可叠加）；实测未复现异常，未做防御。
 class _DouziPetPanel extends StatefulWidget {
   const _DouziPetPanel({required this.fileLoader});
 
@@ -361,11 +364,8 @@ class _DouziPetPanelState extends State<_DouziPetPanel>
   /// 面板尺寸（LayoutBuilder 写入），拖动范围按其一半夹紧
   Size _panelSize = Size.zero;
 
-  /// runtime VM 布尔属性（旧版 riv 的表情输入之一），加载完成后绑定
+  /// runtime VM 布尔属性 `held`（Douzi VM），加载完成后绑定
   rive.ViewModelInstanceBoolean? _moodProp;
-
-  /// runtime 遗留状态机布尔输入 `Boolean 1`，加载完成后绑定
-  rive.BooleanInput? _legacyMoodProp;
 
   Offset _offset = Offset.zero;
   Offset _releaseOffset = Offset.zero;
@@ -446,10 +446,6 @@ class _DouziPetPanelState extends State<_DouziPetPanel>
     if (prop != null && prop.value != grabbed) {
       prop.value = grabbed;
     }
-    final legacy = _legacyMoodProp;
-    if (legacy != null && legacy.value != grabbed) {
-      legacy.value = grabbed;
-    }
   }
 
   Matrix4 _petMatrix() {
@@ -503,11 +499,7 @@ class _DouziPetPanelState extends State<_DouziPetPanel>
                   fileLoader: widget.fileLoader,
                   dataBind: rive.DataBind.auto(),
                   onLoaded: (state) {
-                    _moodProp =
-                        state.viewModelInstance?.boolean('booleanProperty');
-                    final stateMachine = state.controller.stateMachine;
-                    // ignore: deprecated_member_use
-                    _legacyMoodProp = stateMachine.boolean('Boolean 1');
+                    _moodProp = state.viewModelInstance?.boolean('held');
                   },
                   builder: (context, state) => switch (state) {
                     rive.RiveLoading() => const SizedBox.shrink(),
