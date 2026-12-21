@@ -415,7 +415,8 @@ local function apply(self: Driver)
 
     local head = self.head
     if head ~= nil then
-        head.rotation = clamp(-self.angle * 0.35 + 0.12 * sl + 0.10 * sd + 0.05 * math.sin(self.t * 14.0) * dz, -0.34, 0.34)
+        -- dozing nod: a slow 0.25Hz dip rides on the sleepy tilt so the nap breathes
+        head.rotation = clamp(-self.angle * 0.35 + 0.12 * sl + 0.10 * sd + 0.05 * math.sin(self.t * 14.0) * dz + 0.04 * math.sin(self.t * 1.6) * sl, -0.34, 0.34)
     end
     local hair = self.hair
     if hair ~= nil then
@@ -508,7 +509,8 @@ local function apply(self: Driver)
     end
     local blush = self.blush
     if blush ~= nil then
-        local k = 1.0 + 0.35 * s * 0.5
+        -- surprise flushes; so do crying and seeing stars (embarrassed cheeks swell a little)
+        local k = 1.0 + 0.35 * s * 0.5 + 0.12 * sd + 0.08 * dz
         blush.scaleX = k
         blush.scaleY = k
     end
