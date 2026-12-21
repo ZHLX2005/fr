@@ -386,7 +386,7 @@ class _AiGalleryPageState extends State<AiGalleryPage>
                   '从相册删除照片',
                   style: TextStyle(color: scheme.error),
                 ),
-                subtitle: const Text('同时清除分析记录，系统会再确认一次'),
+                subtitle: const Text('同时清除分析记录，确认后删除'),
                 onTap: () => Navigator.of(ctx).pop(true),
               ),
               const SizedBox(height: 12),
@@ -402,6 +402,10 @@ class _AiGalleryPageState extends State<AiGalleryPage>
       if (ok != true || !mounted) return;
     }
 
+    // 用户确认之后才查权限：未开启 MANAGE_MEDIA 时系统确认照旧弹，删除完成后
+    // 提示一次「去开启」，点动作才跳系统设置 —— 不在删除前插新的引导页，
+    // 也不与系统的 IntentSender 抢前台。
+    final canManageMedia = await _galleryService.canManageMedia();
     var ids = _selectedIds.toList();
     setState(() => _deleting = true);
     try {
@@ -448,6 +452,19 @@ class _AiGalleryPageState extends State<AiGalleryPage>
       _toast(
         deletePhotos ? '已删除 $photoDeleted 张照片' : '已清除 ${removed.length} 条记录',
       );
+      if (deletePhotos && !canManageMedia) {
+        AppNotification.show(
+          context,
+          '开启「媒体管理」后删除不再弹系统确认',
+          action: '去开启',
+          onAction: () async {
+            final launched = await _galleryService.requestManageMedia();
+            if (!launched && mounted) {
+              _toast('需 Android 12 及以上才能开启媒体管理', type: AppNotificationType.warning);
+            }
+          },
+        );
+      }
     } finally {
       if (mounted) setState(() => _deleting = false);
     }
@@ -458,7 +475,7 @@ class _AiGalleryPageState extends State<AiGalleryPage>
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('从相册删除？'),
-        content: Text('将删除选中的 $count 张照片，这个操作不可撤销，系统随后还会再确认一次。'),
+        content: const Text('将删除选中的照片，这个操作不可撤销。'),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(false),

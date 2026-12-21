@@ -18,6 +18,8 @@
     <!-- Android 13+ 媒体权限 -->
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
     <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+    <!-- Android 12+ 媒体管理：授予后删除照片不再弹系统确认（我们自己的一次确认保留） -->
+    <uses-permission android:name="android.permission.MANAGE_MEDIA" />
 
     <!-- 录制音频权限 (视频录制时需要) -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />

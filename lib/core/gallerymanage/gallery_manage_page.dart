@@ -5,18 +5,24 @@ import '../../services/gallery_service.dart';
 import '../ui/global/empty_state/main.dart';
 import '../ui/global/button/main.dart';
 import '../ui/global/dialog/main.dart';
+import '../ui/global/notification/main.dart';
+import 'docs_archive_picker_page.dart';
 
 /// 图库管理页面
 /// 展示所有图片和相册分组，支持图片移动
 class GalleryManagePage extends StatefulWidget {
-  const GalleryManagePage({super.key});
+  const GalleryManagePage({super.key, this.galleryService});
+
+  /// 可注入的图库服务（测试用）；缺省走真实相册。
+  final GalleryService? galleryService;
 
   @override
   State<GalleryManagePage> createState() => _GalleryManagePageState();
 }
 
 class _GalleryManagePageState extends State<GalleryManagePage> {
-  final GalleryService _galleryService = GalleryService();
+  late final GalleryService _galleryService =
+      widget.galleryService ?? GalleryService();
   final ScrollController _scrollController = ScrollController();
 
   // 相册列表
@@ -26,6 +32,11 @@ class _GalleryManagePageState extends State<GalleryManagePage> {
 
   // 当前选中的相册
   AssetPathEntity? _selectedAlbum;
+
+  // 「证件文件」自动分组：iOS 进页面即建好；Android 首次移入后才落成系统相册
+  AssetPathEntity? _docsAlbum;
+  int _docsCount = 0;
+  bool _docsMoving = false;
 
   // 图片列表（分页）
   final List<AssetEntity> _images = [];
@@ -85,16 +96,45 @@ class _GalleryManagePageState extends State<GalleryManagePage> {
   }
 
   Future<void> _loadAlbums() async {
-    final albums = await _galleryService.getAlbums();
+    var albums = await _galleryService.getAlbums();
+
+    // 「证件文件」分组自动生成：iOS 能立即建空相册，Android 首次移入时才落成系统相册
+    var docsAlbum = _galleryService.findDocsGroup(albums);
+    if (docsAlbum == null) {
+      docsAlbum = await _galleryService.ensureDocsGroup(albums: albums);
+      if (docsAlbum != null && _albumById(albums, docsAlbum.id) == null) {
+        albums = [...albums, docsAlbum];
+      }
+    }
+    final docsCount = docsAlbum == null
+        ? 0
+        : await _galleryService.getAssetCount(docsAlbum);
+
+    if (!mounted) return;
     setState(() {
       _albums = albums;
+      _docsAlbum = docsAlbum;
+      _docsCount = docsCount;
       _isLoading = false;
+      // 刷新后列表里的相册是新实例，按 id 重新对齐当前选中项
+      // （AssetPathEntity 没重写 ==，实例不在 items 里 DropdownButton 会断言失败）
+      final current = _selectedAlbum;
+      if (current != null) {
+        _selectedAlbum = _albumById(albums, current.id);
+      }
       // 默认选择第一个相册（通常是"最近添加"）
       if (albums.isNotEmpty && _selectedAlbum == null) {
         _selectedAlbum = albums.first;
         _loadImages(albums.first);
       }
     });
+  }
+
+  AssetPathEntity? _albumById(List<AssetPathEntity> albums, String id) {
+    for (final album in albums) {
+      if (album.id == id) return album;
+    }
+    return null;
   }
 
   Future<void> _loadImages(AssetPathEntity album, {bool reset = true}) async {
@@ -198,6 +238,8 @@ class _GalleryManagePageState extends State<GalleryManagePage> {
               children: [
                 // 相册选择器
                 _buildAlbumSelector(theme),
+                // 「证件文件」自动分组（固定入口 + 多选移入）
+                _buildDocsGroupCard(theme),
                 // 图片网格
                 Expanded(
                   child: _isLoading
@@ -270,6 +312,276 @@ class _GalleryManagePageState extends State<GalleryManagePage> {
                 }
               },
             ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 「证件文件」自动分组卡片：固定入口，不藏在相册下拉里。
+  ///
+  /// 点卡片查看分组内容（Android 未建组前直接进选图页），右侧主按钮是
+  /// 多选移入；若当前正在主页面多选，按钮变成「移入所选 N」一步归档。
+  Widget _buildDocsGroupCard(ThemeData theme) {
+    final cs = theme.colorScheme;
+    final album = _docsAlbum;
+    final viewingDocs = album != null && _selectedAlbum?.id == album.id;
+    final movingSelection = _isSelectMode && _selectedImages.isNotEmpty;
+    final subtitle = album == null
+        ? '证件 / 文件 / 办公照 · 移入第一张时自动建组'
+        : _docsCount > 0
+        ? '证件 / 文件 / 办公照 · 已归档 $_docsCount 张，与生活照分开'
+        : '证件 / 文件 / 办公照 · 与生活照分开管理';
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 2),
+      child: Material(
+        color: cs.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(16),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          key: const ValueKey('gallery-docs-card'),
+          onTap: _onDocsCardTap,
+          child: Container(
+            padding: const EdgeInsets.fromLTRB(12, 12, 10, 12),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(16),
+              border: viewingDocs
+                  ? Border.all(color: cs.primary, width: 1.2)
+                  : null,
+            ),
+            child: Row(
+              children: [
+                Container(
+                  width: 38,
+                  height: 38,
+                  decoration: BoxDecoration(
+                    color: cs.primary.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(11),
+                  ),
+                  child: Icon(Icons.badge_outlined, color: cs.primary, size: 21),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              GalleryService.docsGroupName,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.titleMedium?.copyWith(
+                                fontSize: 15.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 1.5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: cs.primary.withValues(alpha: 0.12),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Text(
+                              album == null ? '自动生成' : '已自动生成',
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w600,
+                                color: cs.primary,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        subtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: cs.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                FilledButton.tonalIcon(
+                  key: const ValueKey('gallery-docs-archive-button'),
+                  onPressed: movingSelection
+                      ? _moveSelectedToDocs
+                      : _openDocsArchivePicker,
+                  icon: const Icon(Icons.library_add_check_outlined, size: 17),
+                  label: Text(
+                    movingSelection ? '移入所选 ${_selectedImages.length}' : '多选移入',
+                  ),
+                  style: FilledButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    minimumSize: const Size(0, 36),
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _onDocsCardTap() {
+    final docs = _docsAlbum;
+    if (docs == null) {
+      // 分组还没落成（Android 首次移入前）：直接进选图页
+      _openDocsArchivePicker();
+      return;
+    }
+    if (_selectedAlbum?.id == docs.id) return;
+    setState(() => _selectedAlbum = docs);
+    _loadImages(docs);
+  }
+
+  void _moveSelectedToDocs() {
+    if (_selectedImages.isEmpty) return;
+    final docs = _docsAlbum;
+    if (docs != null && _selectedAlbum?.id == docs.id) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('这些图片已在「${GalleryService.docsGroupName}」分组里')),
+      );
+      return;
+    }
+    final images = _selectedImages.toList();
+    _moveToDocsGroup(images);
+  }
+
+  Future<void> _openDocsArchivePicker() async {
+    if (_docsMoving) return;
+    final selected = await Navigator.of(context).push<List<AssetEntity>>(
+      MaterialPageRoute(
+        builder: (_) => DocsArchivePickerPage(galleryService: _galleryService),
+      ),
+    );
+    if (!mounted || selected == null || selected.isEmpty) return;
+    await _moveToDocsGroup(selected);
+  }
+
+  Future<void> _moveToDocsGroup(List<AssetEntity> images) async {
+    if (images.isEmpty || _docsMoving) return;
+    _docsMoving = true;
+    try {
+      if (!mounted) return;
+      showIosLoadingDialog(
+        context,
+        '正在移入「${GalleryService.docsGroupName}」…\n共 ${images.length} 张',
+      );
+
+      final result = await _moveImagesToDocs(images);
+
+      if (!mounted) return;
+      Navigator.of(context, rootNavigator: true).pop(); // 关闭加载弹窗
+
+      // 刷新相册列表：Android 上首次移入后「证件文件」才真正成为系统相册
+      var albums = await _galleryService.getAlbums();
+      var docsAlbum = _galleryService.findDocsGroup(albums) ?? result.album;
+      if (docsAlbum != null && _albumById(albums, docsAlbum.id) == null) {
+        albums = [...albums, docsAlbum];
+      }
+      final docsCount = docsAlbum == null
+          ? 0
+          : await _galleryService.getAssetCount(docsAlbum);
+      if (!mounted) return;
+      setState(() {
+        _albums = albums;
+        _docsAlbum = docsAlbum;
+        _docsCount = docsCount;
+        final current = _selectedAlbum;
+        if (current != null) {
+          _selectedAlbum = _albumById(albums, current.id);
+        }
+      });
+
+      // 重新加载当前相册
+      final currentAlbum = _selectedAlbum;
+      if (currentAlbum != null) {
+        await _loadImages(currentAlbum, reset: true);
+      }
+
+      if (!mounted) return;
+      _showDocsMoveFeedback(result);
+      _exitSelectMode();
+    } finally {
+      _docsMoving = false;
+    }
+  }
+
+  /// 调用图库服务移动图片；服务层异常也收成 [DocsMoveResult]，
+  /// 保证加载弹窗一定能关掉、界面一定有反馈。
+  Future<DocsMoveResult> _moveImagesToDocs(List<AssetEntity> images) async {
+    try {
+      return await _galleryService.moveToDocsGroup(images, album: _docsAlbum);
+    } catch (e) {
+      debugPrint('移入「${GalleryService.docsGroupName}」异常: $e');
+      return DocsMoveResult(
+        movedCount: 0,
+        failedCount: images.length,
+        errors: ['$e'],
+        album: _docsAlbum,
+      );
+    }
+  }
+
+  void _showDocsMoveFeedback(DocsMoveResult result) {
+    final docsName = GalleryService.docsGroupName;
+    final String message;
+    if (result.cancelled && result.movedCount == 0) {
+      message = '已取消移入「$docsName」';
+    } else if (result.failedCount == 0 && result.movedCount > 0) {
+      message = '✅ 已移入「$docsName」${result.movedCount} 张';
+    } else if (result.movedCount == 0) {
+      message =
+          '❌ 移入「$docsName」失败'
+          '${result.errors.isNotEmpty ? '\n${result.errors.first}' : ''}';
+    } else {
+      message =
+          '⚠️ 部分成功：${result.movedCount} 张已移入「$docsName」，'
+          '${result.failedCount} 张失败';
+    }
+    final showDetails = result.errors.isNotEmpty && !result.cancelled;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message),
+        duration: const Duration(seconds: 3),
+        action: showDetails
+            ? SnackBarAction(
+                label: '查看详情',
+                textColor: Theme.of(context).colorScheme.inverseSurface,
+                onPressed: () => _showDocsMoveErrors(context, result.errors),
+              )
+            : null,
+      ),
+    );
+  }
+
+  void _showDocsMoveErrors(BuildContext context, List<String> errors) {
+    showIosDialog(
+      context: context,
+      builder: (context) => IosDialogShell(
+        title: '移入错误详情',
+        content: _buildErrorListContent(context, errors),
+        actions: [
+          IosDialogAction(
+            label: '关闭',
+            isDefault: true,
+            onPressed: () => Navigator.pop(context),
           ),
         ],
       ),
@@ -452,9 +764,13 @@ class _GalleryManagePageState extends State<GalleryManagePage> {
 
     int successCount = 0;
     int failCount = 0;
+    bool canManageMedia = false;
     final List<String> errorMessages = [];
 
     try {
+      // 用户已在自己的确认弹窗点了删除，此时才查系统媒体管理权限：
+      // 未开启时系统删除确认照旧弹，删完提示一次「去开启」，点动作才跳设置。
+      canManageMedia = await _galleryService.canManageMedia();
       final idsToDelete = _selectedImages.map((e) => e.id).toList();
       final result = await PhotoManager.editor.deleteWithIds(idsToDelete);
 
@@ -495,6 +811,22 @@ class _GalleryManagePageState extends State<GalleryManagePage> {
         ),
       );
 
+      // 删除成功后提示一次：开启「媒体管理」可免掉系统删除确认。
+      // 点通知的「去开启」才跳系统设置，不在确认后插新弹窗、不与系统 IntentSender 抢前台。
+      if (successCount > 0 && !canManageMedia) {
+        AppNotification.show(
+          context,
+          '开启「媒体管理」后删除不再弹系统确认',
+          action: '去开启',
+          onAction: () async {
+            final launched = await _galleryService.requestManageMedia();
+            if (!launched && mounted) {
+              _toastManageUnsupported();
+            }
+          },
+        );
+      }
+
       // 重新加载当前相册
       if (_selectedAlbum != null) {
         await _loadImages(_selectedAlbum!, reset: true);
@@ -502,6 +834,13 @@ class _GalleryManagePageState extends State<GalleryManagePage> {
     }
 
     _exitSelectMode();
+  }
+
+  void _toastManageUnsupported() {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('需 Android 12 及以上才能开启媒体管理')),
+    );
   }
 
   void _showDeleteErrors(BuildContext context, List<String> errors) {
