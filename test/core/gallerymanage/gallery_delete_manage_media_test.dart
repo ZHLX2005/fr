@@ -42,7 +42,7 @@ void main() {
               return {
                 'data': [
                   {
-                    'id': '',
+                    'id': 'all',
                     'name': '所有图片',
                     'isAll': true,
                     'assetCount': 1,
@@ -52,6 +52,9 @@ void main() {
                   },
                 ],
               };
+            case 'getAssetCountFromPath':
+              return 1;
+            case 'getAssetListRange':
             case 'getAssetListPaged':
               return {
                 'data': [
