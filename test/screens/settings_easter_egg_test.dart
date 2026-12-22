@@ -79,7 +79,7 @@ void main() {
     expect(find.byKey(kEasterEggProfileItemKey), findsOneWidget);
 
     await tester.tap(find.byKey(kEasterEggProfileItemKey));
-    // 彩蛋页的 FutureBuilder 在等待态有无限旋转的进度圈，不能 pumpAndSettle。
+    // 彩蛋页的 rive 加载后会持续播放动画，pumpAndSettle 不收敛，用定点 pump。
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 700));
 

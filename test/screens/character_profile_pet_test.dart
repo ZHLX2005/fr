@@ -1,6 +1,5 @@
-// 小豆子桌宠行为验证：拖动跟手（含 PageView 横滑竞技场竞争）、
-// 松手欠阻尼弹簧回锚（过冲后收敛回零）、抓起表情气泡亮起/放下淡出、
-// 原地点按不产生位移。
+// 小豆子桌宠行为验证：拖动跟手、松手欠阻尼弹簧回锚（过冲后收敛回零）、
+// 抓起表情气泡亮起/放下淡出、原地点按不产生位移。
 //
 // 需要 rive_native.dll 才能解码 douzi.riv：
 //   复制 <pub cache>/rive_native-*/windows/bin/lib/release/rive_native.dll
@@ -62,7 +61,7 @@ void main() {
         reason: 'douzi.riv 应在 15s 内完成解码加载',
       );
     });
-    // profile JSON 加载 + RiveWidgetBuilder 异步建 controller
+    // RiveWidgetBuilder 异步建 controller
     await tester.pump();
 
     final pet = find.byKey(kDouziPetPanelKey);
@@ -87,7 +86,7 @@ void main() {
         reason: '拖动应跟手：x 位移 ∈ [100, 150]');
     expect(midDrag.dy, inInclusiveRange(45, 80),
         reason: '拖动应跟手：y 位移 ∈ [50, 75]');
-    expect(midDrag.dx, isNot(equals(0)), reason: '横向拖动不该被 PageView 吃掉');
+    expect(midDrag.dx, isNot(equals(0)), reason: '横向拖动应跟手，不被其他滚动容器吃掉');
 
     // --- 抓起表情兜底反馈 ---
     await tester.pump(const Duration(milliseconds: 160));
