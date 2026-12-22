@@ -6,6 +6,7 @@ import 'package:rive/rive.dart' as rive;
 
 import '../../core/nav/nav_route.dart';
 import '../../core/ui/global/nav/main.dart';
+import 'douzi_affection.dart';
 
 /// 小豆子桌宠面板的定位 key（widget 测试 / 探针用）。
 const Key kDouziPetPanelKey = Key('douzi-pet-panel');
@@ -25,7 +26,8 @@ class CharacterProfilePage extends StatefulWidget {
   State<CharacterProfilePage> createState() => _CharacterProfilePageState();
 }
 
-class _CharacterProfilePageState extends State<CharacterProfilePage> {
+class _CharacterProfilePageState extends State<CharacterProfilePage>
+    with WidgetsBindingObserver {
   /// 延迟到真正绘制 Rive 面板时才创建；`dispose()` 不得反向触发创建
   /// （否则页面未加载完就被关闭时，会在 dispose 里去加载原生库）。
   rive.FileLoader? _douziFileLoader;
@@ -36,8 +38,35 @@ class _CharacterProfilePageState extends State<CharacterProfilePage> {
         riveFactory: rive.Factory.flutter,
       );
 
+  /// 好感度当日计数接线（盘 ↔ VM affection），生命周期收口见
+  /// [didChangeAppLifecycleState] / [dispose]。
+  final DouziAffectionBinder _affectionBinder = DouziAffectionBinder();
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    switch (state) {
+      case AppLifecycleState.paused:
+      case AppLifecycleState.inactive:
+      case AppLifecycleState.hidden:
+        _affectionBinder.saveToStore();
+      case AppLifecycleState.resumed:
+        _affectionBinder.resetIfNewDay();
+      case AppLifecycleState.detached:
+        break; // dispose 已兜底；detached 阶段不保证还能落盘
+    }
+  }
+
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    // 先回存好感度（VM 仍存活），再释放 rive 文件
+    _affectionBinder.dispose();
     _douziFileLoader?.dispose();
     super.dispose();
   }
@@ -53,7 +82,12 @@ class _CharacterProfilePageState extends State<CharacterProfilePage> {
       body: Stack(
         children: [
           // 唯一内容：全屏人物 rive（拖动回弹 / 抓起表情 / VM held 原样保留）
-          Positioned.fill(child: _DouziPetPanel(fileLoader: _douziLoader)),
+          Positioned.fill(
+            child: _DouziPetPanel(
+              fileLoader: _douziLoader,
+              onViewModel: _affectionBinder.attach,
+            ),
+          ),
           // 全局导航：compact 无 title 版（小玻璃返回钮悬浮在内容上）。
           // compact 组件本身无 navCanPop 闸门，按 A10 由调用方条件传 onBack。
           Positioned(
@@ -83,12 +117,20 @@ class _CharacterProfilePageState extends State<CharacterProfilePage> {
 /// 手势用 pan；页面已单页全屏化，无翻页容器参与手势竞技场，RiveWidget
 /// 自身也不走手势竞技场，其内部 listener 的点击行为保持不变。
 ///
+/// VM 清单（douzi.riv 12-22 实测 dump，rive_native 0.1.11）：
+/// trigger Tap/poke/sneeze/wake，boolean held/headPress/headMove/moved6/
+/// angry/asleep，number affection。`onViewModel` 把自动绑定的 VM 实例
+/// 交给页面层（好感度持久化接线，见 [DouziAffectionBinder]）。
+///
 /// 已知边界：pan 无重入守卫——弹簧未收敛时再次抓起，会以当前飞行偏移为
 /// 新基准续拖（视觉上偏移可叠加）；实测未复现异常，未做防御。
 class _DouziPetPanel extends StatefulWidget {
-  const _DouziPetPanel({required this.fileLoader});
+  const _DouziPetPanel({required this.fileLoader, this.onViewModel});
 
   final rive.FileLoader fileLoader;
+
+  /// 文件加载完成（VM 实例就绪）时回调；好感度接线用，可空。
+  final void Function(rive.ViewModelInstance? vm)? onViewModel;
 
   @override
   State<_DouziPetPanel> createState() => _DouziPetPanelState();
@@ -253,6 +295,7 @@ class _DouziPetPanelState extends State<_DouziPetPanel>
                   dataBind: rive.DataBind.auto(),
                   onLoaded: (state) {
                     _moodProp = state.viewModelInstance?.boolean('held');
+                    widget.onViewModel?.call(state.viewModelInstance);
                   },
                   builder: (context, state) => switch (state) {
                     rive.RiveLoading() => const SizedBox.shrink(),
