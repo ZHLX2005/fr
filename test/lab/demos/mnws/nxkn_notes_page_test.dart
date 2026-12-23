@@ -308,12 +308,11 @@ void main() {
     await tester.tap(find.text('关闭'));
     await tester.pumpAndSettle();
 
-    // AI 触发：默认提示词留空 → 仍带当前文件（与 Web 页同一接口）
+    // AI 触发：点一下立即执行（不再弹「AI 修复红链」输入框），仍带当前文件
     await tester.tap(find.byTooltip('AI 修复红链'));
     await tester.pumpAndSettle();
-    expect(find.text('AI 修复红链'), findsOneWidget);
-    await tester.tap(find.text('运行'));
-    await tester.pumpAndSettle();
+    expect(find.text('AI 修复红链'), findsNothing, reason: '不再弹 AI 提示词对话框');
+    expect(find.text('运行'), findsNothing);
     expect(bodies['ai'], {'file': 'A.md', 'vault': r'D:\vault'});
     expect(find.text('AI 命令执行成功'), findsOneWidget);
     expect(find.text('已创建 A/bbb.md'), findsOneWidget);

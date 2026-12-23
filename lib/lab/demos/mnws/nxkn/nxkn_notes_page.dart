@@ -13,6 +13,7 @@ import '../../../../core/ui/global/nav/main.dart';
 import '../../../../core/ui/global/swipe_shell/main.dart';
 import '../../../../design_tokens/radius.dart';
 import '../../../../design_tokens/spacing.dart';
+import 'nxkn_icons.dart';
 import 'nxkn_markdown.dart';
 import 'nxkn_markdown_edits.dart';
 import 'nxkn_markdown_image.dart';
@@ -664,21 +665,12 @@ class _NxKnNotesPageState extends ConsumerState<NxKnNotesPage> {
       _toast('先在设置里配置 AI 命令模板');
       return;
     }
-    final prompt = await _askText(
-      title: 'AI 修复红链',
-      hint: '留空用 nx-kn 默认提示词（kn-obsidian-repair-unresolved-links）',
-      confirmLabel: '运行',
-      maxLines: 3,
-    );
-    if (prompt == null) return;
+    if (_busy) return;
+    // 点一下立即执行：提示词由 nx-kn 默认 SOP（settings.aiCommand 已配置好），
+    // 不再弹「AI 修复红链」输入框。
     setState(() => _busy = true);
     try {
-      final res = await _api.ai(
-        _ep,
-        prompt: prompt.isEmpty ? null : prompt,
-        file: _note?.file,
-        vault: _vault,
-      );
+      final res = await _api.ai(_ep, file: _note?.file, vault: _vault);
       if (!mounted) return;
       await _reloadTreeQuiet();
       final note = _note;
@@ -782,10 +774,12 @@ class _NxKnNotesPageState extends ConsumerState<NxKnNotesPage> {
               ),
               child: Row(
                 children: [
-                  Icon(
-                    Icons.menu_book_outlined,
-                    size: 20,
-                    color: scheme.primary,
+                  NxKnSvgIcon(
+                    'mark',
+                    size: 23,
+                    color: scheme.onSurface,
+                    accent: scheme.primary,
+                    semanticsLabel: 'nx-kn 笔记',
                   ),
                   const SizedBox(width: AppSpacing.xs),
                   Expanded(
@@ -1069,6 +1063,7 @@ class _NxKnNotesPageState extends ConsumerState<NxKnNotesPage> {
   }
 
   Widget _buildSidebarActions(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
     return SafeArea(
       top: false,
       child: Padding(
@@ -1103,13 +1098,23 @@ class _NxKnNotesPageState extends ConsumerState<NxKnNotesPage> {
               onPressed: _busy
                   ? null
                   : () => unawaited(_runRepair(dryRun: true)),
-              icon: const Icon(Icons.link_off, size: 18),
+              icon: NxKnSvgIcon(
+                'link-break',
+                size: 18,
+                color: scheme.onSurfaceVariant,
+                accent: scheme.primary,
+              ),
               label: Text(_note == null ? '扫描全库红链' : '扫描本篇红链'),
             ),
             const SizedBox(height: AppSpacing.xs),
             OutlinedButton.icon(
               onPressed: _busy ? null : _openSettings,
-              icon: const Icon(Icons.settings_outlined, size: 18),
+              icon: NxKnSvgIcon(
+                'settings',
+                size: 18,
+                color: scheme.onSurfaceVariant,
+                accent: scheme.primary,
+              ),
               label: const Text('设置'),
             ),
           ],
@@ -1163,19 +1168,30 @@ class _NxKnNotesPageState extends ConsumerState<NxKnNotesPage> {
                   onPressed: _closeSettings,
                 )
               else ...[
-                // 全页唯一的 AI 触发钮（配置在侧栏 → 设置里）
+                // 全页唯一的 AI 触发钮（配置在侧栏 → 设置里）；点一下立即执行
                 IconButton(
-                  icon: const Icon(Icons.auto_fix_high_outlined),
+                  icon: NxKnSvgIcon(
+                    'ai-repair',
+                    size: 23,
+                    color: scheme.onSurfaceVariant,
+                    accent: _busy ? scheme.outline : scheme.primary,
+                    semanticsLabel: 'AI 修复红链',
+                  ),
                   tooltip: 'AI 修复红链',
                   onPressed: _busy ? null : () => unawaited(_runAi()),
                 ),
                 if (note != null)
                   IconButton(
-                    icon: Icon(
-                      _dirty ? Icons.save_outlined : Icons.save_rounded,
+                    icon: NxKnSvgIcon(
+                      'save',
+                      size: 22,
                       color: _dirty
                           ? scheme.primary
                           : scheme.outline.withValues(alpha: 0.6),
+                      accent: _dirty
+                          ? scheme.primary
+                          : scheme.outline.withValues(alpha: 0.6),
+                      semanticsLabel: _dirty ? '保存' : '已保存',
                     ),
                     tooltip: _dirty ? '保存' : '已保存',
                     onPressed: (_busy || !_dirty)
@@ -1210,12 +1226,14 @@ class _NxKnNotesPageState extends ConsumerState<NxKnNotesPage> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(
-              Icons.edit_note_rounded,
-              size: 64,
-              color: scheme.primary.withValues(alpha: 0.75),
+            NxKnSvgIcon(
+              'empty',
+              size: 118,
+              color: scheme.onSurface,
+              accent: scheme.primary,
+              semanticsLabel: 'nx-kn 笔记',
             ),
-            const SizedBox(height: AppSpacing.md),
+            const SizedBox(height: AppSpacing.sm),
             Text('选择一篇笔记开始编辑', style: textTheme.titleMedium),
             const SizedBox(height: AppSpacing.xs),
             Text(
@@ -1238,7 +1256,12 @@ class _NxKnNotesPageState extends ConsumerState<NxKnNotesPage> {
                   onPressed: _busy
                       ? null
                       : () => unawaited(_runRepair(dryRun: true)),
-                  icon: const Icon(Icons.link_off, size: 18),
+                  icon: NxKnSvgIcon(
+                    'link-break',
+                    size: 18,
+                    color: scheme.onSurfaceVariant,
+                    accent: scheme.primary,
+                  ),
                   label: const Text('扫描红链'),
                 ),
               ],
@@ -1321,9 +1344,12 @@ class _NxKnNotesPageState extends ConsumerState<NxKnNotesPage> {
                   height: 32,
                 ),
                 onPressed: _busy ? null : _togglePreview,
-                icon: Icon(
-                  _preview ? Icons.edit_outlined : Icons.visibility_outlined,
+                icon: NxKnSvgIcon(
+                  _preview ? 'edit' : 'preview',
+                  size: 19,
                   color: scheme.onSurfaceVariant,
+                  accent: scheme.primary,
+                  semanticsLabel: _preview ? '编辑' : '预览',
                 ),
               ),
               if (_dirty)
@@ -1340,7 +1366,12 @@ class _NxKnNotesPageState extends ConsumerState<NxKnNotesPage> {
                 onPressed: _busy
                     ? null
                     : () => unawaited(_runRepair(dryRun: true)),
-                icon: const Icon(Icons.link_off, size: 16),
+                icon: NxKnSvgIcon(
+                  'link-break',
+                  size: 16,
+                  color: scheme.onSurfaceVariant,
+                  accent: scheme.primary,
+                ),
                 label: const Text('红链'),
                 style: TextButton.styleFrom(
                   visualDensity: VisualDensity.compact,
