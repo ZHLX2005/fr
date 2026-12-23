@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:xiaodouzi_fr/api/mnws/mnws.dart';
+import 'package:xiaodouzi_fr/lab/demos/mnws/nxkn/nxkn_markdown_image.dart';
 import 'package:xiaodouzi_fr/lab/demos/mnws/nxkn/nxkn_notes_page.dart';
 
 /// 容器页的真实装配测试：假 mn-ws 桥（MockClient 顶替 nx-kn 的 HTTP 接口）
@@ -344,6 +345,275 @@ void main() {
     expect(find.text('B.md'), findsWidgets);
 
     // 结束后没有残留异常
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('nx-kn 正文：编辑工具条 + 预览渲染（frontmatter / 双链 / vault 图片）', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1000, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final tinyPng = base64Decode(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+    );
+    final calls = <String>[];
+    final noteGets = <String>[];
+    final assetRequests = <String>[];
+    const original =
+        '---\n'
+        'creatime: 2026-12-23 10:00:00\n'
+        'tags: [demo]\n'
+        '---\n'
+        '\n'
+        '# 标题\n'
+        '\n'
+        '**重点** 在这里\n'
+        '\n'
+        '![[assets/a.png|300]]\n'
+        '\n'
+        '[[bbb]]\n';
+    const bbbNote = '# bbb\n\n这是 bbb 的正文\n';
+
+    http.Response json(Object data, {int status = 200}) => http.Response(
+      jsonEncode({'ok': true, 'data': data}),
+      status,
+      headers: {'content-type': 'application/json; charset=utf-8'},
+    );
+    http.Response notFound(String what) => http.Response(
+      jsonEncode({'ok': false, 'error': '找不到 $what'}),
+      404,
+      headers: {'content-type': 'application/json; charset=utf-8'},
+    );
+
+    final client = MockClient((req) async {
+      final path = req.url.path;
+      calls.add('${req.method} $path');
+      switch (path) {
+        case '/api/obsidian/vaults':
+          return json({
+            'status': 'ok',
+            'configured': true,
+            'vault': r'D:\vault',
+            'count': 1,
+            'vaults': [
+              {
+                'path': r'D:\vault',
+                'name': 'note',
+                'source': 'store',
+                'isObsidian': true,
+                'current': true,
+              },
+            ],
+          });
+        case '/api/settings':
+          return json({
+            'status': 'ok',
+            'settings': {'aiCommand': ''},
+          });
+        case '/api/obsidian/tree':
+          return json({
+            'status': 'ok',
+            'configured': true,
+            'vault': r'D:\vault',
+            'dir': '',
+            'count': 2,
+            'entries': [
+              {
+                'name': 'A.md',
+                'path': 'A.md',
+                'kind': 'note',
+                'ext': 'md',
+                'size': original.length,
+              },
+              {
+                'name': 'cover.png',
+                'path': 'cover.png',
+                'kind': 'attachment',
+                'ext': 'png',
+                'size': 68,
+              },
+            ],
+          });
+        case '/api/obsidian/note':
+          final file = req.url.queryParameters['file'] ?? '';
+          noteGets.add(file);
+          if (file == 'A.md') {
+            return json({
+              'status': 'ok',
+              'configured': true,
+              'vault': r'D:\vault',
+              'file': 'A.md',
+              'path': r'D:\vault\A.md',
+              'total': original.split('\n').length,
+              'bytes': original.length,
+              'content': original,
+              'sha256': 'sha-a',
+            });
+          }
+          if (file == 'bbb.md') {
+            return json({
+              'status': 'ok',
+              'configured': true,
+              'vault': r'D:\vault',
+              'file': 'bbb.md',
+              'path': r'D:\vault\bbb.md',
+              'total': bbbNote.split('\n').length,
+              'bytes': bbbNote.length,
+              'content': bbbNote,
+              'sha256': 'sha-bbb',
+            });
+          }
+          return notFound(file);
+        case '/api/obsidian/asset':
+          final file = req.url.queryParameters['file'] ?? '';
+          assetRequests.add(file);
+          if (file == 'assets/a.png' ||
+              file == 'assets/b.png' ||
+              file == 'cover.png') {
+            return http.Response.bytes(
+              tinyPng,
+              200,
+              headers: {'content-type': 'image/png'},
+            );
+          }
+          return http.Response('not found', 404);
+        case '/api/obsidian/repair':
+          return json({
+            'status': 'ok',
+            'configured': true,
+            'vault': r'D:\vault',
+            'dryRun': true,
+            'unresolved': 0,
+            'count': 0,
+            'created': 0,
+            'planned': 0,
+            'targets': <Object>[],
+            'skipped': <Object>[],
+            'note': '',
+          });
+      }
+      return notFound('${req.method} $path');
+    });
+
+    final endpoint = MnWsEndpoint(
+      client: client,
+      baseUrl: 'http://mws.test',
+      grantReader: () async => const MnWsGrant(
+        token: 'device-token',
+        userId: '5',
+        email: '',
+        nickname: '管理员',
+        clientId: 'fr-mn-ws',
+        deviceName: 'FR',
+        tokenExpiresAt: 99999999999999,
+      ),
+    );
+    final target = MnWsAppTarget(
+      pc: const MnWsPcGroup(
+        bridgeId: 'pc-1',
+        name: '测试电脑',
+        userId: '5',
+        connectedAt: '2026-12-23T00:00:00Z',
+        apps: [],
+      ),
+      pcApp: const MnWsPcApp(
+        app: 'nx-kn',
+        title: 'nx-kn',
+        port: 7879,
+        base: null,
+        bridgeId: 'pc-1',
+      ),
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [mnWsEndpointProvider.overrideWithValue(endpoint)],
+        child: MaterialApp(home: NxKnNotesPage(target: target)),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 展开侧栏，打开 A.md
+    await tester.tap(find.byTooltip('展开目录'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('A.md'));
+    await tester.pumpAndSettle();
+    expect(noteGets, contains('A.md'));
+
+    // 编辑工具条：选中「标题」→ 粗体
+    final field = tester.widget<TextField>(find.byType(TextField));
+    final controller = field.controller!;
+    final titleAt = controller.text.indexOf('标题');
+    controller.selection = TextSelection(
+      baseOffset: titleAt,
+      extentOffset: titleAt + '标题'.length,
+    );
+    await tester.pump();
+    await tester.tap(find.byTooltip('粗体'));
+    await tester.pump();
+    expect(controller.text, contains('# **标题**'));
+
+    // 插入图片：工具条 → 弹选图层（列出笔记目录里的图片附件）→ 点 cover.png 即插
+    controller.selection = TextSelection.collapsed(
+      offset: controller.text.length,
+    );
+    await tester.tap(find.byTooltip('插入图片'));
+    await tester.pumpAndSettle();
+    expect(find.text('vault 根目录 里的图片（1）'), findsOneWidget);
+    expect(find.text('cover.png'), findsWidgets); // 侧栏列表 + 选图层各一处
+    expect(find.text('手动输入路径 / 链接'), findsOneWidget);
+    await tester.tap(find.text('cover.png').last);
+    await tester.pumpAndSettle();
+    expect(controller.text, contains('![[cover.png]]'));
+
+    // 切到预览：frontmatter 属性卡 + Markdown 渲染 + 两张 vault 图片经 asset 接口取回
+    await tester.tap(find.byTooltip('预览'));
+    await tester.pumpAndSettle();
+    expect(find.text('属性'), findsOneWidget);
+    expect(find.text('#demo'), findsOneWidget);
+    expect(find.byType(NxKnMarkdownImage), findsNWidgets(2));
+    expect(find.byType(Image), findsNWidgets(2));
+    expect(assetRequests, containsAll(['assets/a.png', 'cover.png']));
+    expect(
+      assetRequests.where((f) => f == 'assets/a.png').length,
+      1,
+      reason: '同一张图在预览里只取一次',
+    );
+    final rendered = tester
+        .widgetList<SelectableText>(find.byType(SelectableText))
+        .map((w) => w.textSpan?.toPlainText() ?? w.data ?? '')
+        .join('\n');
+    expect(rendered, contains('标题'));
+    expect(rendered, isNot(contains('# **标题**')));
+    expect(rendered, contains('重点'));
+    expect(rendered, isNot(contains('creatime:')));
+
+    // 编辑 ↔ 预览来回切：图片走缓存，不重复打 asset 接口
+    await tester.tap(find.byTooltip('编辑'));
+    await tester.pumpAndSettle();
+    expect(find.byType(TextField), findsOneWidget);
+    await tester.tap(find.byTooltip('预览'));
+    await tester.pumpAndSettle();
+    expect(assetRequests.where((f) => f == 'assets/a.png').length, 1);
+    expect(assetRequests.where((f) => f == 'cover.png').length, 1);
+
+    // 点双链：A.md 的 [[bbb]] 先试 RPress 的 A/bbb.md（404），再试 bbb.md 打开
+    // （前面工具条改过正文，跳转前会问是否丢弃修改）
+    await tester.tap(find.text('bbb'));
+    await tester.pumpAndSettle();
+    expect(find.text('有未保存的修改'), findsOneWidget);
+    await tester.tap(find.text('丢弃修改'));
+    await tester.pumpAndSettle();
+    expect(noteGets, containsAllInOrder(['A.md', 'A/bbb.md', 'bbb.md']));
+    final afterNav = tester
+        .widgetList<SelectableText>(find.byType(SelectableText))
+        .map((w) => w.textSpan?.toPlainText() ?? w.data ?? '')
+        .join('\n');
+    expect(afterNav, contains('这是 bbb 的正文'));
+
     expect(tester.takeException(), isNull);
   });
 }

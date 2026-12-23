@@ -3,13 +3,19 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../api/mnws/mnws.dart';
 import '../../../../api/mnws/nxkn/nxkn_api.dart';
+import '../../../../core/note/composer/md_composer.dart'
+    show MdListContinuation;
 import '../../../../core/ui/global/nav/main.dart';
 import '../../../../core/ui/global/swipe_shell/main.dart';
 import '../../../../design_tokens/radius.dart';
 import '../../../../design_tokens/spacing.dart';
+import 'nxkn_markdown.dart';
+import 'nxkn_markdown_edits.dart';
+import 'nxkn_markdown_image.dart';
 
 /// nx-kn 笔记编辑容器页（fr 原生 · 手机 / 桌面同一份代码）。
 ///
@@ -18,6 +24,7 @@ import '../../../../design_tokens/spacing.dart';
 ///   · 侧栏（`sideBuilder`）= **目录模块** —— vault 选择、目录翻阅、
 ///     新建笔记 / 新建目录、重命名 / 移动、删除（回收站 / 彻底）、红链扫描；
 ///   · 主卡（`mainBuilder`）= **正文编辑** —— 全文读写（乐观锁 `expectedSha256`）、
+///     Markdown 编辑工具条 / 预览（双链与 vault 图片内联渲染）、
 ///     附件预览、RPress 红链修复、AI 触发按钮。
 ///
 /// 每个动作打的是 nx-kn 的同一批 HTTP 接口（`obsidian.vaults/tree/note/write/
@@ -38,6 +45,14 @@ class _NxKnNotesPageState extends ConsumerState<NxKnNotesPage> {
   final SwipeRevealShellController _shell = SwipeRevealShellController();
   late final NxKnApi _api = NxKnApi(pc: widget.target.bridgeId);
   final TextEditingController _draft = TextEditingController();
+  final FocusNode _editorFocus = FocusNode();
+
+  /// 正文在「编辑（源码）」与「预览（渲染）」之间切换。
+  bool _preview = false;
+
+  /// vault 图片字节缓存（key = vault|笔记|已解码图片路径）。同一张图在
+  /// 多次切预览 / 重绘时不重复经桥取；取失败的不缓存，让「重试」真的重取。
+  final Map<String, Future<Uint8List?>> _imageCache = {};
 
   List<NxKnVault> _vaults = const [];
   String? _vault;
@@ -67,6 +82,7 @@ class _NxKnNotesPageState extends ConsumerState<NxKnNotesPage> {
   void dispose() {
     _draft.removeListener(_onDraftChanged);
     _draft.dispose();
+    _editorFocus.dispose();
     _shell.dispose();
     super.dispose();
   }
@@ -122,6 +138,8 @@ class _NxKnNotesPageState extends ConsumerState<NxKnNotesPage> {
     } catch (_) {
       // vault 列表拉不到不拦目录刷新 —— 下面 _loadTree 会给出真实错误。
     }
+    // 刷新 = 重新认识 vault 当前内容：附件缓存一并作废，预览里的图会重取。
+    _imageCache.clear();
     await _loadTree();
     final note = _note;
     if (note != null && !_dirty) await _loadNote(note.file);
@@ -170,25 +188,197 @@ class _NxKnNotesPageState extends ConsumerState<NxKnNotesPage> {
     }
   }
 
+  /// 把一篇已取回的笔记装进编辑器（读取 / 双链跳转共用）。
+  void _applyNote(NxKnNote n) {
+    _loadedContent = n.content;
+    setState(() {
+      _note = n;
+      _dirty = false;
+    });
+    _draft.value = TextEditingValue(
+      text: n.content,
+      selection: TextSelection.collapsed(offset: n.content.length),
+    );
+  }
+
   Future<void> _loadNote(String file) async {
     setState(() => _busy = true);
     try {
       final n = await _api.note(_ep, file: file, vault: _vault);
       if (!mounted) return;
-      _loadedContent = n.content;
-      setState(() {
-        _note = n;
-        _dirty = false;
-      });
-      _draft.value = TextEditingValue(
-        text: n.content,
-        selection: TextSelection.collapsed(offset: n.content.length),
-      );
+      _applyNote(n);
     } catch (e) {
       if (mounted) _toast('读取失败：${_describe(e)}');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  // ─────────────────────── 正文渲染 / 图片 / 双链 ───────────────────────
+
+  /// 预览里的本机图片：vault 相对路径 → 附件字节（带缓存 + 候选路径回退）。
+  Future<Uint8List?> _loadNoteImage(String src) {
+    final vault = _vault ?? '';
+    final note = _note?.file ?? '';
+    final key = '$vault|$note|$src';
+    final hit = _imageCache[key];
+    if (hit != null) return hit;
+    late final Future<Uint8List?> future;
+    future = _fetchNoteImage(src).then(
+      (bytes) {
+        if (bytes == null || bytes.isEmpty) {
+          _imageCache.remove(key);
+          return null;
+        }
+        return bytes;
+      },
+      onError: (Object e) {
+        _imageCache.remove(key);
+        throw e;
+      },
+    );
+    _imageCache[key] = future;
+    return future;
+  }
+
+  Future<Uint8List?> _fetchNoteImage(String rawSrc) async {
+    if (nxknIsRemoteSrc(rawSrc)) return null; // 网络图直接走 Image.network
+    final candidates = nxknAssetCandidates(rawSrc, noteFile: _note?.file);
+    if (candidates.isEmpty) {
+      throw MnWsException(MnWsErrorKind.rejected, '图片路径无效：$rawSrc');
+    }
+    Object? lastError;
+    for (final file in candidates) {
+      try {
+        return await _api.assetBytes(_ep, file: file, vault: _vault);
+      } catch (e) {
+        lastError = e;
+      }
+    }
+    throw lastError ?? StateError('取不到图片：$rawSrc');
+  }
+
+  /// 预览里点了 `[[目标]]`：按 RPress 文件夹语法与 Obsidian 相对路径依次找目标
+  /// 笔记，找到就打开（有未保存修改先问一句）。
+  Future<void> _openWikilink(String rawTarget) async {
+    if (_busy) return;
+    final target = rawTarget.split('#').first.trim();
+    if (target.isEmpty) return;
+    final clean = target.replaceAll('\\', '/');
+    final withExt = clean.toLowerCase().endsWith('.md') ? clean : '$clean.md';
+    final noteFile = _note?.file ?? '';
+    final candidates = <String>[];
+    // RPress 文件语法：A.md 里的 [[bbb]] → A/bbb.md（优先于平铺查找）。
+    if (noteFile.toLowerCase().endsWith('.md') && !withExt.contains('/')) {
+      final rpress = _join(
+        _parentOf(noteFile),
+        _join(_titleOf(noteFile), withExt),
+      );
+      if (rpress.isNotEmpty) candidates.add(rpress);
+    }
+    for (final c in nxknAssetCandidates(withExt, noteFile: noteFile)) {
+      if (!candidates.contains(c)) candidates.add(c);
+    }
+
+    setState(() => _busy = true);
+    try {
+      Object? lastError;
+      for (final file in candidates) {
+        NxKnNote? found;
+        try {
+          found = await _api.note(_ep, file: file, vault: _vault);
+        } on MnWsException catch (e) {
+          if (e.status == 404) continue; // 不是这篇，换下一个候选
+          lastError = e;
+        } catch (e) {
+          lastError = e;
+        }
+        if (found == null) continue;
+        if (!mounted) return;
+        if (_dirty) {
+          // 问「要不要丢弃修改」时先把忙态放下：进度条不该在确认框背后继续转。
+          setState(() => _busy = false);
+          final discard = await _confirmDiscard();
+          if (!mounted || !discard) return;
+          setState(() => _busy = true);
+        }
+        if (!mounted) return;
+        _applyNote(found);
+        if (_shell.isOpen) _shell.close();
+        _toast('已打开 $file');
+        return;
+      }
+      if (!mounted) return;
+      _toast(
+        lastError == null
+            ? '未找到链接目标：[[$rawTarget]]'
+            : '打开链接失败：${_describe(lastError)}',
+      );
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// 预览里点了普通 Markdown 链接：http(s) 交给系统浏览器；`.md` 当内部双链。
+  Future<void> _onTapMdLink(String text, String? href, String title) async {
+    final raw = (href ?? '').trim();
+    if (raw.isEmpty) return;
+    final uri = Uri.tryParse(raw);
+    if (uri != null && (uri.scheme == 'http' || uri.scheme == 'https')) {
+      final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
+      if (!ok && mounted) _toast('打不开链接：$raw');
+      return;
+    }
+    final local = raw.split('#').first.trim();
+    if (local.toLowerCase().endsWith('.md')) {
+      await _openWikilink(local);
+      return;
+    }
+    _toast('不支持的链接：$raw');
+  }
+
+  void _togglePreview() {
+    if (!_preview) _editorFocus.unfocus();
+    setState(() => _preview = !_preview);
+  }
+
+  /// 工具条的「插入图片」：先列出**笔记所在目录**里的图片附件，点一下就能插；
+  /// 没有合适的就手动输入 vault 相对路径 / http(s) 链接。
+  ///（nx-kn 目前没有附件上传接口，所以选的是 vault 里已有的图。）
+  Future<void> _insertImageFromToolbar() async {
+    final noteDir = _parentOf(_note?.file ?? '');
+    var images = const <NxKnEntry>[];
+    try {
+      final list = await _api.tree(_ep, dir: noteDir, vault: _vault);
+      images = list
+          .where(
+            (e) => e.kind == 'attachment' && nxknLooksLikeImagePath(e.name),
+          )
+          .toList();
+    } catch (_) {
+      // 列不到附件不拦手动输入
+    }
+    if (!mounted) return;
+    final picked = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (ctx) => _NxKnImagePickSheet(images: images, dir: noteDir),
+    );
+    if (picked == null || !mounted) return;
+    final String? path;
+    if (picked == _kNxKnManualImage) {
+      path = await _askText(
+        title: '插入图片',
+        hint: 'vault 内相对路径（如 assets/a.png）或 https:// 链接',
+        confirmLabel: '插入',
+      );
+    } else {
+      path = picked;
+    }
+    if (path == null || path.trim().isEmpty || !mounted) return;
+    _draft.value = NxKnMdEdit.insertImage(_draft.value, path.trim());
+    _editorFocus.requestFocus();
   }
 
   // ───────────────────────────── 动作 ─────────────────────────────
@@ -206,7 +396,10 @@ class _NxKnNotesPageState extends ConsumerState<NxKnNotesPage> {
       _entries = const [];
       _loading = true;
       _error = null;
+      _preview = false;
     });
+    // 附件属于 vault，换库后旧缓存作废。
+    _imageCache.clear();
     await _loadTree(dir: '');
   }
 
@@ -1017,6 +1210,36 @@ class _NxKnNotesPageState extends ConsumerState<NxKnNotesPage> {
     );
   }
 
+  /// 预览：与「编辑」同一份 `_draft.text`（未保存的修改也立刻可见），
+  /// Markdown / Obsidian 双链 / vault 图片都在这里渲染。
+  Widget _buildPreview(BuildContext context, NxKnNote note) {
+    final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    if (_draft.text.trim().isEmpty) {
+      return Center(
+        child: Text(
+          '这篇笔记还是空的',
+          style: textTheme.bodySmall?.copyWith(color: scheme.outline),
+        ),
+      );
+    }
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(
+        AppSpacing.md,
+        AppSpacing.sm,
+        AppSpacing.md,
+        AppSpacing.xl,
+      ),
+      child: NxKnMarkdown(
+        data: _draft.text,
+        imageLoader: _loadNoteImage,
+        onWikilink: (target) => unawaited(_openWikilink(target)),
+        onTapLink: (text, href, title) =>
+            unawaited(_onTapMdLink(text, href, title)),
+      ),
+    );
+  }
+
   Widget _buildEditor(BuildContext context, NxKnNote note) {
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
@@ -1039,6 +1262,21 @@ class _NxKnNotesPageState extends ConsumerState<NxKnNotesPage> {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: textTheme.bodySmall?.copyWith(color: scheme.outline),
+                ),
+              ),
+              IconButton(
+                tooltip: _preview ? '编辑' : '预览',
+                iconSize: 18,
+                visualDensity: VisualDensity.compact,
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints.tightFor(
+                  width: 32,
+                  height: 32,
+                ),
+                onPressed: _busy ? null : _togglePreview,
+                icon: Icon(
+                  _preview ? Icons.edit_outlined : Icons.visibility_outlined,
+                  color: scheme.onSurfaceVariant,
                 ),
               ),
               if (_dirty)
@@ -1085,21 +1323,42 @@ class _NxKnNotesPageState extends ConsumerState<NxKnNotesPage> {
         ),
         Divider(height: 1, color: scheme.outlineVariant.withValues(alpha: 0.5)),
         Expanded(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
-            child: TextField(
-              controller: _draft,
-              maxLines: null,
-              expands: true,
-              textAlignVertical: TextAlignVertical.top,
-              style: textTheme.bodyMedium?.copyWith(height: 1.55),
-              decoration: const InputDecoration(
-                border: InputBorder.none,
-                hintText: '开始写 Markdown…',
-                contentPadding: EdgeInsets.symmetric(vertical: AppSpacing.md),
-              ),
-            ),
-          ),
+          child: _preview
+              ? _buildPreview(context, note)
+              : Column(
+                  children: [
+                    Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: AppSpacing.md,
+                        ),
+                        child: TextField(
+                          controller: _draft,
+                          focusNode: _editorFocus,
+                          maxLines: null,
+                          expands: true,
+                          textAlignVertical: TextAlignVertical.top,
+                          keyboardType: TextInputType.multiline,
+                          // 回车续列表（复用 md 编辑器内核的同一个 formatter）
+                          inputFormatters: const [MdListContinuation()],
+                          style: textTheme.bodyMedium?.copyWith(height: 1.55),
+                          decoration: const InputDecoration(
+                            border: InputBorder.none,
+                            hintText: '开始写 Markdown…',
+                            contentPadding: EdgeInsets.symmetric(
+                              vertical: AppSpacing.md,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    NxKnMarkdownToolbar(
+                      controller: _draft,
+                      focusNode: _editorFocus,
+                      onInsertImage: _insertImageFromToolbar,
+                    ),
+                  ],
+                ),
         ),
         Container(
           width: double.infinity,
@@ -1599,6 +1858,97 @@ class _NxKnNotesPageState extends ConsumerState<NxKnNotesPage> {
 }
 
 /// 单行 / 多行文本输入弹窗（自己持有 controller，随弹窗路由一起释放）。
+/// 插入图片的选图弹层：笔记目录里的图片附件（可点）+「手动输入路径 / 链接」。
+const String _kNxKnManualImage = '\u0000nxkn-manual-image';
+
+class _NxKnImagePickSheet extends StatelessWidget {
+  const _NxKnImagePickSheet({required this.images, required this.dir});
+
+  final List<NxKnEntry> images;
+  final String dir;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    return SafeArea(
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(context).height * 0.65,
+        ),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(
+            AppSpacing.lg,
+            0,
+            AppSpacing.lg,
+            AppSpacing.lg,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                '插入图片',
+                style: textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: AppSpacing.xxs),
+              Text(
+                images.isEmpty
+                    ? '当前目录没有图片附件'
+                    : '${dir.isEmpty ? 'vault 根目录' : dir} 里的图片（${images.length}）',
+                style: textTheme.bodySmall?.copyWith(color: cs.outline),
+              ),
+              if (images.isNotEmpty) ...[
+                const SizedBox(height: AppSpacing.sm),
+                Flexible(
+                  child: ListView(
+                    shrinkWrap: true,
+                    children: [
+                      for (final e in images)
+                        ListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          leading: Icon(
+                            Icons.image_outlined,
+                            size: 20,
+                            color: cs.onSurfaceVariant,
+                          ),
+                          title: Text(
+                            e.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: textTheme.bodyMedium,
+                          ),
+                          subtitle: Text(
+                            '${e.path} · ${e.size ?? 0} B',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: textTheme.bodySmall?.copyWith(
+                              color: cs.outline,
+                            ),
+                          ),
+                          onTap: () => Navigator.pop(context, e.path),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+              const SizedBox(height: AppSpacing.sm),
+              OutlinedButton.icon(
+                onPressed: () => Navigator.pop(context, _kNxKnManualImage),
+                icon: const Icon(Icons.edit_outlined, size: 18),
+                label: const Text('手动输入路径 / 链接'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _TextPromptDialog extends StatefulWidget {
   final String title;
   final String initial;
