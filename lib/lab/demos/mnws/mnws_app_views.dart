@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../../api/mnws/mnws.dart';
 import 'nxkv_lab/nxkv_panel.dart';
+import 'nxkn/nxkn_notes_page.dart';
 import 'nxnx/nxnx_page.dart';
 
 // `MnWsAppTarget`（哪台 PC 上的哪个应用）在 `api/mnws/mnws_models.dart` ——
@@ -51,10 +52,20 @@ const List<MnWsAppView> kMnWsAppViews = <MnWsAppView>[
     description: '本机任务队列：领活 / 看正文 / 交反馈（原生界面，协议由契约生成）',
     builder: _nxKvBuilder,
   ),
+  MnWsAppView(
+    app: 'nx-kn',
+    title: 'nx-kn 笔记编辑',
+    description: 'Obsidian vault 读写：目录 / 正文编辑 / 附件预览 / 红链修复 / AI 触发',
+    builder: _nxKnBuilder,
+  ),
 ];
 
 Widget _nxNxBuilder(BuildContext context, MnWsAppTarget target) =>
     NxNxPage(target: target);
+
+/// nx-kn 的笔记编辑容器页（侧栏目录 + 主卡正文，AI 红链修复）。
+Widget _nxKnBuilder(BuildContext context, MnWsAppTarget target) =>
+    NxKnNotesPage(target: target);
 
 /// nx-kv 的整页来自 `nx_kv_lab`（fr 只注入 transport、称呼、选图）。
 Widget _nxKvBuilder(BuildContext context, MnWsAppTarget target) =>

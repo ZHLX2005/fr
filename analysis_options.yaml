@@ -31,6 +31,8 @@ linter:
 analyzer:
   exclude:
     - "lib/core/surround_game/_legacy/**"
+    # nx-kn 契约生成的零依赖客户端（`pnpm gen:dart` 的产物原样 vendored，不手改、不套 lint）
+    - "packages/nx_kn_client/**"
     - build/**
     - android/**
     - ios/**
