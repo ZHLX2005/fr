@@ -7,6 +7,12 @@
 
 ---
 
+## 2026-12-24
+
+### 个人页 / 设置页（profile）
+
+- **fix** **小豆子桌宠「单击仍然进拖动态」再修（任务 #119）**：#116 补空 `onTap` 只恢复了手势竞技场竞争，但 `onPanStart` 有**两条**触发路径，单击时手指在屏上来回滚动都能走到（纯框架探针实测）：(a) pan slop 按**累计路径**算（真机 `FlutterView` 把 `ViewConfiguration.getScaledTouchSlop()` 喂进 `DeviceGestureSettings`，panSlop ≈ 16dp；测试环境 `kPanSlop`=36px）；(b) Tap 识别器在净位移 > touchSlop（真机 ≈ 8dp，测试 18px）时自我否决，pan 成了竞技场唯一成员而「默认判胜」。修复把「进拖动态」从 `onPanStart` 挪到**净位移**（落点 → 当前位置）≥ 24px 之后（高于两条路径的线）：单击滚回原点净位移≈0，真实拖拽必然持续远离落点；门槛前的位移按 slop 语义吞掉不补进人物偏移；落点只记第一根手指，该指针 up/cancel 即清（多指不覆盖、无脏落点）。验证：`dart analyze` 0 issues；`character_profile_pet_test.dart` 6/6（新增 r23 回归「累计 80px / 净 ≤20px 滚动单击全程无柔光、人物不动、held 不写；5px×6 小步真实拖拽照常点亮」）；手机尺寸 touch 探针前后对照：8px 抖动慢点按 320ms held=true 帧 8→0、`_grab` 气泡 0.86→0、人物位移 6.5px→0.01px、全窗像素差 20.2 万→0.47 万；鼠标 4px 抖动单击 held 6→0 帧（鼠标 slop 仅 2px，单击极易触发）；60px 真实拖拽照常（mood 1.0 / 位移 40px）。证据存 `.tool/119/`。
+
 ## 2026-12-23
 
 ### Lab（lab）
