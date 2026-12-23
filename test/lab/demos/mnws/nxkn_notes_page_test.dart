@@ -24,6 +24,7 @@ void main() {
     final bodies = <String, Map<String, dynamic>>{};
     var content = '# A\n\n[[bbb]]\n';
     var sha = 'sha-1';
+    var newContent = '';
     var rev = 1;
 
     http.Response json(Object data, {int status = 200}) => http.Response(
@@ -112,6 +113,19 @@ void main() {
                 'sha256': 'sha-bbb',
               });
             }
+            if (file == 'B.md') {
+              return json({
+                'status': 'ok',
+                'configured': true,
+                'vault': r'D:\vault',
+                'file': 'B.md',
+                'path': r'D:\vault\B.md',
+                'total': 3,
+                'bytes': newContent.length,
+                'content': newContent,
+                'sha256': 'sha-new-2',
+              });
+            }
             return json({
               'status': 'ok',
               'configured': true,
@@ -125,7 +139,21 @@ void main() {
             });
           }
           final b = body();
-          bodies['write'] = b;
+          bodies['write:${b['file']}'] = b;
+          if (b['file'] == 'B.md') {
+            newContent = '${b['content']}';
+            return json({
+              'status': 'ok',
+              'configured': true,
+              'vault': r'D:\vault',
+              'file': 'B.md',
+              'path': r'D:\vault\B.md',
+              'created': true,
+              'bytes': newContent.length,
+              'sha256': 'sha-new-1',
+              'total': 3,
+            });
+          }
           rev++;
           sha = 'sha-$rev';
           content = '${b['content']}';
@@ -251,7 +279,7 @@ void main() {
     await tester.pump();
     await tester.tap(find.byTooltip('保存'));
     await tester.pumpAndSettle();
-    expect(bodies['write'], {
+    expect(bodies['write:A.md'], {
       'file': 'A.md',
       'content': '# A\n\n[[bbb]]\n补一句\n',
       'expectedSha256': 'sha-1',
@@ -290,6 +318,30 @@ void main() {
     expect(find.text('已创建 A/bbb.md'), findsOneWidget);
     await tester.tap(find.text('好'));
     await tester.pumpAndSettle();
+
+    // 新建笔记：内容带与 Web 一致的 frontmatter（creatime / tags / bklink）
+    await tester.tap(find.byTooltip('展开目录'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('新建笔记'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.byType(TextField),
+      ),
+      'B',
+    );
+    await tester.tap(find.text('创建'));
+    await tester.pumpAndSettle();
+    final created = bodies['write:B.md'];
+    expect(created, isNotNull);
+    expect(created!['file'], 'B.md');
+    final createdText = '${created['content']}';
+    expect(createdText, startsWith('---\ncreatime: '));
+    expect(createdText, contains('\ntags: []\n'));
+    expect(createdText, contains('\nbklink: []\n'));
+    expect(createdText, endsWith('\n---\n\n# B\n'));
+    expect(find.text('B.md'), findsWidgets);
 
     // 结束后没有残留异常
     expect(tester.takeException(), isNull);

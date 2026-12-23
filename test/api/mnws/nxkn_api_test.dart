@@ -219,6 +219,14 @@ void main() {
       await api.move(endpoint, from: 'A.md', to: 'B.md');
       expect(bodies['/api/obsidian/move'], {'from': 'A.md', 'to': 'B.md'});
 
+      // overwrite 默认不传（服务端拒绝覆盖）；显式 true 才带上
+      await api.move(endpoint, from: 'A.md', to: 'C.md', overwrite: true);
+      expect(bodies['/api/obsidian/move'], {
+        'from': 'A.md',
+        'to': 'C.md',
+        'overwrite': true,
+      });
+
       await api.delete(endpoint, path: 'A', purge: true);
       expect(bodies['/api/obsidian/delete'], {'path': 'A', 'purge': true});
 
@@ -228,6 +236,7 @@ void main() {
       expect(paths, [
         'POST /api/obsidian/note',
         'POST /api/obsidian/mkdir',
+        'POST /api/obsidian/move',
         'POST /api/obsidian/move',
         'POST /api/obsidian/delete',
         'POST /api/obsidian/delete',
