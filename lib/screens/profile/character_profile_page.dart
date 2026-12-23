@@ -188,6 +188,14 @@ class _CharacterProfilePageState extends State<CharacterProfilePage>
 ///   >250ms 仍出抓取脸，语义合理）。fr 侧 [_DouziPetPanelState._panActive]
 ///   期间照常写 held， [_DouziPetPanelState._release] 松手复位；另在
 ///   post-frame 兜底拨 held=false（防 up listener 缺席的极端情形）。
+/// - **r22（#116）单击不再进拖动态**：#107 单页化删掉翻页容器后，本面板
+///   GestureDetector 的 pan 识别器成了手势竞技场唯一成员——Flutter 对
+///   唯一成员是「按下即判胜」，于是单击也触发 [onPanStart]（写 held=true
+///   + 抓起柔光 + 嘿咻气泡），真机上手指微位移还会真的拖动人物几像素，
+///   表现即「单击进拖动态」。修复：补 [onTap] 空实现让 Tap 识别器进竞技
+///   场竞争——无位移的按下在 up 时判给 tap（pan 不启动）；位移越过 slop
+///   才由 pan 接管。riv 的 Tap trigger 由其内部 click listener 自触发，
+///   与这里的 Flutter tap 竞争者互不影响。
 /// - **空闲睡眠链**：静止 12s 写 VM `drowse`（犯困 zzz），再 30s 写
 ///   `asleep`（躺下睡死）；任何交互（按下/拖动/回前台）先唤醒再重置计时。
 ///   12-22 旧 riv 无 `drowse` 属性，取到 null 时整条链停用（旧行为不变）。
@@ -347,6 +355,11 @@ class _DouziPetPanelState extends State<_DouziPetPanel>
 
   void _onPanCancel() => _release();
 
+  /// r22（#116）：竞技场占位用空 tap——不为点击做事（点击反馈由 riv 内部
+  /// click listener 自触发 Tap trigger），只为让 pan 识别器不再「按下即胜」，
+  /// 单击不再进拖动态。见类文档 r22 节。
+  void _onPanelTap() {}
+
   void _release() {
     if (!_dragging) return;
     _dragging = false;
@@ -449,6 +462,9 @@ class _DouziPetPanelState extends State<_DouziPetPanel>
           child: GestureDetector(
             key: kDouziPetPanelKey,
             behavior: HitTestBehavior.opaque,
+            // r22（#116）：空 tap 进竞技场竞争，pan 不再按下即胜——
+            // 单击不再触发 onPanStart（held/柔光/嘿咻），拖拽仍按 slop 判定。
+            onTap: _onPanelTap,
             onPanStart: _onPanStart,
             onPanUpdate: _onPanUpdate,
             onPanEnd: _onPanEnd,
