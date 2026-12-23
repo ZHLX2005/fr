@@ -45,10 +45,14 @@ class _NxKnNotesPageState extends ConsumerState<NxKnNotesPage> {
   final SwipeRevealShellController _shell = SwipeRevealShellController();
   late final NxKnApi _api = NxKnApi(pc: widget.target.bridgeId);
   final TextEditingController _draft = TextEditingController();
+  final TextEditingController _aiCommandDraft = TextEditingController();
   final FocusNode _editorFocus = FocusNode();
 
   /// 正文在「编辑（源码）」与「预览（渲染）」之间切换。
   bool _preview = false;
+
+  /// 主卡当前展示「设置」还是笔记（设置从侧栏进入，点完成或系统返回回到笔记）。
+  bool _showSettings = false;
 
   /// vault 图片字节缓存（key = vault|笔记|已解码图片路径）。同一张图在
   /// 多次切预览 / 重绘时不重复经桥取；取失败的不缓存，让「重试」真的重取。
@@ -82,6 +86,7 @@ class _NxKnNotesPageState extends ConsumerState<NxKnNotesPage> {
   void dispose() {
     _draft.removeListener(_onDraftChanged);
     _draft.dispose();
+    _aiCommandDraft.dispose();
     _editorFocus.dispose();
     _shell.dispose();
     super.dispose();
@@ -194,6 +199,7 @@ class _NxKnNotesPageState extends ConsumerState<NxKnNotesPage> {
     setState(() {
       _note = n;
       _dirty = false;
+      _showSettings = false;
     });
     _draft.value = TextEditingValue(
       text: n.content,
@@ -653,8 +659,10 @@ class _NxKnNotesPageState extends ConsumerState<NxKnNotesPage> {
 
   Future<void> _runAi() async {
     if (_aiCommand.trim().isEmpty) {
-      final saved = await _askAiCommand();
-      if (!saved || _aiCommand.trim().isEmpty) return;
+      // 只保留顶部这一个 AI 触发钮；没配命令时把人带到设置页去配。
+      _openSettings();
+      _toast('先在设置里配置 AI 命令模板');
+      return;
     }
     final prompt = await _askText(
       title: 'AI 修复红链',
@@ -685,23 +693,37 @@ class _NxKnNotesPageState extends ConsumerState<NxKnNotesPage> {
     }
   }
 
-  Future<bool> _askAiCommand() async {
-    final cmd = await _askText(
-      title: 'AI 命令模板',
-      initial: _aiCommand,
-      hint: '例如：claude -p {prompt}（留空则不能触发）',
-      confirmLabel: '保存',
-      maxLines: 3,
+  // ───────────────────────────── 设置页 ─────────────────────────────
+
+  /// 从侧栏进入设置：把 AI 命令草稿同步成当前已保存的值，收起侧栏让右主页露出来。
+  void _openSettings() {
+    if (_busy) return;
+    _editorFocus.unfocus();
+    final cur = _aiCommand;
+    _aiCommandDraft.value = TextEditingValue(
+      text: cur,
+      selection: TextSelection.collapsed(offset: cur.length),
     );
-    if (cmd == null) return false;
+    setState(() => _showSettings = true);
+    if (_shell.isOpen) _shell.close();
+  }
+
+  void _closeSettings() {
+    setState(() => _showSettings = false);
+  }
+
+  Future<void> _saveAiCommandFromSettings() async {
+    final cmd = _aiCommandDraft.text.trim();
+    setState(() => _busy = true);
     try {
       await _api.setAiCommand(_ep, cmd);
-      if (mounted) setState(() => _aiCommand = cmd);
-      _toast(cmd.trim().isEmpty ? '已清空 AI 命令' : 'AI 命令已保存');
-      return true;
+      if (!mounted) return;
+      setState(() => _aiCommand = cmd);
+      _toast(cmd.isEmpty ? '已清空 AI 命令' : 'AI 命令已保存');
     } catch (e) {
       if (mounted) _toast('保存 AI 命令失败：${_describe(e)}');
-      return false;
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
   }
 
@@ -710,14 +732,19 @@ class _NxKnNotesPageState extends ConsumerState<NxKnNotesPage> {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    // 系统返回键：侧栏展开时先收侧栏（与 AI 外壳的回退栈口径一致），
-    // 收起态交回默认（退出本页）。
+    // 系统返回栈：设置页 → 笔记正文 → 左侧栏 → 退出本页。
+    // 正文里按返回先拉出左侧栏（不是直接退出）；侧栏已开时再按才退出。
     return AnimatedBuilder(
       animation: _shell,
       builder: (context, child) => PopScope(
-        canPop: !_shell.isOpen,
+        canPop: !_showSettings && _shell.isOpen,
         onPopInvokedWithResult: (didPop, result) {
-          if (!didPop && _shell.isOpen) _shell.close();
+          if (didPop) return;
+          if (_showSettings) {
+            _closeSettings();
+            return;
+          }
+          if (!_shell.isOpen) _shell.open();
         },
         child: child!,
       ),
@@ -1079,6 +1106,12 @@ class _NxKnNotesPageState extends ConsumerState<NxKnNotesPage> {
               icon: const Icon(Icons.link_off, size: 18),
               label: Text(_note == null ? '扫描全库红链' : '扫描本篇红链'),
             ),
+            const SizedBox(height: AppSpacing.xs),
+            OutlinedButton.icon(
+              onPressed: _busy ? null : _openSettings,
+              icon: const Icon(Icons.settings_outlined, size: 18),
+              label: const Text('设置'),
+            ),
           ],
         ),
       ),
@@ -1092,6 +1125,14 @@ class _NxKnNotesPageState extends ConsumerState<NxKnNotesPage> {
     final scheme = Theme.of(context).colorScheme;
     final theme = Theme.of(context);
     final note = _note;
+    final String title;
+    if (_showSettings) {
+      title = '设置';
+    } else if (note == null) {
+      title = 'nx-kn 笔记';
+    } else {
+      title = _baseName(note.file);
+    }
     return Material(
       color: scheme.surface,
       child: Column(
@@ -1106,7 +1147,7 @@ class _NxKnNotesPageState extends ConsumerState<NxKnNotesPage> {
               ),
             ),
             title: Text(
-              note == null ? 'nx-kn 笔记' : _baseName(note.file),
+              title,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: theme.textTheme.titleMedium?.copyWith(
@@ -1115,29 +1156,40 @@ class _NxKnNotesPageState extends ConsumerState<NxKnNotesPage> {
             ),
             centerTitleSlot: true,
             floatingActions: [
-              IconButton(
-                icon: const Icon(Icons.auto_fix_high_outlined),
-                tooltip: 'AI 修复红链',
-                onPressed: _busy ? null : () => unawaited(_runAi()),
-              ),
-              if (note != null)
+              if (_showSettings)
                 IconButton(
-                  icon: Icon(
-                    _dirty ? Icons.save_outlined : Icons.save_rounded,
-                    color: _dirty
-                        ? scheme.primary
-                        : scheme.outline.withValues(alpha: 0.6),
-                  ),
-                  tooltip: _dirty ? '保存' : '已保存',
-                  onPressed: (_busy || !_dirty)
-                      ? null
-                      : () => unawaited(_save()),
+                  icon: const Icon(Icons.check_rounded),
+                  tooltip: '完成',
+                  onPressed: _closeSettings,
+                )
+              else ...[
+                // 全页唯一的 AI 触发钮（配置在侧栏 → 设置里）
+                IconButton(
+                  icon: const Icon(Icons.auto_fix_high_outlined),
+                  tooltip: 'AI 修复红链',
+                  onPressed: _busy ? null : () => unawaited(_runAi()),
                 ),
+                if (note != null)
+                  IconButton(
+                    icon: Icon(
+                      _dirty ? Icons.save_outlined : Icons.save_rounded,
+                      color: _dirty
+                          ? scheme.primary
+                          : scheme.outline.withValues(alpha: 0.6),
+                    ),
+                    tooltip: _dirty ? '保存' : '已保存',
+                    onPressed: (_busy || !_dirty)
+                        ? null
+                        : () => unawaited(_save()),
+                  ),
+              ],
             ],
           ),
           if (_busy) const LinearProgressIndicator(minHeight: 2),
           Expanded(
-            child: note == null
+            child: _showSettings
+                ? _buildSettings(context)
+                : note == null
                 ? _buildEmpty(context, controller)
                 : _buildEditor(context, note),
           ),
@@ -1188,11 +1240,6 @@ class _NxKnNotesPageState extends ConsumerState<NxKnNotesPage> {
                       : () => unawaited(_runRepair(dryRun: true)),
                   icon: const Icon(Icons.link_off, size: 18),
                   label: const Text('扫描红链'),
-                ),
-                OutlinedButton.icon(
-                  onPressed: _busy ? null : () => unawaited(_runAi()),
-                  icon: const Icon(Icons.auto_fix_high_outlined, size: 18),
-                  label: const Text('AI 修复'),
                 ),
               ],
             ),
@@ -1304,20 +1351,6 @@ class _NxKnNotesPageState extends ConsumerState<NxKnNotesPage> {
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 ),
               ),
-              const SizedBox(width: AppSpacing.xxs),
-              TextButton.icon(
-                onPressed: _busy ? null : () => unawaited(_runAi()),
-                icon: const Icon(Icons.auto_fix_high_outlined, size: 16),
-                label: const Text('AI'),
-                style: TextButton.styleFrom(
-                  visualDensity: VisualDensity.compact,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: AppSpacing.xs,
-                  ),
-                  minimumSize: Size.zero,
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                ),
-              ),
             ],
           ),
         ),
@@ -1373,35 +1406,17 @@ class _NxKnNotesPageState extends ConsumerState<NxKnNotesPage> {
               child: Row(
                 children: [
                   Text(
-                    '${_draft.text.length} 字',
+                    '${_draft.text.length} 字 · ${_lineCount(_draft.text)} 行',
                     style: textTheme.labelSmall?.copyWith(
                       color: scheme.outline,
                     ),
                   ),
-                  const SizedBox(width: AppSpacing.sm),
-                  Expanded(
-                    child: Text(
-                      _aiCommand.trim().isEmpty
-                          ? 'AI 命令未配置（点 AI 按钮配置）'
-                          : 'AI：$_aiCommand',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: textTheme.labelSmall?.copyWith(
-                        color: scheme.outline,
-                      ),
+                  const Spacer(),
+                  Text(
+                    _preview ? '预览' : 'Markdown',
+                    style: textTheme.labelSmall?.copyWith(
+                      color: scheme.outline,
                     ),
-                  ),
-                  TextButton(
-                    onPressed: _busy ? null : () => unawaited(_askAiCommand()),
-                    style: TextButton.styleFrom(
-                      visualDensity: VisualDensity.compact,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: AppSpacing.xs,
-                      ),
-                      minimumSize: Size.zero,
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    ),
-                    child: const Text('配置 AI'),
                   ),
                 ],
               ),
@@ -1409,6 +1424,219 @@ class _NxKnNotesPageState extends ConsumerState<NxKnNotesPage> {
           ),
         ),
       ],
+    );
+  }
+
+  /// 设置页（主卡内容）：左侧栏点「设置」进来，返回/完成回到笔记。
+  ///
+  /// 这里收着全页的配置入口：AI 命令模板（原来在正文底栏 / 弹窗里）、
+  /// vault 切换（与侧栏顶部选择器同源）、当前连接信息。
+  Widget _buildSettings(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    final configured = _aiCommand.trim().isNotEmpty;
+    final currentVault = _vaults.where((v) => v.path == _vault).toList();
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(
+        AppSpacing.md,
+        AppSpacing.sm,
+        AppSpacing.md,
+        AppSpacing.xl,
+      ),
+      children: [
+        _NxKnSettingsCard(
+          icon: Icons.auto_fix_high_outlined,
+          title: 'AI 命令模板',
+          subtitle: '点顶部 AI 触发时，由 PC 上的 nx-kn 起子进程执行',
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: configured
+                          ? scheme.primaryContainer
+                          : scheme.errorContainer.withValues(alpha: 0.6),
+                      borderRadius: AppBorderRadius.allXs,
+                    ),
+                    child: Text(
+                      configured ? '已配置' : '未配置',
+                      style: textTheme.labelSmall?.copyWith(
+                        color: configured
+                            ? scheme.onPrimaryContainer
+                            : scheme.onErrorContainer,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: AppSpacing.xs),
+                  Expanded(
+                    child: Text(
+                      configured ? '触发时会带上当前笔记' : '留空则不能触发 AI',
+                      style: textTheme.labelSmall?.copyWith(
+                        color: scheme.outline,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: AppSpacing.sm),
+              TextField(
+                controller: _aiCommandDraft,
+                minLines: 2,
+                maxLines: 5,
+                style: textTheme.bodySmall?.copyWith(
+                  fontFamily: 'monospace',
+                  height: 1.5,
+                ),
+                decoration: InputDecoration(
+                  hintText: 'claude -p {prompt}',
+                  helperText: '值里的 {prompt} 会替换成提示词；没有占位符则把提示词追加到末尾',
+                  helperMaxLines: 2,
+                  border: OutlineInputBorder(
+                    borderRadius: AppBorderRadius.allMd,
+                  ),
+                  contentPadding: const EdgeInsets.all(AppSpacing.sm),
+                  isDense: true,
+                ),
+              ),
+              const SizedBox(height: AppSpacing.sm),
+              FilledButton.icon(
+                onPressed: _busy
+                    ? null
+                    : () => unawaited(_saveAiCommandFromSettings()),
+                icon: const Icon(Icons.save_outlined, size: 18),
+                label: const Text('保存 AI 命令'),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: AppSpacing.sm),
+        _NxKnSettingsCard(
+          icon: Icons.folder_open_outlined,
+          title: '仓库',
+          subtitle: currentVault.isEmpty
+              ? '还没有选出当前 vault'
+              : '当前：${currentVault.first.name} · 点其它 vault 切换',
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (_vaults.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
+                  child: Text(
+                    '还没有可选的 vault —— 在 PC 的 nx-kn 里登记知识库或设置 obsidian.vault',
+                    style: textTheme.bodySmall?.copyWith(color: scheme.outline),
+                  ),
+                )
+              else
+                for (final v in _vaults)
+                  ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(
+                      v.isObsidian
+                          ? Icons.auto_stories_outlined
+                          : Icons.folder_outlined,
+                      size: 20,
+                      color: v.path == _vault
+                          ? scheme.primary
+                          : scheme.onSurfaceVariant,
+                    ),
+                    title: Text(
+                      v.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: textTheme.bodyMedium?.copyWith(
+                        fontWeight: v.path == _vault
+                            ? FontWeight.w600
+                            : FontWeight.w400,
+                      ),
+                    ),
+                    subtitle: Text(
+                      v.path,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: textTheme.bodySmall?.copyWith(
+                        color: scheme.outline,
+                      ),
+                    ),
+                    trailing: v.path == _vault
+                        ? Icon(
+                            Icons.check_circle_rounded,
+                            size: 18,
+                            color: scheme.primary,
+                          )
+                        : null,
+                    onTap: (_busy || v.path == _vault)
+                        ? null
+                        : () => unawaited(_switchVault(v.path)),
+                  ),
+            ],
+          ),
+        ),
+        const SizedBox(height: AppSpacing.sm),
+        _NxKnSettingsCard(
+          icon: Icons.hub_outlined,
+          title: '连接',
+          subtitle: '经 mn-ws 桥连接 PC 上的 nx-kn',
+          child: Column(
+            children: [
+              _settingsInfoRow(context, '电脑', widget.target.pcName),
+              _settingsInfoRow(context, '应用', widget.target.app),
+              _settingsInfoRow(
+                context,
+                'bridgeId',
+                widget.target.bridgeId,
+                mono: true,
+              ),
+              if (_vault != null)
+                _settingsInfoRow(context, 'vault 路径', _vault!, mono: true),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _settingsInfoRow(
+    BuildContext context,
+    String label,
+    String value, {
+    bool mono = false,
+  }) {
+    final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: AppSpacing.xxs),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 76,
+            child: Text(
+              label,
+              style: textTheme.bodySmall?.copyWith(color: scheme.outline),
+            ),
+          ),
+          Expanded(
+            child: Text(
+              value,
+              style: textTheme.bodySmall?.copyWith(
+                color: scheme.onSurfaceVariant,
+                fontFamily: mono ? 'monospace' : null,
+                height: 1.4,
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -1849,6 +2077,9 @@ class _NxKnNotesPageState extends ConsumerState<NxKnNotesPage> {
     return i < 0 ? path : path.substring(i + 1);
   }
 
+  static int _lineCount(String text) =>
+      text.isEmpty ? 0 : '\n'.allMatches(text).length + 1;
+
   static String _titleOf(String fileName) {
     final base = _baseName(fileName);
     return base.toLowerCase().endsWith('.md')
@@ -1858,6 +2089,61 @@ class _NxKnNotesPageState extends ConsumerState<NxKnNotesPage> {
 }
 
 /// 单行 / 多行文本输入弹窗（自己持有 controller，随弹窗路由一起释放）。
+/// 设置页的一块卡片：图标 + 标题 + 说明 + 内容。
+class _NxKnSettingsCard extends StatelessWidget {
+  const _NxKnSettingsCard({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.child,
+  });
+
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    return Container(
+      padding: const EdgeInsets.all(AppSpacing.sm),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerLow,
+        borderRadius: AppBorderRadius.allLg,
+        border: Border.all(
+          color: scheme.outlineVariant.withValues(alpha: 0.55),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(icon, size: 18, color: scheme.primary),
+              const SizedBox(width: AppSpacing.xs),
+              Text(
+                title,
+                style: textTheme.titleSmall?.copyWith(
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.xxs),
+          Text(
+            subtitle,
+            style: textTheme.bodySmall?.copyWith(color: scheme.outline),
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          child,
+        ],
+      ),
+    );
+  }
+}
+
 /// 插入图片的选图弹层：笔记目录里的图片附件（可点）+「手动输入路径 / 链接」。
 const String _kNxKnManualImage = '\u0000nxkn-manual-image';
 

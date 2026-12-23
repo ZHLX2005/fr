@@ -309,7 +309,7 @@ void main() {
     await tester.pumpAndSettle();
 
     // AI 触发：默认提示词留空 → 仍带当前文件（与 Web 页同一接口）
-    await tester.tap(find.text('AI'));
+    await tester.tap(find.byTooltip('AI 修复红链'));
     await tester.pumpAndSettle();
     expect(find.text('AI 修复红链'), findsOneWidget);
     await tester.tap(find.text('运行'));
@@ -616,4 +616,301 @@ void main() {
 
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('返回栈（正文→侧栏→退出）+ 单一 AI 触发 + 空 AI 命令进设置 + 侧栏设置入口', (tester) async {
+    tester.view.physicalSize = const Size(1000, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final calls = <String>[];
+    http.Response json(Object data, {int status = 200}) => http.Response(
+      jsonEncode({'ok': true, 'data': data}),
+      status,
+      headers: {'content-type': 'application/json; charset=utf-8'},
+    );
+    final client = MockClient((req) async {
+      final path = req.url.path;
+      calls.add('${req.method} $path');
+      switch (path) {
+        case '/api/obsidian/vaults':
+          return json({
+            'status': 'ok',
+            'configured': true,
+            'vault': r'D:\vault',
+            'count': 1,
+            'vaults': [
+              {
+                'path': r'D:\vault',
+                'name': 'note',
+                'source': 'store',
+                'isObsidian': true,
+                'current': true,
+              },
+            ],
+          });
+        case '/api/settings':
+          return json({
+            'status': 'ok',
+            'settings': {'aiCommand': ''},
+          });
+        case '/api/obsidian/tree':
+          return json({
+            'status': 'ok',
+            'configured': true,
+            'vault': r'D:\vault',
+            'dir': '',
+            'count': 1,
+            'entries': [
+              {
+                'name': 'A.md',
+                'path': 'A.md',
+                'kind': 'note',
+                'ext': 'md',
+                'size': 6,
+              },
+            ],
+          });
+      }
+      return http.Response(
+        jsonEncode({'ok': false, 'error': 'unexpected ${req.method} $path'}),
+        404,
+        headers: {'content-type': 'application/json; charset=utf-8'},
+      );
+    });
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          mnWsEndpointProvider.overrideWithValue(_nxknTestEndpoint(client)),
+        ],
+        child: MaterialApp(home: _NxKnHost(target: _nxknTestTarget())),
+      ),
+    );
+    await tester.tap(find.text('打开笔记页'));
+    await tester.pumpAndSettle();
+    expect(find.byType(NxKnNotesPage), findsOneWidget);
+
+    // 全页只留一个 AI 触发钮（顶部浮动动作）；正文头 / 底栏的 AI 配置都撤了
+    expect(find.byTooltip('AI 修复红链'), findsOneWidget);
+    expect(find.text('配置 AI'), findsNothing);
+    expect(find.text('AI'), findsNothing);
+    expect(find.textContaining('AI 命令未配置'), findsNothing);
+
+    // 第一次系统返回：正文里按返回先拉出左侧栏，不退出本页
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.byType(NxKnNotesPage), findsOneWidget);
+    expect(find.byTooltip('收起目录'), findsOneWidget);
+
+    // 侧栏已开时再按返回：退出本页回到宿主
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.byType(NxKnNotesPage), findsNothing);
+    expect(find.text('打开笔记页'), findsOneWidget);
+
+    // 再进一页：AI 命令为空时点唯一触发钮 → 直接进设置页（不再弹配置对话框）
+    await tester.tap(find.text('打开笔记页'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('AI 修复红链'));
+    await tester.pumpAndSettle();
+    expect(find.text('AI 命令模板'), findsOneWidget);
+    expect(find.text('未配置'), findsOneWidget);
+    expect(find.text('AI 修复红链'), findsNothing, reason: '没有弹 AI 提示词对话框');
+    expect(find.text('先在设置里配置 AI 命令模板'), findsOneWidget);
+
+    // 设置页里按返回：先退回笔记主界面
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('AI 命令模板'), findsNothing);
+    expect(find.text('选择一篇笔记开始编辑'), findsOneWidget);
+
+    // 等 SnackBar 自动收掉（它浮在底部，会挡住侧栏底部的设置按钮）
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+
+    // 侧栏的「设置」入口：点击后右侧主卡展示配置；顶部 ✓ 完成回到主界面
+    await tester.tap(find.byTooltip('展开目录'));
+    await tester.pumpAndSettle();
+    expect(find.text('设置'), findsOneWidget);
+    await tester.tap(find.text('设置'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('展开目录'), findsOneWidget, reason: '侧栏收起露出主卡');
+    expect(find.text('AI 命令模板'), findsOneWidget);
+    expect(find.byTooltip('完成'), findsOneWidget);
+    await tester.tap(find.byTooltip('完成'));
+    await tester.pumpAndSettle();
+    expect(find.text('AI 命令模板'), findsNothing);
+    expect(find.text('选择一篇笔记开始编辑'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('设置页：AI 命令预填→保存调 settings.set；vault 列表可切换', (tester) async {
+    tester.view.physicalSize = const Size(1000, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    var aiCommand = 'claude -p {prompt}';
+    final settingsWrites = <Map<String, dynamic>>[];
+    final treeVaults = <String?>[];
+    http.Response json(Object data, {int status = 200}) => http.Response(
+      jsonEncode({'ok': true, 'data': data}),
+      status,
+      headers: {'content-type': 'application/json; charset=utf-8'},
+    );
+    final client = MockClient((req) async {
+      final path = req.url.path;
+      switch (path) {
+        case '/api/obsidian/vaults':
+          return json({
+            'status': 'ok',
+            'configured': true,
+            'vault': r'D:\vault',
+            'count': 2,
+            'vaults': [
+              {
+                'path': r'D:\vault',
+                'name': 'note',
+                'source': 'store',
+                'isObsidian': true,
+                'current': true,
+              },
+              {
+                'path': r'D:\other',
+                'name': 'other',
+                'source': 'kb',
+                'isObsidian': false,
+                'current': false,
+              },
+            ],
+          });
+        case '/api/settings':
+          if (req.method == 'GET') {
+            return json({
+              'status': 'ok',
+              'settings': {'aiCommand': aiCommand},
+            });
+          }
+          final body = (jsonDecode(req.body) as Map).cast<String, dynamic>();
+          settingsWrites.add(body);
+          aiCommand = '${body['aiCommand'] ?? ''}';
+          return json({
+            'status': 'ok',
+            'settings': {'aiCommand': aiCommand},
+          });
+        case '/api/obsidian/tree':
+          treeVaults.add(req.url.queryParameters['vault']);
+          return json({
+            'status': 'ok',
+            'configured': true,
+            'vault': req.url.queryParameters['vault'] ?? r'D:\vault',
+            'dir': '',
+            'count': 0,
+            'entries': <Object>[],
+          });
+      }
+      return http.Response(
+        jsonEncode({'ok': false, 'error': 'unexpected ${req.method} $path'}),
+        404,
+        headers: {'content-type': 'application/json; charset=utf-8'},
+      );
+    });
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          mnWsEndpointProvider.overrideWithValue(_nxknTestEndpoint(client)),
+        ],
+        child: MaterialApp(home: NxKnNotesPage(target: _nxknTestTarget())),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 侧栏 → 设置
+    await tester.tap(find.byTooltip('展开目录'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('设置'));
+    await tester.pumpAndSettle();
+    expect(find.text('AI 命令模板'), findsOneWidget);
+    expect(find.text('已配置'), findsOneWidget);
+    final settingsField = tester.widget<TextField>(find.byType(TextField));
+    expect(settingsField.controller!.text, 'claude -p {prompt}');
+
+    // 改命令 → 保存：调 settings.set，提示已保存
+    await tester.enterText(
+      find.byType(TextField),
+      'claude -p {prompt} --extra',
+    );
+    await tester.tap(find.text('保存 AI 命令'));
+    await tester.pumpAndSettle();
+    expect(settingsWrites, [
+      {'aiCommand': 'claude -p {prompt} --extra'},
+    ]);
+    expect(find.text('AI 命令已保存'), findsOneWidget);
+
+    // 仓库卡：列出两个 vault，当前带勾；点 other 切换（树按新 vault 重拉）
+    expect(find.text('note'), findsWidgets); // 侧栏 vault 选择器 + 设置卡各一处
+    expect(find.text('other'), findsOneWidget);
+    await tester.tap(find.text('other'));
+    await tester.pumpAndSettle();
+    expect(treeVaults, contains(r'D:\other'));
+    expect(find.textContaining('当前：other'), findsOneWidget);
+    expect(find.text('AI 命令模板'), findsOneWidget, reason: '切 vault 后仍留在设置页');
+    expect(tester.takeException(), isNull);
+  });
 }
+
+/// 宿主页：点按钮把 NxKnNotesPage push 进路由栈 —— 给「系统返回键」测试留一层可退的路由。
+class _NxKnHost extends StatelessWidget {
+  const _NxKnHost({required this.target});
+
+  final MnWsAppTarget target;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: Center(
+        child: ElevatedButton(
+          onPressed: () => Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => NxKnNotesPage(target: target),
+            ),
+          ),
+          child: const Text('打开笔记页'),
+        ),
+      ),
+    );
+  }
+}
+
+MnWsEndpoint _nxknTestEndpoint(MockClient client) => MnWsEndpoint(
+  client: client,
+  baseUrl: 'http://mws.test',
+  grantReader: () async => const MnWsGrant(
+    token: 'device-token',
+    userId: '5',
+    email: '',
+    nickname: '管理员',
+    clientId: 'fr-mn-ws',
+    deviceName: 'FR',
+    tokenExpiresAt: 99999999999999,
+  ),
+);
+
+MnWsAppTarget _nxknTestTarget() => const MnWsAppTarget(
+  pc: MnWsPcGroup(
+    bridgeId: 'pc-1',
+    name: '测试电脑',
+    userId: '5',
+    connectedAt: '2026-12-23T00:00:00Z',
+    apps: [],
+  ),
+  pcApp: MnWsPcApp(
+    app: 'nx-kn',
+    title: 'nx-kn',
+    port: 7879,
+    base: null,
+    bridgeId: 'pc-1',
+  ),
+);
