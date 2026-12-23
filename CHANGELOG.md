@@ -13,6 +13,10 @@
 
 - **feat** **mn-ws 面板接入 nx-kn 笔记编辑容器页（任务 #7）**：应用识别表新增 `nx-kn`（`lib/lab/demos/mnws/mnws_app_views.dart`），点开进入 `NxKnNotesPage`——复用 AI 助手的 `SwipeRevealShell` 容器：侧栏 = 目录模块（vault 切换、目录翻阅、新建笔记 / 新建目录、重命名移动、删除移入 `.trash` 或彻底删除、红链扫描），主卡 = 正文编辑（乐观锁 `expectedSha256` 保存、附件预览图片 / 元信息、RPress 红链「预演 → 创建」、AI 命令触发按钮、`settings.aiCommand` 配置）。数据层 `lib/api/mnws/nxkn/nxkn_api.dart`（`NxKnApi extends MnWsAppClient(app: 'nx-kn')`）由 `package:nx_kn_client` 的生成客户端解包，调 nx-kn 的 obsidian.vaults/tree/note/write/mkdir/move/delete/asset/repair/ai 与 settings，附件走 `callBytes` 二进制通道；nx-kn 的 `pnpm gen:dart` 契约产物以路径依赖 vendored 在 `packages/nx_kn_client/`（分析器排除生成代码 lint）。验证：`dart analyze` 0 issues；`flutter test test/api/mnws/nxkn_api_test.dart` 7 条 + 容器页 widget 装配测试 1 条（目录→编辑保存→红链预演/创建→AI 触发）+ 既有 mnws 端点测试 14 条全过。
 
+### 个人页 / 设置页（profile）
+
+- **feat** **小豆子桌宠占位减半 + 彩蛋入口单击化 + 彩蛋菜单整页化（任务 #113）**：①彩蛋页人物 rive 占位从全屏减为居中 0.5×0.5（`character_profile_page.dart` 的 `kDouziPetScale`），拖拽/松手回弹/抓起表情/睡眠链交互原样保留，拖动夹紧仍按整块面板（人物中心不越出画布，缩小后仍可满画布拖动）。②彩蛋菜单触发条件由「连点 5 次」改为「单击」：设置页页头 fr 品牌 lockup（旁路手势竞技场的 `_SingleTapEasterEggTrigger`，位移越 kTouchSlop / 时长超 500ms 判非点按，不抢豆荚 Q 弹 onTap、也不在滚动起手误触）与个人页底部小字（InkWell 单击）两处入口同源。③彩蛋菜单去掉居中弹窗形态（删除 `easter_egg_modal.dart` 的 `showSpringModal` 弹窗），改为整页 `EasterEggMenuPage`（`easter_egg_menu_page.dart`）+ `EasterEggMenuRoute` 的 Q 弹整页过渡（沿用 SpringModalPanel 的 easeOutBack 放大/上浮/淡入语言，底部原页轻压暗），内容保留品牌 lockup / 标题 / 豆点分隔 /「人物小谱」菜单行 / 召回脚注，点菜单行进入人物小谱页。
+
 ## 2026-12-17
 
 ### Lab（lab）

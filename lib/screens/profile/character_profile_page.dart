@@ -113,6 +113,9 @@ class _CharacterProfilePageState extends State<CharacterProfilePage>
 
 /// 小豆子桌宠面板：按住可拖动，松手欠阻尼弹簧回锚（带过冲小跳）。
 ///
+/// #113：人物占位从全屏减半为居中 0.5×0.5（[kDouziPetScale]），拖拽/回弹/
+/// 表情/睡眠链交互原样保留；拖动夹紧仍按整块面板（人物中心不越界）。
+///
 /// 拖拽跟手 + 按移动速度做倾斜与拉伸挤压（果冻感），抓起放大、放下回弹，
 /// 同时亮起圆形柔光与气泡表情（Flutter 侧兜底反馈）。
 /// 抓起/放下同步写 runtime 数据绑定的 VM 布尔属性 `held`（Douzi VM），
@@ -166,6 +169,11 @@ class _DouziPetPanelState extends State<_DouziPetPanel>
     stiffness: 190,
     ratio: 0.52,
   );
+
+  /// #113：人物占位缩放（1.0 = 原全屏占位）。宽高同比例减半，居中显示。
+  /// 拖动夹紧仍以整块面板 [_panelSize] 为界（人物中心不越出画布），
+  /// 不随缩放收窄——保证缩小后仍可满画布拖动、且中心始终可见不穿帮。
+  static const double kDouziPetScale = 0.5;
 
   /// 回锚模拟值：1（拖拽位置）→ 0（锚点），过冲时为负值
   late final AnimationController _spring =
@@ -413,25 +421,37 @@ class _DouziPetPanelState extends State<_DouziPetPanel>
                 Transform(
                   alignment: Alignment.center,
                   transform: _petMatrix(),
-                  child: rive.RiveWidgetBuilder(
-                    fileLoader: widget.fileLoader,
-                    dataBind: rive.DataBind.auto(),
-                    onLoaded: (state) {
-                      _moodProp = state.viewModelInstance?.boolean('held');
-                      _drowseProp = state.viewModelInstance?.boolean('drowse');
-                      _asleepProp = state.viewModelInstance?.boolean('asleep');
-                      _resetIdle();
-                      widget.onViewModel?.call(state.viewModelInstance);
-                    },
-                    builder: (context, state) => switch (state) {
-                      rive.RiveLoading() => const SizedBox.shrink(),
-                      rive.RiveFailed() => const SizedBox.shrink(),
-                      rive.RiveLoaded(:final controller) => rive.RiveWidget(
-                        controller: controller,
-                        fit: rive.Fit.contain,
-                        hitTestBehavior: rive.RiveHitTestBehavior.opaque,
+                  // #113 起人物占位减半：全屏 → 居中 0.5×0.5（宽高同比例），
+                  // 拖拽/回弹/表情的 transform 与手势命中区仍在整块面板上，不受影响。
+                  child: Center(
+                    child: FractionallySizedBox(
+                      widthFactor: kDouziPetScale,
+                      heightFactor: kDouziPetScale,
+                      child: rive.RiveWidgetBuilder(
+                        fileLoader: widget.fileLoader,
+                        dataBind: rive.DataBind.auto(),
+                        onLoaded: (state) {
+                          _moodProp = state.viewModelInstance?.boolean('held');
+                          _drowseProp = state.viewModelInstance?.boolean(
+                            'drowse',
+                          );
+                          _asleepProp = state.viewModelInstance?.boolean(
+                            'asleep',
+                          );
+                          _resetIdle();
+                          widget.onViewModel?.call(state.viewModelInstance);
+                        },
+                        builder: (context, state) => switch (state) {
+                          rive.RiveLoading() => const SizedBox.shrink(),
+                          rive.RiveFailed() => const SizedBox.shrink(),
+                          rive.RiveLoaded(:final controller) => rive.RiveWidget(
+                            controller: controller,
+                            fit: rive.Fit.contain,
+                            hitTestBehavior: rive.RiveHitTestBehavior.opaque,
+                          ),
+                        },
                       ),
-                    },
+                    ),
                   ),
                 ),
                 Positioned(

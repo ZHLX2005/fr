@@ -6,6 +6,7 @@
 // 全量清单（tag 分组 + 搜索 + 点选钉/拔）收进右上「管理」拉起的圆角弹窗，
 // 见 pin_editor_sheet.dart。通用项（主题 / 底栏容量）保留为底部一组卡片。
 
+import 'package:flutter/gestures.dart' show kTouchSlop;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -18,7 +19,7 @@ import '../../core/ui/brand/fr_wordmark.dart';
 import '../../core/ui/brand/pea_pod_palette.dart';
 import '../../core/ui/global/nav/main.dart';
 import '../theme/theme_page.dart';
-import '../profile/easter_egg_modal.dart';
+import '../profile/easter_egg_menu_page.dart';
 import 'const_settings.dart';
 import 'pin_editor_sheet.dart';
 import 'pinned_grid.dart';
@@ -38,29 +39,16 @@ class _AppSettingsPageState extends ConsumerState<AppSettingsPage> {
   /// 挂在页面 State 上，主题切换重建 _Header 也不会丢句点的动画状态。
   final GlobalKey<FrWordmarkState> _brandBeanKey = GlobalKey();
 
-  // ---------- 页头品牌 lockup 连点彩蛋 ----------
-  int _brandTapCount = 0;
-  DateTime? _lastBrandTap;
-
-  /// 连点页头 fr 图标 5 次唤起彩蛋菜单；相邻两点超过 2 秒重新计数。
+  // ---------- 页头品牌 lockup 单击彩蛋 ----------
+  /// 单击页头 fr 图标直接进入彩蛋菜单页（#113 起：连点 5 次 → 单击、去弹窗）。
+  /// 触发判定交给 [_SingleTapEasterEggTrigger]：旁路手势竞技场，用原始指针
+  /// 事件判「一次点按」，既不抢豆荚自己的 Q 弹 onTap，也不在页面滚动起手时
+  /// 误触（位移越过 kTouchSlop / 时长超过 500ms 都算作非点按）。
   void _onBrandTap() {
-    final now = DateTime.now();
-    if (_lastBrandTap == null ||
-        now.difference(_lastBrandTap!) > kSettingsEasterEggTapWindow) {
-      _brandTapCount = 1;
-    } else {
-      _brandTapCount++;
-    }
-    _lastBrandTap = now;
-
-    if (_brandTapCount >= kSettingsEasterEggTapCount) {
-      _brandTapCount = 0;
-      _lastBrandTap = null;
-      HapticFeedback.mediumImpact();
-      showEasterEggModal(context);
-    }
+    HapticFeedback.mediumImpact();
+    openEasterEggMenuPage(context);
   }
-  // ---------- /页头品牌 lockup 连点彩蛋 ----------
+  // ---------- /页头品牌 lockup 单击彩蛋 ----------
 
   @override
   Widget build(BuildContext context) {
@@ -236,13 +224,13 @@ class _Header extends StatelessWidget {
         // 品牌 lockup 取代「设置」二字：豆荚做标志、「fr」做字标、豆色句点收尾。
         // 默认静止；点豆荚播一轮 Q 弹，句点经 onPlay 同步跳出回落。
         // 语义仍标为「设置」—— 页面不写字，屏幕阅读器与自动化测试对页面的
-        // 认知不应跟着丢掉。Listener 统计品牌区连点，不抢豆荚自己的点按手势。
+        // 认知不应跟着丢掉。单击品牌区经 _SingleTapEasterEggTrigger 判点按
+        // 触发彩蛋菜单页，不抢豆荚自己的点按手势。
         Semantics(
           label: '设置',
           button: true,
-          child: Listener(
-            behavior: HitTestBehavior.translucent,
-            onPointerDown: (_) => onBrandTap(),
+          child: _SingleTapEasterEggTrigger(
+            onTrigger: onBrandTap,
             child: FrBrandLockup(
               palette: palette,
               contentSize: kSettingsBrandContentSize,
@@ -273,6 +261,82 @@ class _Header extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// 单击触发彩蛋的原始指针判定器。
+///
+/// 页头品牌 lockup 里的豆荚（PeaPodArt）自带 GestureDetector(onTap) 播 Q 弹
+/// 动画——若再叠一个 GestureDetector 会撞手势竞技场（内层吃掉点按），所以
+/// 用 Listener 旁路竞技场；但裸 onPointerDown 会让「从页头起手的滚动」也误触
+/// 发。这里同时监听 down/move/up/cancel，只在「位移 ≤ kTouchSlop 且时长
+/// ≤ 500ms」的指针起落判为一次点按，滚动起手与长按都会被自然排除。
+class _SingleTapEasterEggTrigger extends StatefulWidget {
+  const _SingleTapEasterEggTrigger({
+    required this.onTrigger,
+    required this.child,
+  });
+
+  final VoidCallback onTrigger;
+  final Widget child;
+
+  @override
+  State<_SingleTapEasterEggTrigger> createState() =>
+      _SingleTapEasterEggTriggerState();
+}
+
+class _SingleTapEasterEggTriggerState extends State<_SingleTapEasterEggTrigger> {
+  int? _pointer;
+  Offset? _downPosition;
+  DateTime? _downTime;
+
+  void _reset() {
+    _pointer = null;
+    _downPosition = null;
+    _downTime = null;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: (event) {
+        // 已有一根指针按下（多指）：放弃本次判定。
+        if (_pointer != null) {
+          _reset();
+          return;
+        }
+        _pointer = event.pointer;
+        _downPosition = event.position;
+        _downTime = DateTime.now();
+      },
+      onPointerMove: (event) {
+        if (event.pointer != _pointer || _downPosition == null) return;
+        if ((event.position - _downPosition!).distance > kTouchSlop) {
+          _reset();
+        }
+      },
+      onPointerUp: (event) {
+        if (event.pointer != _pointer ||
+            _downPosition == null ||
+            _downTime == null) {
+          return;
+        }
+        final down = _downPosition!;
+        final downTime = _downTime!;
+        _reset();
+        if ((event.position - down).distance > kTouchSlop) return;
+        if (DateTime.now().difference(downTime) >
+            const Duration(milliseconds: 500)) {
+          return;
+        }
+        widget.onTrigger();
+      },
+      onPointerCancel: (event) {
+        if (event.pointer == _pointer) _reset();
+      },
+      child: widget.child,
     );
   }
 }

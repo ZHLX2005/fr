@@ -9,7 +9,7 @@ import '../profile/banner_crop_page.dart';
 import '../theme/theme_page.dart';
 import '../../core/ui/global/renderers/main.dart';
 import '../../core/ui/global/nav/main.dart';
-import '../profile/easter_egg_modal.dart';
+import '../profile/easter_egg_menu_page.dart';
 import '../../core/ui/global/notification/main.dart';
 
 /// App 级 banner 路径缓存。
@@ -59,33 +59,13 @@ class _ProfilePageState extends State<ProfilePage> {
   String? _bannerPath;
   static const String _bannerKey = 'home_banner_path';
 
-  // ---------- 底部小字连点彩蛋 ----------
-  int _tapCount = 0;
-  DateTime? _lastTapTime;
-
+  // ---------- 底部小字单击彩蛋 ----------
+  /// 单击底部小字直接进入彩蛋菜单页（与设置页页头同源；#113 起 5 次 → 单击）。
   void _onBottomTextTap() {
-    final now = DateTime.now();
-    // 超过 2 秒没连点就重置
-    if (_lastTapTime == null ||
-        now.difference(_lastTapTime!).inMilliseconds > 2000) {
-      _tapCount = 1;
-    } else {
-      _tapCount++;
-    }
-    _lastTapTime = now;
-
-    if (_tapCount >= 5) {
-      _tapCount = 0;
-      _showEasterEggMenu();
-    }
-  }
-  // ---------- /底部小字连点彩蛋 ----------
-
-  /// 彩蛋入口与设置页页头共用同一个 FR 风格弹窗（见 easter_egg_modal）。
-  void _showEasterEggMenu() {
     HapticFeedback.mediumImpact();
-    showEasterEggModal(context);
+    openEasterEggMenuPage(context);
   }
+  // ---------- /底部小字单击彩蛋 ----------
 
   @override
   void initState() {
@@ -326,7 +306,7 @@ class _ProfilePageState extends State<ProfilePage> {
                           height: 48 +
                               QuickNavBottomBar.bodyBottomReserve(context),
                         ),
-                        // 底部说明（连点 5 次彩蛋）
+                        // 底部说明（单击彩蛋）
                         InkWell(
                           onTap: _onBottomTextTap,
                           borderRadius: BorderRadius.circular(4),
