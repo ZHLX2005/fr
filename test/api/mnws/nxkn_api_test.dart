@@ -7,13 +7,17 @@ import 'package:xiaodouzi_fr/api/mnws/mnws.dart';
 import 'package:xiaodouzi_fr/api/mnws/nxkn/nxkn_api.dart';
 import 'package:xiaodouzi_fr/lab/demos/mnws/mnws_app_views.dart';
 
-/// 钉住 fr 侧 **nx-kn 适配层**（`NxKnApi`）的请求形状与信封解包。
+/// 钉住 fr 侧 **nx-kn 适配层**（`NxKnApi`）的请求形状与生成客户端解包。
 ///
 /// 底下打的是 nx-kn 的同一批 HTTP 接口（Web 编辑页 / CLI 也走它们）：
 ///   · 路由与动词（`GET /api/obsidian/tree?dir=..&vault=..`、`POST /api/obsidian/note` …）
-///   · 统一信封 `{ok, data}`：成功解包、失败抛 [MnWsException]
+///   · 统一信封 `{ok, data}`：成功交给 `package:nx_kn_client` 的生成客户端解包，
+///     业务失败（`ok:false`）在 transport 翻成 [MnWsException.rejected]
 ///   · 附件走二进制通道（`assetBytes`），不会被 JSON 解析吃掉
 ///   · 都在 mn-ws 桥上：`X-Mn-App: nx-kn` + 目标 PC 的 `bridgeId`
+///
+/// 假响应按真实服务端的输出形状写（含 `status/configured/vault/...`）——
+/// 生成模型的 `fromJson` 对这些字段是强转的，少一个就会暴露契约漂移。
 void main() {
   group('NxKnApi', () {
     test('vaults / tree / note 的路径、查询参数与信封解包', () async {
@@ -29,6 +33,10 @@ void main() {
           return _json({
             'ok': true,
             'data': {
+              'status': 'ok',
+              'configured': true,
+              'vault': r'D:\vault',
+              'count': 1,
               'vaults': [
                 {
                   'path': r'D:\vault',
@@ -45,6 +53,11 @@ void main() {
           return _json({
             'ok': true,
             'data': {
+              'status': 'ok',
+              'configured': true,
+              'vault': r'D:\vault',
+              'dir': 'A',
+              'count': 2,
               'entries': [
                 {
                   'name': 'A.md',
@@ -55,7 +68,13 @@ void main() {
                   'mtime': '2026-12-23T10:00:00.000Z',
                   'childCount': null,
                 },
-                {'name': 'A', 'path': 'A', 'kind': 'dir', 'childCount': 1},
+                {
+                  'name': 'A',
+                  'path': 'A',
+                  'kind': 'dir',
+                  'ext': '',
+                  'childCount': 1,
+                },
               ],
             },
           });
@@ -64,12 +83,15 @@ void main() {
           return _json({
             'ok': true,
             'data': {
+              'status': 'ok',
+              'configured': true,
+              'vault': r'D:\vault',
               'file': 'A.md',
               'path': r'D:\vault\A.md',
-              'content': '# A\n[[bbb]]\n',
-              'sha256': 'abc123',
               'total': 3,
               'bytes': 13,
+              'content': '# A\n[[bbb]]\n',
+              'sha256': 'abc123',
             },
           });
         }
@@ -114,23 +136,63 @@ void main() {
         paths.add('${req.method} ${req.url.path}');
         final body = (jsonDecode(req.body) as Map).cast<String, dynamic>();
         bodies[req.url.path] = body;
-        if (req.url.path == '/api/obsidian/note') {
-          return _json({
-            'ok': true,
-            'data': {
-              'file': 'A.md',
-              'path': r'D:\vault\A.md',
-              'created': false,
-              'sha256': 'def456',
-              'bytes': 13,
-              'total': 3,
-            },
-          });
+        switch (req.url.path) {
+          case '/api/obsidian/note':
+            return _json({
+              'ok': true,
+              'data': {
+                'status': 'ok',
+                'configured': true,
+                'vault': r'D:\vault',
+                'file': 'A.md',
+                'path': r'D:\vault\A.md',
+                'created': false,
+                'bytes': 13,
+                'sha256': 'def456',
+                'total': 3,
+              },
+            });
+          case '/api/obsidian/mkdir':
+            return _json({
+              'ok': true,
+              'data': {
+                'status': 'ok',
+                'configured': true,
+                'vault': r'D:\vault',
+                'dir': 'A',
+                'path': r'D:\vault\A',
+                'created': true,
+              },
+            });
+          case '/api/obsidian/move':
+            return _json({
+              'ok': true,
+              'data': {
+                'status': 'ok',
+                'configured': true,
+                'vault': r'D:\vault',
+                'from': 'A.md',
+                'to': 'B.md',
+                'replaced': false,
+              },
+            });
+          case '/api/obsidian/delete':
+            return _json({
+              'ok': true,
+              'data': {
+                'status': 'ok',
+                'configured': true,
+                'vault': r'D:\vault',
+                'path': 'A',
+                'trashed': '.trash/kn-1-A',
+                'deleted': true,
+              },
+            });
         }
         return _json({
-          'ok': true,
-          'data': {'ok': true},
-        });
+          'ok': false,
+          'error': 'unexpected ${req.url}',
+        }, status: 404);
       });
       final endpoint = _endpoint(client);
       final api = NxKnApi(pc: 'pc-1');
@@ -180,10 +242,14 @@ void main() {
         return _json({
           'ok': true,
           'data': {
+            'status': 'ok',
+            'configured': true,
+            'vault': r'D:\vault',
             'dryRun': dryRun,
             'unresolved': 2,
             'count': 2,
             'created': dryRun ? 0 : 1,
+            'planned': dryRun ? 1 : 0,
             'targets': [
               {
                 'link': 'bbb',
@@ -243,6 +309,7 @@ void main() {
           return _json({
             'ok': true,
             'data': {
+              'status': 'ok',
               'settings': {'lang': 'zh', 'aiCommand': 'claude -p {prompt}'},
             },
           });
@@ -252,6 +319,8 @@ void main() {
           return _json({
             'ok': true,
             'data': {
+              'status': 'ok',
+              'skipped': false,
               'settings': {'lang': 'zh', 'aiCommand': body!['aiCommand']},
             },
           });
@@ -261,13 +330,17 @@ void main() {
           return _json({
             'ok': true,
             'data': {
-              'ok': true,
+              'status': 'ok',
+              'configured': true,
+              'vault': r'D:\vault',
               'command': 'claude -p fix [[bbb]]',
               'exitCode': 0,
+              'ok': true,
               'elapsedMs': 1234,
               'stdout': 'created A/bbb.md',
               'stderr': '',
               'error': null,
+              'prompt': 'fix [[bbb]]',
             },
           });
         }
