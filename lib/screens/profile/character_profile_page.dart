@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -20,7 +21,11 @@ const Key kDouziPetMoodKey = Key('douzi-pet-mood');
 /// 全部移除，单页全屏只保留人物 rive（拖拽 / 表情交互原样保留）；
 /// 导航换全局组件 AppNavBar.compact（悬浮小玻璃返回钮）。
 class CharacterProfilePage extends StatefulWidget {
-  const CharacterProfilePage({super.key});
+  const CharacterProfilePage({super.key, this.onViewModel});
+
+  /// 文件加载完成（VM 实例就绪）时回调，转发自 [_DouziPetPanel]；
+  /// 好感度接线与测试用，可空。
+  final void Function(rive.ViewModelInstance? vm)? onViewModel;
 
   @override
   State<CharacterProfilePage> createState() => _CharacterProfilePageState();
@@ -85,7 +90,7 @@ class _CharacterProfilePageState extends State<CharacterProfilePage>
           Positioned.fill(
             child: _DouziPetPanel(
               fileLoader: _douziLoader,
-              onViewModel: _affectionBinder.attach,
+              onViewModel: widget.onViewModel ?? _affectionBinder.attach,
             ),
           ),
           // 全局导航：compact 无 title 版（小玻璃返回钮悬浮在内容上）。
@@ -117,6 +122,23 @@ class _CharacterProfilePageState extends State<CharacterProfilePage>
 /// 手势用 pan；页面已单页全屏化，无翻页容器参与手势竞技场，RiveWidget
 /// 自身也不走手势竞技场，其内部 listener 的点击行为保持不变。
 ///
+/// r18 交互修复：
+/// - **单击=鼓掌（tap→Tap 不再被拖拽脸盖掉）**：0.1.11 下 riv 的按下
+///   listener 是电平触发——指针按住的每一帧 advance 都把 `held` 重写为
+///   true，松手（up）才写 false，所以单击期间 held 全程为真、fr 侧无法
+///   用同步/帧末写入抢赢。真凶是「拖拽脸混进单击」：旧版 held=true 即刻
+///   进抓取脸，单击必然闪出拖拽脸+松手分档脸，把鼓掌盖掉。修复在状态机
+///   原生物：Held 层加 Pend 门闩（held 持续 ≥15 帧=250ms 才进抓取脸，
+///   真实单击 60-250ms 内松手→up 清 held→门闩放行不出脸；按住不动
+///   >250ms 仍出抓取脸，语义合理）。fr 侧 [_DouziPetPanelState._panActive]
+///   期间照常写 held， [_DouziPetPanelState._release] 松手复位；另在
+///   post-frame 兜底拨 held=false（防 up listener 缺席的极端情形）。
+/// - **空闲睡眠链**：静止 12s 写 VM `drowse`（犯困 zzz），再 30s 写
+///   `asleep`（躺下睡死）；任何交互（按下/拖动/回前台）先唤醒再重置计时。
+///   12-22 旧 riv 无 `drowse` 属性，取到 null 时整条链停用（旧行为不变）。
+///   `Tap` 仍由 riv 内部点击行为自触发（0.1.11 实测照常工作），Flutter
+///   侧不重复发——重复发会把单击变成 DblTap 惊跳。
+///
 /// VM 清单（douzi.riv 12-22 实测 dump，rive_native 0.1.11）：
 /// trigger Tap/poke/sneeze/wake，boolean held/headPress/headMove/moved6/
 /// angry/asleep，number affection。`onViewModel` 把自动绑定的 VM 实例
@@ -137,7 +159,7 @@ class _DouziPetPanel extends StatefulWidget {
 }
 
 class _DouziPetPanelState extends State<_DouziPetPanel>
-    with TickerProviderStateMixin {
+    with TickerProviderStateMixin, WidgetsBindingObserver {
   /// 松手回锚弹簧：欠阻尼，回锚时过冲一段再弹回
   static final SpringDescription _returnSpring = SpringDescription.withDampingRatio(
     mass: 1,
@@ -162,6 +184,41 @@ class _DouziPetPanelState extends State<_DouziPetPanel>
   /// runtime VM 布尔属性 `held`（Douzi VM），加载完成后绑定
   rive.ViewModelInstanceBoolean? _moodProp;
 
+  /// 本次指针序列是否已被 pan 认领（越过 kPanSlop 的真实拖拽）
+  bool _panActive = false;
+
+  /// post-frame held 兜底是否已排队（去重，一帧至多一枪）
+  bool _heldVetoQueued = false;
+
+  /// runtime VM 睡眠链属性：`drowse`（犯困）/`asleep`（睡死）。
+  /// 12-22 旧 riv 无 `drowse`，取到 null 时整条睡眠链停用（旧行为不变）。
+  rive.ViewModelInstanceBoolean? _drowseProp;
+  rive.ViewModelInstanceBoolean? _asleepProp;
+
+  /// 空闲计时器：静止 [_drowseAfter] 犯困，再 [_sleepGap] 睡死
+  Timer? _idleTimer;
+  bool _sleepWritten = false;
+
+  /// 静止多久犯困 / 犯困后多久睡死（对齐 drag.luau 编辑器路径 12s/42s）
+  static const Duration _drowseAfter = Duration(seconds: 12);
+  static const Duration _sleepGap = Duration(seconds: 30);
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // 后台期间 Dart 计时照走：不清会「一回前台就睡着」，回前台重置空闲钟
+    if (state == AppLifecycleState.resumed) {
+      _resetIdle();
+    } else {
+      _idleTimer?.cancel();
+    }
+  }
+
   Offset _offset = Offset.zero;
   Offset _releaseOffset = Offset.zero;
   double _tilt = 0;
@@ -172,6 +229,13 @@ class _DouziPetPanelState extends State<_DouziPetPanel>
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _idleTimer?.cancel();
+    // 断开 VM 引用：若真时区（runAsync/测试）里还有未触发的空闲 timer
+    // 晚到，_setBool 写空引用为 no-op，不会触碰已释放的原生 VM
+    _moodProp = null;
+    _drowseProp = null;
+    _asleepProp = null;
     _spring.dispose();
     _grab.dispose();
     super.dispose();
@@ -192,8 +256,10 @@ class _DouziPetPanelState extends State<_DouziPetPanel>
   void _onPanStart(DragStartDetails details) {
     _spring.stop();
     _dragging = true;
+    _panActive = true;
     _dragVx = 0;
     _releaseVx = 0;
+    _resetIdle();
     setState(() {
       _releaseOffset = _offset;
       _tiltAtRelease = _tilt;
@@ -204,6 +270,7 @@ class _DouziPetPanelState extends State<_DouziPetPanel>
 
   void _onPanUpdate(DragUpdateDetails details) {
     if (!_dragging || _panelSize == Size.zero) return;
+    _resetIdle(); // 长拖不断交互，空闲钟持续顺延
     final halfW = math.max(0.0, _panelSize.width / 2);
     final halfH = math.max(0.0, _panelSize.height / 2);
     _dragVx = _dragVx * 0.7 + details.delta.dx * 0.3;
@@ -223,9 +290,11 @@ class _DouziPetPanelState extends State<_DouziPetPanel>
   void _release() {
     if (!_dragging) return;
     _dragging = false;
+    _panActive = false;
     _releaseVx = _dragVx;
     _dragVx = 0;
     _setMood(false);
+    _resetIdle();
     _grab.reverse();
     setState(() {
       _releaseOffset = _offset;
@@ -236,10 +305,55 @@ class _DouziPetPanelState extends State<_DouziPetPanel>
       ..animateWith(SpringSimulation(_returnSpring, 1, 0, 0));
   }
 
-  void _setMood(bool grabbed) {
-    final prop = _moodProp;
-    if (prop != null && prop.value != grabbed) {
-      prop.value = grabbed;
+  void _setMood(bool grabbed) => _setBool(_moodProp, grabbed);
+
+  /// 非 pan 认领的指针序列里，post-frame 把 held 拨回 false。
+  ///
+  /// 0.1.11 的按下 listener 电平触发（按住期间每帧 advance 重写 true），
+  /// 本兜底赢不了按住期间——它的价值在 up 之后：万一 up listener 缺席
+  /// 或语义有差异（旧机型的拖拽脸卡死报告），帧末把 held 压回 false。
+  /// 正常防误触靠状态机 Held 层的 Pend 门闩（≥15 帧才出脸），见类文档。
+  void _queueHeldVeto() {
+    if (_heldVetoQueued) return;
+    _heldVetoQueued = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _heldVetoQueued = false;
+      if (!mounted || _panActive) return;
+      _setBool(_moodProp, false);
+    });
+    // 指针事件若没命中人物（rive 不重绘），仍保证有一帧来跑回调
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  /// 任何真实交互（按下/拖动/回前台）重置空闲钟；睡眠中先唤醒
+  /// （清 drowse/asleep，L1 Lying 的 asleep=false→Wake 出边接管起身）。
+  void _resetIdle() {
+    _idleTimer?.cancel();
+    _idleTimer = null;
+    if (_sleepWritten) {
+      _sleepWritten = false;
+      _setBool(_drowseProp, false);
+      _setBool(_asleepProp, false);
+    }
+    // 旧 riv 无睡眠链属性：链停用，保持旧行为
+    if (_drowseProp == null || _asleepProp == null) return;
+    _idleTimer = Timer(_drowseAfter, _enterDrowse);
+  }
+
+  void _enterDrowse() {
+    _setBool(_drowseProp, true);
+    _sleepWritten = true;
+    _idleTimer = Timer(_sleepGap, _enterSleep);
+  }
+
+  void _enterSleep() {
+    _setBool(_drowseProp, false);
+    _setBool(_asleepProp, true);
+  }
+
+  void _setBool(rive.ViewModelInstanceBoolean? prop, bool value) {
+    if (prop != null && prop.value != value) {
+      prop.value = value;
     }
   }
 
@@ -263,100 +377,114 @@ class _DouziPetPanelState extends State<_DouziPetPanel>
     return LayoutBuilder(
       builder: (context, constraints) {
         _panelSize = Size(constraints.maxWidth, constraints.maxHeight);
-        return GestureDetector(
-          key: kDouziPetPanelKey,
-          behavior: HitTestBehavior.opaque,
-          onPanStart: _onPanStart,
-          onPanUpdate: _onPanUpdate,
-          onPanEnd: _onPanEnd,
-          onPanCancel: _onPanCancel,
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              // 抓起时的柔光：Flutter 侧兜底反馈，与 runtime 输入解耦
-              IgnorePointer(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: RadialGradient(
-                      radius: 0.85,
-                      colors: [
-                        colorScheme.primary.withValues(alpha: 0.18 * grab),
-                        colorScheme.primary.withValues(alpha: 0.0),
-                      ],
+        return Listener(
+          onPointerDown: (_) {
+            // down 即交互：唤醒 + 空闲钟重置；帧末兜底 held（_queueHeldVeto）
+            _resetIdle();
+            _queueHeldVeto();
+          },
+          onPointerMove: (_) => _queueHeldVeto(),
+          onPointerUp: (_) => _queueHeldVeto(),
+          onPointerCancel: (_) => _queueHeldVeto(),
+          child: GestureDetector(
+            key: kDouziPetPanelKey,
+            behavior: HitTestBehavior.opaque,
+            onPanStart: _onPanStart,
+            onPanUpdate: _onPanUpdate,
+            onPanEnd: _onPanEnd,
+            onPanCancel: _onPanCancel,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                // 抓起时的柔光：Flutter 侧兜底反馈，与 runtime 输入解耦
+                IgnorePointer(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: RadialGradient(
+                        radius: 0.85,
+                        colors: [
+                          colorScheme.primary.withValues(alpha: 0.18 * grab),
+                          colorScheme.primary.withValues(alpha: 0.0),
+                        ],
+                      ),
                     ),
                   ),
                 ),
-              ),
-              Transform(
-                alignment: Alignment.center,
-                transform: _petMatrix(),
-                child: rive.RiveWidgetBuilder(
-                  fileLoader: widget.fileLoader,
-                  dataBind: rive.DataBind.auto(),
-                  onLoaded: (state) {
-                    _moodProp = state.viewModelInstance?.boolean('held');
-                    widget.onViewModel?.call(state.viewModelInstance);
-                  },
-                  builder: (context, state) => switch (state) {
-                    rive.RiveLoading() => const SizedBox.shrink(),
-                    rive.RiveFailed() => const SizedBox.shrink(),
-                    rive.RiveLoaded(:final controller) => rive.RiveWidget(
-                      controller: controller,
-                      fit: rive.Fit.contain,
-                      hitTestBehavior: rive.RiveHitTestBehavior.opaque,
-                    ),
-                  },
+                Transform(
+                  alignment: Alignment.center,
+                  transform: _petMatrix(),
+                  child: rive.RiveWidgetBuilder(
+                    fileLoader: widget.fileLoader,
+                    dataBind: rive.DataBind.auto(),
+                    onLoaded: (state) {
+                      _moodProp = state.viewModelInstance?.boolean('held');
+                      _drowseProp = state.viewModelInstance?.boolean('drowse');
+                      _asleepProp = state.viewModelInstance?.boolean('asleep');
+                      _resetIdle();
+                      widget.onViewModel?.call(state.viewModelInstance);
+                    },
+                    builder: (context, state) => switch (state) {
+                      rive.RiveLoading() => const SizedBox.shrink(),
+                      rive.RiveFailed() => const SizedBox.shrink(),
+                      rive.RiveLoaded(:final controller) => rive.RiveWidget(
+                        controller: controller,
+                        fit: rive.Fit.contain,
+                        hitTestBehavior: rive.RiveHitTestBehavior.opaque,
+                      ),
+                    },
+                  ),
                 ),
-              ),
-              Positioned(
-                top: 10,
-                right: 10,
-                child: IgnorePointer(
-                  child: Opacity(
-                    key: kDouziPetMoodKey,
-                    opacity: grab,
-                    child: Transform.translate(
-                      offset: Offset(0, 6 * (1 - grab)),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 5,
-                        ),
-                        decoration: BoxDecoration(
-                          color: colorScheme.primaryContainer
-                              .withValues(alpha: 0.92),
-                          borderRadius: BorderRadius.circular(999),
-                          border: Border.all(
-                            color: colorScheme.primary.withValues(alpha: 0.25),
+                Positioned(
+                  top: 10,
+                  right: 10,
+                  child: IgnorePointer(
+                    child: Opacity(
+                      key: kDouziPetMoodKey,
+                      opacity: grab,
+                      child: Transform.translate(
+                        offset: Offset(0, 6 * (1 - grab)),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 5,
                           ),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              Icons.sentiment_very_satisfied_rounded,
-                              size: 14,
-                              color: colorScheme.onPrimaryContainer,
+                          decoration: BoxDecoration(
+                            color: colorScheme.primaryContainer.withValues(
+                              alpha: 0.92,
                             ),
-                            const SizedBox(width: 4),
-                            Text(
-                              '嘿咻～',
-                              style: Theme.of(context)
-                                  .textTheme
-                                  .labelSmall
-                                  ?.copyWith(
-                                    color: colorScheme.onPrimaryContainer,
-                                    fontWeight: FontWeight.w700,
-                                  ),
+                            borderRadius: BorderRadius.circular(999),
+                            border: Border.all(
+                              color: colorScheme.primary.withValues(
+                                alpha: 0.25,
+                              ),
                             ),
-                          ],
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.sentiment_very_satisfied_rounded,
+                                size: 14,
+                                color: colorScheme.onPrimaryContainer,
+                              ),
+                              const SizedBox(width: 4),
+                              Text(
+                                '嘿咻～',
+                                style: Theme.of(context).textTheme.labelSmall
+                                    ?.copyWith(
+                                      color: colorScheme.onPrimaryContainer,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                     ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         );
       },
