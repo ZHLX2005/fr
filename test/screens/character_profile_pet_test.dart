@@ -162,13 +162,14 @@ void main() {
     expect(_moodOpacity(tester), lessThan(0.05));
   }, skip: !_hasRiveNative());
 
-  testWidgets('douzi pet r18: jitter tap does not stick held (tap = cheer)', (
+  testWidgets('douzi pet r18: jitter tap stays clean (tap = cheer)', (
     tester,
   ) async {
-    // 主诉 #1：0.1.11 的按下 listener 是电平触发——按住期间每帧 advance
-    // 重写 held=true，松手才清。所以单击期间 held==true 是「预期真值」，
-    // 防误触出脸靠状态机 Held 层 Pend 门闩（≥15 帧才出抓取脸，rive 侧
-    // E5 探针留证）。这里断言：松手后 held 必须干净复位、不残留。
+    // r18 原断言「按住期间 held==true（电平触发预期语义）」在 r22（#116）
+    // 复盘时确认为误诊：该 held=true 实由 fr 侧「pan 按下即胜」的
+    // _setMood(true) 写入——riv 的 dragStart listener 并不在 4px 微动上
+    // 触发。r22 修复（空 onTap 恢复竞技场竞争）后，slop 内单击全程
+    // held 保持 false，单击彻底不进拖动态；松手后也不得卡在 true。
     final vm = await _pumpLoadedPage(tester);
     final held = vm.boolean('held');
     expect(held, isNotNull);
@@ -178,11 +179,14 @@ void main() {
     await tester.pump();
     await jitter.moveBy(const Offset(4, 3)); // 远小于 kPanSlop(≈18)
     await tester.pump();
-    expect(held!.value, isTrue,
-        reason: '按住期间电平触发 listener 应保持 held=true（预期语义）');
+    expect(
+      held!.value,
+      isFalse,
+      reason: 'slop 内抖动单击不应写 held（r22 修复后单击不进拖动态）',
+    );
     await jitter.up();
     await tester.pump();
-    expect(held.value, isFalse, reason: '松手后 held 应立即复位');
+    expect(held.value, isFalse, reason: '松手后 held 应保持 false');
     await tester.pump(const Duration(seconds: 2));
     expect(held.value, isFalse, reason: '单击结束后 held 不应卡在 true');
   }, skip: !_hasRiveNative());
@@ -205,6 +209,63 @@ void main() {
     await drag.up();
     await tester.pump(const Duration(milliseconds: 200));
     expect(held.value, isFalse, reason: '松手应写 held=false');
+  }, skip: !_hasRiveNative());
+
+  testWidgets('douzi pet r22: plain tap must not enter drag state', (
+    tester,
+  ) async {
+    // 主诉 #116：单击进拖动态。根因（fr 侧）：#107 单页化删掉翻页容器后
+    // pan 识别器成了手势竞技场唯一成员，Flutter 对唯一成员「按下即判胜」，
+    // 于是单击也触发 onPanStart（held=true + 抓起柔光 + 嘿咻气泡，真机
+    // 手指微位移还会真的拖几像素）。修复：GestureDetector 补空 onTap 让
+    // Tap 识别器进竞技场竞争。断言（[_moodOpacity] 即 fr 侧 _grab 抓起
+    // 动画，是 pan 是否启动的探针）：零位移按住、slop 内抖动单击期间
+    // 抓起反馈恒灭；越过 slop 的真实拖拽照常点亮。
+    await _pumpLoadedPage(tester);
+    final center = tester.getCenter(find.byKey(kDouziPetPanelKey));
+
+    // --- 零位移按住 ~400ms：不得进入抓起反馈 ---
+    final hold = await tester.startGesture(center);
+    for (var i = 0; i < 24; i++) {
+      await tester.pump(const Duration(milliseconds: 17));
+      expect(
+        _moodOpacity(tester),
+        0,
+        reason: '零位移按住期间不得点亮抓起反馈（pan 按下即胜已修）',
+      );
+    }
+    await hold.up();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(_moodOpacity(tester), 0, reason: '零位移单击松手后同样不得点亮');
+
+    // --- 4px 抖动（远小于 slop）单击：同样不得进入抓起反馈 ---
+    final jitter = await tester.startGesture(center);
+    await tester.pump(const Duration(milliseconds: 16));
+    await jitter.moveBy(const Offset(4, 3));
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 17));
+      expect(_moodOpacity(tester), 0, reason: 'slop 内抖动不得点亮抓起反馈');
+    }
+    await jitter.up();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(_moodOpacity(tester), 0);
+
+    // --- 真实拖拽（越 slop）：抓起反馈照常点亮（不因修复误伤）---
+    final drag = await tester.startGesture(center);
+    await tester.pump();
+    await drag.moveBy(const Offset(50, 25));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 160));
+    expect(
+      _moodOpacity(tester),
+      greaterThan(0.9),
+      reason: '真实拖拽应照常点亮抓起表情气泡',
+    );
+    await drag.up();
+    for (var i = 0; i < 20; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(_moodOpacity(tester), lessThan(0.05), reason: '放下后表情气泡应淡出');
   }, skip: !_hasRiveNative());
 
   testWidgets('douzi pet r18: idle sleep chain obeys drowse availability', (

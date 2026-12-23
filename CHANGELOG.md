@@ -18,6 +18,7 @@
 
 ### 个人页 / 设置页（profile）
 
+- **fix** **小豆子桌宠单击不再进「拖动态」（任务 #116）**：根因是 #107 彩蛋页单页化删掉翻页容器后，人物面板 `GestureDetector` 的 pan 识别器成了手势竞技场唯一成员——Flutter 对唯一成员「按下即判胜」，于是单击也触发 `onPanStart`（写 VM `held=true` + 亮全屏抓起柔光 + 嘿咻气泡，真机手指微位移还会真的拖动人物几像素），表现即「只是点击却进入拖动态」；此前 r18 归因的「riv 按下 listener 电平写 held」经 r22 探针复盘确认是误诊——held=true 实为 fr 侧写入（riv 的 `dragStart` 不在裸 down / 4px 微动上触发）。修复为面板 `GestureDetector` 补一个空 `onTap`（`_onPanelTap`），让 Tap 识别器进竞技场竞争：无位移的按下在 up 时判给 tap（pan 不启动）、位移越过 slop 才由 pan 接管拖拽；riv 的 `Tap` trigger 仍由其内部 click listener 自触发，不受影响（riv 内部 listener 不参与 Flutter 手势竞技场，指针事件照常到达 riv 画布）。验证：`dart analyze` 0 issues；`character_profile_pet_test.dart` 5/5（新增 r22 回归「plain tap must not enter drag state」：零位移按住 400ms / 4px 抖动单击期间抓起反馈恒灭、真实拖拽照常点亮 + 回弹；r18 旧用例「jitter tap」按修正后语义改断言 held 全程 false）+ `settings_easter_egg_test.dart` 3/3；探针前后对照：按住期 held=true 帧数 6→0、全窗像素差 45.6 万→0.7-1.2 万（柔光洗罩消失）、`_grab` 探针（mood 透明度）0.615→恒 0，证据存 `.tool/116/`。
 - **feat** **小豆子桌宠占位减半 + 彩蛋入口单击化 + 彩蛋菜单整页化（任务 #113）**：①彩蛋页人物 rive 占位从全屏减为居中 0.5×0.5（`character_profile_page.dart` 的 `kDouziPetScale`），拖拽/松手回弹/抓起表情/睡眠链交互原样保留，拖动夹紧仍按整块面板（人物中心不越出画布，缩小后仍可满画布拖动）。②彩蛋菜单触发条件由「连点 5 次」改为「单击」：设置页页头 fr 品牌 lockup（旁路手势竞技场的 `_SingleTapEasterEggTrigger`，位移越 kTouchSlop / 时长超 500ms 判非点按，不抢豆荚 Q 弹 onTap、也不在滚动起手误触）与个人页底部小字（InkWell 单击）两处入口同源。③彩蛋菜单去掉居中弹窗形态（删除 `easter_egg_modal.dart` 的 `showSpringModal` 弹窗），改为整页 `EasterEggMenuPage`（`easter_egg_menu_page.dart`）+ `EasterEggMenuRoute` 的 Q 弹整页过渡（沿用 SpringModalPanel 的 easeOutBack 放大/上浮/淡入语言，底部原页轻压暗），内容保留品牌 lockup / 标题 / 豆点分隔 /「人物小谱」菜单行 / 召回脚注，点菜单行进入人物小谱页。
 
 ## 2026-12-17
