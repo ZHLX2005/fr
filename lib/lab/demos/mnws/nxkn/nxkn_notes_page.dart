@@ -495,13 +495,25 @@ class _NxKnNotesPageState extends ConsumerState<NxKnNotesPage> {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return Scaffold(
-      backgroundColor: scheme.surface,
-      body: SwipeRevealShell(
-        controller: _shell,
-        sideBuilder: (context, controller) =>
-            _buildSidebar(context, controller),
-        mainBuilder: (context, controller) => _buildMain(context, controller),
+    // 系统返回键：侧栏展开时先收侧栏（与 AI 外壳的回退栈口径一致），
+    // 收起态交回默认（退出本页）。
+    return AnimatedBuilder(
+      animation: _shell,
+      builder: (context, child) => PopScope(
+        canPop: !_shell.isOpen,
+        onPopInvokedWithResult: (didPop, result) {
+          if (!didPop && _shell.isOpen) _shell.close();
+        },
+        child: child!,
+      ),
+      child: Scaffold(
+        backgroundColor: scheme.surface,
+        body: SwipeRevealShell(
+          controller: _shell,
+          sideBuilder: (context, controller) =>
+              _buildSidebar(context, controller),
+          mainBuilder: (context, controller) => _buildMain(context, controller),
+        ),
       ),
     );
   }
