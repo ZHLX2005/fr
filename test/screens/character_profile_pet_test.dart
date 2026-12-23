@@ -268,6 +268,65 @@ void main() {
     expect(_moodOpacity(tester), lessThan(0.05), reason: '放下后表情气泡应淡出');
   }, skip: !_hasRiveNative());
 
+  testWidgets('douzi pet r23: rolling tap (path > slop, net < 24) stays clean', (
+    tester,
+  ) async {
+    // 主诉 #119：r22 补空 onTap 后「单击仍然进拖动态」。r23 探针实测根因：
+    // onPanStart 有两条触发路径——累计路径 > panSlop（测试 36px / 真机≈16dp），
+    // 或净位移 > touchSlop 逼 Tap 自退后 pan 默认判胜（测试 18px / 真机≈8dp）；
+    // 手指在屏上滚动（来回 ±10px）两条都能走到。r23 把「进拖动态」挪到净位移
+    // （落点 → 当前位置）≥24px 之后：这里累计 80px、净位移始终 ≤20px，必须
+    // 全程不进拖动态（无柔光/气泡、人物不动、held 不写）；随后小步真实拖拽
+    // （5px×6，净 30px）照常进入。
+    final vm = await _pumpLoadedPage(tester);
+    final held = vm.boolean('held');
+    expect(held, isNotNull);
+    final center = tester.getCenter(find.byKey(kDouziPetPanelKey));
+
+    // --- 来回滚动单击：累计路径远超 slop，净位移 < 24 ---
+    final roll = await tester.startGesture(center);
+    await tester.pump();
+    for (var i = 0; i < 12; i++) {
+      await roll.moveBy(Offset(i.isEven ? 10 : -10, 0));
+      await tester.pump(const Duration(milliseconds: 17));
+      expect(
+        _moodOpacity(tester),
+        0,
+        reason: '净位移未过门槛的滚动单击不得点亮抓起反馈（第 $i 步）',
+      );
+      final t = _petTranslation(tester);
+      expect(t.dx.abs(), lessThan(0.5), reason: '滚动单击不得拖动人物（第 $i 步）');
+      expect(t.dy.abs(), lessThan(0.5), reason: '滚动单击不得拖动人物（第 $i 步）');
+      expect(held!.value, isFalse, reason: '滚动单击不得写 held（第 $i 步）');
+    }
+    await roll.up();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(_moodOpacity(tester), 0, reason: '滚动单击松手后同样不得点亮');
+    expect(held!.value, isFalse, reason: '松手后 held 应保持 false');
+
+    // --- 小步真实拖拽（5px×6，净 30px ≥ 24）：照常进拖动态 ---
+    final drag = await tester.startGesture(center);
+    await tester.pump();
+    for (var i = 0; i < 6; i++) {
+      await drag.moveBy(const Offset(5, 0));
+      await tester.pump(const Duration(milliseconds: 17));
+    }
+    expect(_petTranslation(tester).dx, greaterThan(5), reason: '真实拖拽应跟手');
+    await tester.pump(const Duration(milliseconds: 160));
+    expect(
+      _moodOpacity(tester),
+      greaterThan(0.9),
+      reason: '净位移过门槛的真实拖拽应照常点亮抓起反馈',
+    );
+    expect(held.value, isTrue, reason: '真实拖拽应写 held=true');
+    await drag.up();
+    for (var i = 0; i < 20; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(_moodOpacity(tester), lessThan(0.05), reason: '放下后表情气泡应淡出');
+    expect(held.value, isFalse, reason: '松手应写 held=false');
+  }, skip: !_hasRiveNative());
+
   testWidgets('douzi pet r18: idle sleep chain obeys drowse availability', (
     tester,
   ) async {
