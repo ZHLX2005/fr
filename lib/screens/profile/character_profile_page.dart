@@ -6,8 +6,10 @@ import 'package:flutter/physics.dart';
 import 'package:rive/rive.dart' as rive;
 
 import '../../core/nav/nav_route.dart';
+import '../../core/ui/global/button/main.dart';
 import '../../core/ui/global/nav/main.dart';
 import 'douzi_affection.dart';
+import 'douzi_wardrobe.dart';
 
 /// 小豆子桌宠面板的定位 key（widget 测试 / 探针用）。
 const Key kDouziPetPanelKey = Key('douzi-pet-panel');
@@ -15,11 +17,19 @@ const Key kDouziPetPanelKey = Key('douzi-pet-panel');
 /// 小豆子抓起时的表情气泡 key（widget 测试 / 探针用）。
 const Key kDouziPetMoodKey = Key('douzi-pet-mood');
 
+/// 衣柜按钮 key（widget 测试 / 探针用）。
+const Key kDouziWardrobeKey = Key('douzi-wardrobe');
+
 /// 彩蛋页：整页只放小豆子人物 rive。
 ///
 /// #107 起删减重排：文字 / 标题 / 六边形雷达图 / 故事阅读器 / 双页翻页
 /// 全部移除，单页全屏只保留人物 rive（拖拽 / 表情交互原样保留）；
 /// 导航换全局组件 AppNavBar.compact（悬浮小玻璃返回钮）。
+///
+/// #117 加衣柜入口：左侧功能按钮区（#107 布局预留位）挂小玻璃钮，
+/// 点击循环写 VM number `outfit`（Douzi Wardrobe，rive 侧 Outfit 状态机
+/// 层驱动换装 + pop 星光特效）；当前 runtime riv 无 outfit 属性时停用，
+/// 见 [DouziWardrobe]。
 class CharacterProfilePage extends StatefulWidget {
   const CharacterProfilePage({super.key, this.onViewModel});
 
@@ -47,6 +57,10 @@ class _CharacterProfilePageState extends State<CharacterProfilePage>
   /// [didChangeAppLifecycleState] / [dispose]。
   final DouziAffectionBinder _affectionBinder = DouziAffectionBinder();
 
+  /// 衣柜换装接线（点击 → VM number `outfit`）。
+  /// 旧 riv 无 outfit 属性时停用（按钮灰置不可点，不报错）。
+  final DouziWardrobe _wardrobe = DouziWardrobe();
+
   @override
   void initState() {
     super.initState();
@@ -70,10 +84,22 @@ class _CharacterProfilePageState extends State<CharacterProfilePage>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    // 先回存好感度（VM 仍存活），再释放 rive 文件
+    // 先回存好感度（VM 仍存活），再解除衣柜绑定，最后释放 rive 文件
     _affectionBinder.dispose();
+    _wardrobe.dispose();
     _douziFileLoader?.dispose();
     super.dispose();
+  }
+
+  /// RiveWidgetBuilder onLoaded（VM 就绪）：接衣柜 + 保持原转发语义。
+  ///
+  /// 衣柜先行（旧 riv 无 outfit 属性 → 停用态，setState 刷新按钮灰置），
+  /// 转发目标不变：测试注入的 [CharacterProfilePage.onViewModel] 优先，
+  /// 否则好感度接线。
+  void _onVmReady(rive.ViewModelInstance? vm) {
+    _wardrobe.attach(vm);
+    if (mounted) setState(() {});
+    (widget.onViewModel ?? _affectionBinder.attach)(vm);
   }
 
   @override
@@ -90,7 +116,33 @@ class _CharacterProfilePageState extends State<CharacterProfilePage>
           Positioned.fill(
             child: _DouziPetPanel(
               fileLoader: _douziLoader,
-              onViewModel: widget.onViewModel ?? _affectionBinder.attach,
+              onViewModel: _onVmReady,
+            ),
+          ),
+          // 衣柜入口：左侧功能按钮区（#107 布局左右侧功能位）。
+          // 旧 riv 无 outfit 属性时灰置停用（点击无效不报错），
+          // 换带 Outfit 层的新 riv 后自动点亮。
+          Align(
+            alignment: const Alignment(-1.0, 0.1),
+            child: Padding(
+              padding: const EdgeInsets.only(left: 12),
+              child: Opacity(
+                opacity: _wardrobe.available ? 1.0 : 0.45,
+                child: BaseIconButton(
+                  key: kDouziWardrobeKey,
+                  icon: Icons.checkroom_rounded,
+                  tooltip: '衣柜',
+                  size: kCompactNavControlSize,
+                  iconSize: kCompactNavControlIconSize,
+                  variant: BaseIconButtonVariant.glass,
+                  onTap: _wardrobe.available
+                      ? () {
+                          final next = _wardrobe.cycle();
+                          if (next != null && mounted) setState(() {});
+                        }
+                      : null,
+                ),
+              ),
             ),
           ),
           // 全局导航：compact 无 title 版（小玻璃返回钮悬浮在内容上）。
