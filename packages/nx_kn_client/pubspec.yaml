@@ -1,0 +1,6 @@
+name: nx_kn_client
+description: nx-kn contract client (d71638d59c52b0e9) - generated, zero deps.
+version: 0.4.9
+publish_to: none
+environment:
+  sdk: '>=3.0.0 <4.0.0'

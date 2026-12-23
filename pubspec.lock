@@ -1048,6 +1048,13 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "0.5.0"
+  nx_kn_client:
+    dependency: "direct main"
+    description:
+      path: "packages/nx_kn_client"
+      relative: true
+    source: path
+    version: "0.4.9"
   nx_kv_client:
     dependency: "direct main"
     description:

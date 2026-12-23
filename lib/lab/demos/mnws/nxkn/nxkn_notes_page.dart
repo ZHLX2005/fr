@@ -1,0 +1,1658 @@
+import 'dart:async';
+import 'dart:typed_data';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../../../api/mnws/mnws.dart';
+import '../../../../api/mnws/nxkn/nxkn_api.dart';
+import '../../../../core/ui/global/nav/main.dart';
+import '../../../../core/ui/global/swipe_shell/main.dart';
+import '../../../../design_tokens/radius.dart';
+import '../../../../design_tokens/spacing.dart';
+
+/// nx-kn 笔记编辑容器页（fr 原生 · 手机 / 桌面同一份代码）。
+///
+/// 外壳复用 AI 助手的外层容器 [SwipeRevealShell]：
+///
+///   · 侧栏（`sideBuilder`）= **目录模块** —— vault 选择、目录翻阅、
+///     新建笔记 / 新建目录、重命名 / 移动、删除（回收站 / 彻底）、红链扫描；
+///   · 主卡（`mainBuilder`）= **正文编辑** —— 全文读写（乐观锁 `expectedSha256`）、
+///     附件预览、RPress 红链修复、AI 触发按钮。
+///
+/// 每个动作打的是 nx-kn 的同一批 HTTP 接口（`obsidian.vaults/tree/note/write/
+/// mkdir/move/delete/asset/repair/ai` + `settings.get/set`），与 Web 编辑页
+/// （`#/notes`）及 CLI 同源；AI 命令由 nx-kn 的 `settings.aiCommand` 决定，
+/// fr 只负责「点一下、传 prompt / 当前文件」。
+class NxKnNotesPage extends ConsumerStatefulWidget {
+  /// 目标 PC 上的 nx-kn（哪台电脑、哪个 bridge）。
+  final MnWsAppTarget target;
+
+  const NxKnNotesPage({super.key, required this.target});
+
+  @override
+  ConsumerState<NxKnNotesPage> createState() => _NxKnNotesPageState();
+}
+
+class _NxKnNotesPageState extends ConsumerState<NxKnNotesPage> {
+  final SwipeRevealShellController _shell = SwipeRevealShellController();
+  late final NxKnApi _api = NxKnApi(pc: widget.target.bridgeId);
+  final TextEditingController _draft = TextEditingController();
+
+  List<NxKnVault> _vaults = const [];
+  String? _vault;
+  String _dir = '';
+  List<NxKnEntry> _entries = const [];
+
+  NxKnNote? _note;
+  String _loadedContent = '';
+  bool _dirty = false;
+
+  String _aiCommand = '';
+
+  bool _loading = true;
+  bool _busy = false;
+  String? _error;
+
+  MnWsEndpoint get _ep => ref.read(mnWsEndpointProvider);
+
+  @override
+  void initState() {
+    super.initState();
+    _draft.addListener(_onDraftChanged);
+    unawaited(_loadInitial());
+  }
+
+  @override
+  void dispose() {
+    _draft.removeListener(_onDraftChanged);
+    _draft.dispose();
+    _shell.dispose();
+    super.dispose();
+  }
+
+  void _onDraftChanged() {
+    final dirty = _draft.text != _loadedContent;
+    if (dirty != _dirty) setState(() => _dirty = dirty);
+  }
+
+  // ───────────────────────────── 数据 ─────────────────────────────
+
+  Future<void> _loadInitial() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final vaults = await _api.vaults(_ep);
+      final current = vaults.where((v) => v.current).toList();
+      final vault = current.isEmpty ? null : current.first.path;
+      final cmd = await _api.aiCommand(_ep);
+      final entries = await _api.tree(_ep, vault: vault);
+      if (!mounted) return;
+      setState(() {
+        _vaults = vaults;
+        _vault = vault;
+        _aiCommand = cmd;
+        _entries = entries;
+        _loading = false;
+        _error = null;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = _describe(e);
+      });
+    }
+  }
+
+  Future<void> _reload() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final vaults = await _api.vaults(_ep);
+      if (!mounted) return;
+      setState(() {
+        _vaults = vaults;
+        if (_vault == null && vaults.isNotEmpty) _vault = vaults.first.path;
+      });
+    } catch (_) {
+      // vault 列表拉不到不拦目录刷新 —— 下面 _loadTree 会给出真实错误。
+    }
+    await _loadTree();
+    final note = _note;
+    if (note != null && !_dirty) await _loadNote(note.file);
+    final cmd = await _safeAiCommand();
+    if (mounted && cmd != null) setState(() => _aiCommand = cmd);
+  }
+
+  Future<String?> _safeAiCommand() async {
+    try {
+      return await _api.aiCommand(_ep);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _loadTree({String? dir}) async {
+    final target = dir ?? _dir;
+    setState(() => _busy = true);
+    try {
+      final list = await _api.tree(_ep, dir: target, vault: _vault);
+      if (!mounted) return;
+      setState(() {
+        _dir = target;
+        _entries = list;
+        _loading = false;
+        _error = null;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = _describe(e);
+      });
+      _toast('列目录失败：${_describe(e)}');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _reloadTreeQuiet() async {
+    try {
+      final list = await _api.tree(_ep, dir: _dir, vault: _vault);
+      if (mounted) setState(() => _entries = list);
+    } catch (_) {
+      // 树刷新失败不打断主流程（下一次操作会再刷）。
+    }
+  }
+
+  Future<void> _loadNote(String file) async {
+    setState(() => _busy = true);
+    try {
+      final n = await _api.note(_ep, file: file, vault: _vault);
+      if (!mounted) return;
+      _loadedContent = n.content;
+      setState(() {
+        _note = n;
+        _dirty = false;
+      });
+      _draft.value = TextEditingValue(
+        text: n.content,
+        selection: TextSelection.collapsed(offset: n.content.length),
+      );
+    } catch (e) {
+      if (mounted) _toast('读取失败：${_describe(e)}');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  // ───────────────────────────── 动作 ─────────────────────────────
+
+  Future<void> _switchVault(String path) async {
+    if (path == _vault) return;
+    if (_dirty && !await _confirmDiscard()) return;
+    _draft.clear();
+    _loadedContent = '';
+    _dirty = false;
+    setState(() {
+      _vault = path;
+      _note = null;
+      _dir = '';
+      _entries = const [];
+      _loading = true;
+      _error = null;
+    });
+    await _loadTree(dir: '');
+  }
+
+  Future<void> _onEntryTap(NxKnEntry entry) async {
+    if (entry.kind == 'dir') {
+      await _loadTree(dir: entry.path);
+    } else if (entry.kind == 'note') {
+      await _openNote(entry.path);
+    } else {
+      await _previewAsset(entry);
+    }
+  }
+
+  Future<void> _openNote(String file) async {
+    if (_dirty && !await _confirmDiscard()) return;
+    await _loadNote(file);
+    if (mounted) _shell.close();
+  }
+
+  Future<void> _save() async {
+    final note = _note;
+    if (note == null) return;
+    final content = _draft.text;
+    setState(() => _busy = true);
+    try {
+      final w = await _api.write(
+        _ep,
+        file: note.file,
+        content: content,
+        expectedSha256: note.sha256,
+        vault: _vault,
+      );
+      if (!mounted) return;
+      _loadedContent = content;
+      setState(() {
+        _note = NxKnNote(
+          file: w.file,
+          path: w.path,
+          content: content,
+          sha256: w.sha256,
+          total: w.total,
+          bytes: w.bytes,
+        );
+        _dirty = false;
+      });
+      _toast(w.created ? '已新建 ${w.file}' : '已保存 ${w.file}');
+      await _reloadTreeQuiet();
+    } catch (e) {
+      if (mounted) _toast('保存失败：${_describe(e)}');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _newNote() async {
+    final name = await _askText(
+      title: '新建笔记',
+      hint: '文件名（自动补 .md）',
+      confirmLabel: '创建',
+    );
+    if (name == null || name.trim().isEmpty) return;
+    if (_dirty && !await _confirmDiscard()) return;
+    var file = name.trim();
+    if (!file.toLowerCase().endsWith('.md')) file = '$file.md';
+    final path = _join(_dir, file);
+    setState(() => _busy = true);
+    try {
+      final title = _titleOf(file);
+      // 与 Web 新建笔记同一份 frontmatter 约束（creatime / tags / bklink）
+      final now = DateTime.now();
+      String two(int v) => v.toString().padLeft(2, '0');
+      final stamp =
+          '${now.year}-${two(now.month)}-${two(now.day)} '
+          '${two(now.hour)}:${two(now.minute)}:${two(now.second)}';
+      final w = await _api.write(
+        _ep,
+        file: path,
+        content:
+            '---\ncreatime: $stamp\ntags: []\nbklink: []\n---\n\n# $title\n',
+        vault: _vault,
+      );
+      if (!mounted) return;
+      await _reloadTreeQuiet();
+      await _loadNote(w.file);
+      _toast('已新建 ${w.file}');
+      if (mounted) _shell.close();
+    } catch (e) {
+      if (mounted) _toast('新建失败：${_describe(e)}');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _newFolder() async {
+    final name = await _askText(title: '新建目录', hint: '目录名', confirmLabel: '创建');
+    if (name == null || name.trim().isEmpty) return;
+    final dir = _join(_dir, name.trim());
+    setState(() => _busy = true);
+    try {
+      await _api.mkdir(_ep, dir: dir, vault: _vault);
+      if (!mounted) return;
+      await _reloadTreeQuiet();
+      _toast('已创建目录 $dir');
+    } catch (e) {
+      if (mounted) _toast('新建目录失败：${_describe(e)}');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _renameEntry(NxKnEntry entry) async {
+    final next = await _askText(
+      title: '重命名 / 移动',
+      initial: entry.path,
+      hint: '新的相对路径（如 dir/new.md）',
+      confirmLabel: '移动',
+    );
+    if (next == null) return;
+    final to = next.trim();
+    if (to.isEmpty || to == entry.path) return;
+    await _movePath(entry.path, to);
+  }
+
+  Future<void> _movePath(String from, String to) async {
+    setState(() => _busy = true);
+    try {
+      try {
+        await _api.move(_ep, from: from, to: to, vault: _vault);
+      } on MnWsException catch (e) {
+        // 409 = 目标已存在（服务端默认拒绝覆盖）：问一句再带 overwrite 重试
+        if (e.status != 409) rethrow;
+        if (!mounted) return;
+        final ok = await _confirmOverwrite(to);
+        if (!ok) return;
+        await _api.move(
+          _ep,
+          from: from,
+          to: to,
+          overwrite: true,
+          vault: _vault,
+        );
+      }
+      if (!mounted) return;
+      await _reloadTreeQuiet();
+      final open = _note?.file;
+      if (open != null && (open == from || open.startsWith('$from/'))) {
+        final moved = open == from ? to : '$to${open.substring(from.length)}';
+        await _loadNote(moved);
+      }
+      _toast('已移动到 $to');
+    } catch (e) {
+      if (mounted) _toast('移动失败：${_describe(e)}');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _deleteEntry(NxKnEntry entry) async {
+    final mode = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('删除'),
+        content: Text(
+          '要删除「${entry.path}」吗？\n\n'
+          '· 移入回收站：可恢复（vault 的 .trash/）\n'
+          '· 彻底删除：不可恢复',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('取消'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, 'trash'),
+            child: const Text('移入回收站'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, 'purge'),
+            child: const Text('彻底删除'),
+          ),
+        ],
+      ),
+    );
+    if (mode == null) return;
+    setState(() => _busy = true);
+    try {
+      await _api.delete(
+        _ep,
+        path: entry.path,
+        purge: mode == 'purge',
+        vault: _vault,
+      );
+      if (!mounted) return;
+      final open = _note?.file;
+      if (open != null &&
+          (open == entry.path || open.startsWith('${entry.path}/'))) {
+        _draft.clear();
+        _loadedContent = '';
+        _dirty = false;
+        setState(() {
+          _note = null;
+        });
+      }
+      await _reloadTreeQuiet();
+      _toast(mode == 'purge' ? '已彻底删除 ${entry.path}' : '已移入回收站 ${entry.path}');
+    } catch (e) {
+      if (mounted) _toast('删除失败：${_describe(e)}');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _previewAsset(NxKnEntry entry) async {
+    setState(() => _busy = true);
+    try {
+      final bytes = await _api.assetBytes(_ep, file: entry.path, vault: _vault);
+      if (!mounted) return;
+      setState(() => _busy = false);
+      await _showAssetSheet(entry, bytes);
+    } catch (e) {
+      if (mounted) _toast('附件读取失败：${_describe(e)}');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _runRepair({required bool dryRun}) async {
+    setState(() => _busy = true);
+    try {
+      final res = await _api.repair(
+        _ep,
+        dryRun: dryRun,
+        source: _note?.file,
+        vault: _vault,
+      );
+      if (!mounted) return;
+      if (!dryRun) {
+        await _reloadTreeQuiet();
+        final note = _note;
+        if (note != null && !_dirty) await _loadNote(note.file);
+      }
+      if (!mounted) return;
+      setState(() => _busy = false);
+      await _showRepairSheet(res);
+    } catch (e) {
+      if (mounted) _toast('红链扫描失败：${_describe(e)}');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _runAi() async {
+    if (_aiCommand.trim().isEmpty) {
+      final saved = await _askAiCommand();
+      if (!saved || _aiCommand.trim().isEmpty) return;
+    }
+    final prompt = await _askText(
+      title: 'AI 修复红链',
+      hint: '留空用 nx-kn 默认提示词（kn-obsidian-repair-unresolved-links）',
+      confirmLabel: '运行',
+      maxLines: 3,
+    );
+    if (prompt == null) return;
+    setState(() => _busy = true);
+    try {
+      final res = await _api.ai(
+        _ep,
+        prompt: prompt.isEmpty ? null : prompt,
+        file: _note?.file,
+        vault: _vault,
+      );
+      if (!mounted) return;
+      await _reloadTreeQuiet();
+      final note = _note;
+      if (note != null && !_dirty) await _loadNote(note.file);
+      if (!mounted) return;
+      setState(() => _busy = false);
+      await _showAiSheet(res);
+    } catch (e) {
+      if (mounted) _toast('AI 触发失败：${_describe(e)}');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<bool> _askAiCommand() async {
+    final cmd = await _askText(
+      title: 'AI 命令模板',
+      initial: _aiCommand,
+      hint: '例如：claude -p {prompt}（留空则不能触发）',
+      confirmLabel: '保存',
+      maxLines: 3,
+    );
+    if (cmd == null) return false;
+    try {
+      await _api.setAiCommand(_ep, cmd);
+      if (mounted) setState(() => _aiCommand = cmd);
+      _toast(cmd.trim().isEmpty ? '已清空 AI 命令' : 'AI 命令已保存');
+      return true;
+    } catch (e) {
+      if (mounted) _toast('保存 AI 命令失败：${_describe(e)}');
+      return false;
+    }
+  }
+
+  // ───────────────────────────── 界面 ─────────────────────────────
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    // 系统返回键：侧栏展开时先收侧栏（与 AI 外壳的回退栈口径一致），
+    // 收起态交回默认（退出本页）。
+    return AnimatedBuilder(
+      animation: _shell,
+      builder: (context, child) => PopScope(
+        canPop: !_shell.isOpen,
+        onPopInvokedWithResult: (didPop, result) {
+          if (!didPop && _shell.isOpen) _shell.close();
+        },
+        child: child!,
+      ),
+      child: Scaffold(
+        backgroundColor: scheme.surface,
+        body: SwipeRevealShell(
+          controller: _shell,
+          sideBuilder: (context, controller) =>
+              _buildSidebar(context, controller),
+          mainBuilder: (context, controller) => _buildMain(context, controller),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSidebar(
+    BuildContext context,
+    SwipeRevealShellController controller,
+  ) {
+    final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    return Material(
+      color: scheme.surfaceContainerLow,
+      child: SafeArea(
+        right: false,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                AppSpacing.lg,
+                AppSpacing.md,
+                AppSpacing.xs,
+                AppSpacing.xxs,
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.menu_book_outlined,
+                    size: 20,
+                    color: scheme.primary,
+                  ),
+                  const SizedBox(width: AppSpacing.xs),
+                  Expanded(
+                    child: Text(
+                      'nx-kn 笔记',
+                      style: textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.refresh),
+                    tooltip: '刷新',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: _busy ? null : _reload,
+                  ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+              child: Text(
+                '${widget.target.pcName} · ${widget.target.app}',
+                style: textTheme.bodySmall?.copyWith(color: scheme.outline),
+              ),
+            ),
+            const SizedBox(height: AppSpacing.sm),
+            _buildVaultPicker(context),
+            _buildDirBar(context),
+            Divider(
+              height: 1,
+              color: scheme.outlineVariant.withValues(alpha: 0.5),
+            ),
+            Expanded(child: _buildEntryList(context)),
+            _buildSidebarActions(context),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildVaultPicker(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    final current = _vaults.where((v) => v.path == _vault).toList();
+    final label = current.isNotEmpty
+        ? current.first.name
+        : _vaults.isEmpty
+        ? '未找到 vault'
+        : '选择 vault';
+    final enabled = !_busy && _vaults.isNotEmpty;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
+      child: PopupMenuButton<String>(
+        tooltip: '切换 vault',
+        enabled: enabled,
+        onSelected: (path) => unawaited(_switchVault(path)),
+        itemBuilder: (_) => [
+          for (final v in _vaults)
+            PopupMenuItem<String>(
+              value: v.path,
+              child: Row(
+                children: [
+                  Icon(
+                    v.isObsidian
+                        ? Icons.auto_stories_outlined
+                        : Icons.folder_outlined,
+                    size: 16,
+                    color: scheme.outline,
+                  ),
+                  const SizedBox(width: AppSpacing.xs),
+                  Expanded(
+                    child: Text(
+                      v.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  if (v.current)
+                    Padding(
+                      padding: const EdgeInsets.only(left: AppSpacing.xs),
+                      child: Text(
+                        '当前',
+                        style: textTheme.labelSmall?.copyWith(
+                          color: scheme.primary,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+        ],
+        child: Container(
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppSpacing.sm,
+            vertical: AppSpacing.xs,
+          ),
+          decoration: BoxDecoration(
+            color: scheme.surfaceContainerHighest.withValues(alpha: 0.6),
+            borderRadius: AppBorderRadius.allLg,
+          ),
+          child: Row(
+            children: [
+              Icon(Icons.folder_open_outlined, size: 18, color: scheme.primary),
+              const SizedBox(width: AppSpacing.xs),
+              Expanded(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: textTheme.bodyMedium?.copyWith(
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ),
+              Icon(Icons.arrow_drop_down, color: scheme.outline),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDirBar(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        AppSpacing.lg,
+        AppSpacing.xs,
+        AppSpacing.sm,
+        AppSpacing.xxs,
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              _dir.isEmpty ? '/（vault 根）' : '/$_dir',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: textTheme.bodySmall?.copyWith(color: scheme.outline),
+            ),
+          ),
+          if (_dir.isNotEmpty)
+            IconButton(
+              icon: const Icon(Icons.arrow_upward, size: 18),
+              tooltip: '上一级',
+              visualDensity: VisualDensity.compact,
+              onPressed: _busy
+                  ? null
+                  : () => unawaited(_loadTree(dir: _parentOf(_dir))),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildEntryList(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    if (_loading) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (_error != null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(AppSpacing.lg),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.cloud_off_outlined, color: scheme.outline),
+              const SizedBox(height: AppSpacing.sm),
+              Text(
+                '连不上 nx-kn：$_error',
+                textAlign: TextAlign.center,
+                style: textTheme.bodySmall?.copyWith(color: scheme.outline),
+              ),
+              const SizedBox(height: AppSpacing.md),
+              FilledButton.tonal(
+                onPressed: _busy ? null : _reload,
+                child: const Text('重试'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    if (_entries.isEmpty) {
+      return Center(
+        child: Text(
+          '这个目录是空的',
+          style: textTheme.bodySmall?.copyWith(color: scheme.outline),
+        ),
+      );
+    }
+    return ListView.builder(
+      padding: const EdgeInsets.symmetric(vertical: AppSpacing.xxs),
+      itemCount: _entries.length,
+      itemBuilder: (context, i) => _entryTile(context, _entries[i]),
+    );
+  }
+
+  Widget _entryTile(BuildContext context, NxKnEntry entry) {
+    final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    final isDir = entry.kind == 'dir';
+    final isNote = entry.kind == 'note';
+    final isOpen = isNote && _note?.file == entry.path;
+    final icon = isDir
+        ? Icons.folder_outlined
+        : isNote
+        ? Icons.description_outlined
+        : Icons.attach_file;
+    final String subtitle;
+    if (isDir) {
+      subtitle = entry.childCount == null ? '目录' : '${entry.childCount} 项';
+    } else if (isNote) {
+      subtitle = '${entry.size ?? 0} B';
+    } else {
+      final type = entry.ext.isEmpty ? '附件' : entry.ext.toUpperCase();
+      subtitle = '$type · ${entry.size ?? 0} B';
+    }
+    return InkWell(
+      onTap: () => unawaited(_onEntryTap(entry)),
+      child: Container(
+        color: isOpen ? scheme.primaryContainer.withValues(alpha: 0.45) : null,
+        padding: const EdgeInsets.fromLTRB(
+          AppSpacing.lg,
+          AppSpacing.xs,
+          AppSpacing.xxs,
+          AppSpacing.xs,
+        ),
+        child: Row(
+          children: [
+            Icon(
+              icon,
+              size: 18,
+              color: isOpen ? scheme.primary : scheme.onSurfaceVariant,
+            ),
+            const SizedBox(width: AppSpacing.sm),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    entry.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: textTheme.bodyMedium?.copyWith(
+                      fontWeight: isOpen ? FontWeight.w600 : FontWeight.w400,
+                    ),
+                  ),
+                  Text(
+                    subtitle,
+                    style: textTheme.bodySmall?.copyWith(color: scheme.outline),
+                  ),
+                ],
+              ),
+            ),
+            PopupMenuButton<String>(
+              tooltip: '更多',
+              padding: EdgeInsets.zero,
+              iconSize: 18,
+              icon: Icon(Icons.more_vert, color: scheme.outline),
+              onSelected: (value) {
+                if (value == 'rename') {
+                  unawaited(_renameEntry(entry));
+                } else if (value == 'delete') {
+                  unawaited(_deleteEntry(entry));
+                }
+              },
+              itemBuilder: (_) => const [
+                PopupMenuItem<String>(value: 'rename', child: Text('重命名 / 移动')),
+                PopupMenuItem<String>(value: 'delete', child: Text('删除')),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSidebarActions(BuildContext context) {
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: const EdgeInsets.all(AppSpacing.md),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: FilledButton.tonalIcon(
+                    onPressed: _busy ? null : () => unawaited(_newNote()),
+                    icon: const Icon(Icons.note_add_outlined, size: 18),
+                    label: const Text('新建笔记', overflow: TextOverflow.ellipsis),
+                  ),
+                ),
+                const SizedBox(width: AppSpacing.xs),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: _busy ? null : () => unawaited(_newFolder()),
+                    icon: const Icon(
+                      Icons.create_new_folder_outlined,
+                      size: 18,
+                    ),
+                    label: const Text('新建目录', overflow: TextOverflow.ellipsis),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: AppSpacing.xs),
+            OutlinedButton.icon(
+              onPressed: _busy
+                  ? null
+                  : () => unawaited(_runRepair(dryRun: true)),
+              icon: const Icon(Icons.link_off, size: 18),
+              label: Text(_note == null ? '扫描全库红链' : '扫描本篇红链'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildMain(
+    BuildContext context,
+    SwipeRevealShellController controller,
+  ) {
+    final scheme = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final note = _note;
+    return Material(
+      color: scheme.surface,
+      child: Column(
+        children: [
+          AppNavBar.floating(
+            leading: AnimatedBuilder(
+              animation: controller,
+              builder: (context, _) => IconButton(
+                icon: const Icon(Icons.menu),
+                tooltip: controller.isOpen ? '收起目录' : '展开目录',
+                onPressed: controller.toggle,
+              ),
+            ),
+            title: Text(
+              note == null ? 'nx-kn 笔记' : _baseName(note.file),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            centerTitleSlot: true,
+            floatingActions: [
+              IconButton(
+                icon: const Icon(Icons.auto_fix_high_outlined),
+                tooltip: 'AI 修复红链',
+                onPressed: _busy ? null : () => unawaited(_runAi()),
+              ),
+              if (note != null)
+                IconButton(
+                  icon: Icon(
+                    _dirty ? Icons.save_outlined : Icons.save_rounded,
+                    color: _dirty
+                        ? scheme.primary
+                        : scheme.outline.withValues(alpha: 0.6),
+                  ),
+                  tooltip: _dirty ? '保存' : '已保存',
+                  onPressed: (_busy || !_dirty)
+                      ? null
+                      : () => unawaited(_save()),
+                ),
+            ],
+          ),
+          if (_busy) const LinearProgressIndicator(minHeight: 2),
+          Expanded(
+            child: note == null
+                ? _buildEmpty(context, controller)
+                : _buildEditor(context, note),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildEmpty(
+    BuildContext context,
+    SwipeRevealShellController controller,
+  ) {
+    final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(AppSpacing.xl),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.edit_note_rounded,
+              size: 64,
+              color: scheme.primary.withValues(alpha: 0.75),
+            ),
+            const SizedBox(height: AppSpacing.md),
+            Text('选择一篇笔记开始编辑', style: textTheme.titleMedium),
+            const SizedBox(height: AppSpacing.xs),
+            Text(
+              '右滑或点左上角菜单打开目录：读写 / 新建 / 移动 / 删除 / 附件预览 /\n红链修复与 AI 触发都在这一页完成',
+              textAlign: TextAlign.center,
+              style: textTheme.bodySmall?.copyWith(color: scheme.outline),
+            ),
+            const SizedBox(height: AppSpacing.lg),
+            Wrap(
+              spacing: AppSpacing.sm,
+              runSpacing: AppSpacing.xs,
+              alignment: WrapAlignment.center,
+              children: [
+                FilledButton.tonalIcon(
+                  onPressed: controller.open,
+                  icon: const Icon(Icons.folder_open_outlined, size: 18),
+                  label: const Text('打开目录'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: _busy
+                      ? null
+                      : () => unawaited(_runRepair(dryRun: true)),
+                  icon: const Icon(Icons.link_off, size: 18),
+                  label: const Text('扫描红链'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: _busy ? null : () => unawaited(_runAi()),
+                  icon: const Icon(Icons.auto_fix_high_outlined, size: 18),
+                  label: const Text('AI 修复'),
+                ),
+              ],
+            ),
+            if (_vault != null) ...[
+              const SizedBox(height: AppSpacing.md),
+              Text(
+                'vault：$_vault',
+                textAlign: TextAlign.center,
+                style: textTheme.labelSmall?.copyWith(color: scheme.outline),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildEditor(BuildContext context, NxKnNote note) {
+    final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(
+            AppSpacing.md,
+            AppSpacing.xxs,
+            AppSpacing.xs,
+            AppSpacing.xxs,
+          ),
+          child: Row(
+            children: [
+              Icon(Icons.description_outlined, size: 16, color: scheme.outline),
+              const SizedBox(width: AppSpacing.xs),
+              Expanded(
+                child: Text(
+                  note.path,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: textTheme.bodySmall?.copyWith(color: scheme.outline),
+                ),
+              ),
+              if (_dirty)
+                Container(
+                  width: 8,
+                  height: 8,
+                  margin: const EdgeInsets.only(right: AppSpacing.xxs),
+                  decoration: BoxDecoration(
+                    color: scheme.error,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+              TextButton.icon(
+                onPressed: _busy
+                    ? null
+                    : () => unawaited(_runRepair(dryRun: true)),
+                icon: const Icon(Icons.link_off, size: 16),
+                label: const Text('红链'),
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.xs,
+                  ),
+                  minimumSize: Size.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+              ),
+              const SizedBox(width: AppSpacing.xxs),
+              TextButton.icon(
+                onPressed: _busy ? null : () => unawaited(_runAi()),
+                icon: const Icon(Icons.auto_fix_high_outlined, size: 16),
+                label: const Text('AI'),
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.xs,
+                  ),
+                  minimumSize: Size.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+              ),
+            ],
+          ),
+        ),
+        Divider(height: 1, color: scheme.outlineVariant.withValues(alpha: 0.5)),
+        Expanded(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
+            child: TextField(
+              controller: _draft,
+              maxLines: null,
+              expands: true,
+              textAlignVertical: TextAlignVertical.top,
+              style: textTheme.bodyMedium?.copyWith(height: 1.55),
+              decoration: const InputDecoration(
+                border: InputBorder.none,
+                hintText: '开始写 Markdown…',
+                contentPadding: EdgeInsets.symmetric(vertical: AppSpacing.md),
+              ),
+            ),
+          ),
+        ),
+        Container(
+          width: double.infinity,
+          color: scheme.surfaceContainerLow,
+          child: SafeArea(
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppSpacing.md,
+                vertical: AppSpacing.xs,
+              ),
+              child: Row(
+                children: [
+                  Text(
+                    '${_draft.text.length} 字',
+                    style: textTheme.labelSmall?.copyWith(
+                      color: scheme.outline,
+                    ),
+                  ),
+                  const SizedBox(width: AppSpacing.sm),
+                  Expanded(
+                    child: Text(
+                      _aiCommand.trim().isEmpty
+                          ? 'AI 命令未配置（点 AI 按钮配置）'
+                          : 'AI：$_aiCommand',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: textTheme.labelSmall?.copyWith(
+                        color: scheme.outline,
+                      ),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: _busy ? null : () => unawaited(_askAiCommand()),
+                    style: TextButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.xs,
+                      ),
+                      minimumSize: Size.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    child: const Text('配置 AI'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  // ───────────────────────────── 弹层 ─────────────────────────────
+
+  Future<void> _showAssetSheet(NxKnEntry entry, Uint8List bytes) {
+    final isImage = const {
+      'png',
+      'jpg',
+      'jpeg',
+      'gif',
+      'webp',
+      'bmp',
+      'ico',
+    }.contains(entry.ext.toLowerCase());
+    return showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (ctx) {
+        final scheme = Theme.of(ctx).colorScheme;
+        final textTheme = Theme.of(ctx).textTheme;
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(
+              AppSpacing.lg,
+              0,
+              AppSpacing.lg,
+              AppSpacing.lg,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  entry.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: textTheme.titleMedium,
+                ),
+                const SizedBox(height: AppSpacing.xxs),
+                Text(
+                  '${entry.path} · ${bytes.length} B',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: textTheme.bodySmall?.copyWith(color: scheme.outline),
+                ),
+                const SizedBox(height: AppSpacing.md),
+                if (isImage)
+                  ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxHeight: MediaQuery.sizeOf(ctx).height * 0.6,
+                    ),
+                    child: ClipRRect(
+                      borderRadius: AppBorderRadius.allLg,
+                      child: Image.memory(
+                        bytes,
+                        fit: BoxFit.contain,
+                        errorBuilder: (context, error, stack) => Container(
+                          height: 160,
+                          color: scheme.surfaceContainerLow,
+                          child: Icon(
+                            Icons.broken_image_outlined,
+                            color: scheme.outline,
+                          ),
+                        ),
+                      ),
+                    ),
+                  )
+                else
+                  Container(
+                    padding: const EdgeInsets.all(AppSpacing.md),
+                    decoration: BoxDecoration(
+                      color: scheme.surfaceContainerLow,
+                      borderRadius: AppBorderRadius.allLg,
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(Icons.attach_file, color: scheme.outline),
+                        const SizedBox(width: AppSpacing.sm),
+                        Expanded(
+                          child: Text(
+                            '非图片附件：已取回 ${bytes.length} 字节（${entry.ext.isEmpty ? '未知类型' : entry.ext}）',
+                            style: textTheme.bodySmall,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _showRepairSheet(NxKnRepair res) {
+    return showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (ctx) {
+        final scheme = Theme.of(ctx).colorScheme;
+        final textTheme = Theme.of(ctx).textTheme;
+        final rows = res.targets;
+        final skipped = res.skipped;
+        return SafeArea(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.sizeOf(ctx).height * 0.75,
+            ),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(
+                AppSpacing.lg,
+                0,
+                AppSpacing.lg,
+                AppSpacing.lg,
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    res.dryRun ? '红链扫描（预演）' : '红链修复完成',
+                    style: textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: AppSpacing.xxs),
+                  Text(
+                    '未解析 ${res.count} 条 · '
+                    '${res.dryRun ? '计划创建' : '已创建'} ${rows.length} 篇 · '
+                    '跳过 ${skipped.length} 条',
+                    style: textTheme.bodySmall?.copyWith(color: scheme.outline),
+                  ),
+                  if (res.note.isNotEmpty) ...[
+                    const SizedBox(height: AppSpacing.xs),
+                    Text(
+                      res.note,
+                      style: textTheme.bodySmall?.copyWith(
+                        color: scheme.outline,
+                      ),
+                    ),
+                  ],
+                  if (rows.isEmpty && skipped.isEmpty) ...[
+                    const SizedBox(height: AppSpacing.lg),
+                    Center(
+                      child: Text(
+                        '没有未解析的 [[红链]]',
+                        style: textTheme.bodySmall?.copyWith(
+                          color: scheme.outline,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: AppSpacing.lg),
+                  ] else ...[
+                    const SizedBox(height: AppSpacing.sm),
+                    Flexible(
+                      child: ListView(
+                        shrinkWrap: true,
+                        children: [
+                          for (final t in rows)
+                            _repairRow(ctx, t, applied: !res.dryRun),
+                          for (final t in skipped)
+                            _repairRow(ctx, t, applied: false, skipped: true),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: AppSpacing.sm),
+                  ],
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton(
+                          onPressed: () => Navigator.pop(ctx),
+                          child: const Text('关闭'),
+                        ),
+                      ),
+                      if (res.dryRun && rows.isNotEmpty) ...[
+                        const SizedBox(width: AppSpacing.sm),
+                        Expanded(
+                          child: FilledButton(
+                            onPressed: () {
+                              Navigator.pop(ctx);
+                              unawaited(_runRepair(dryRun: false));
+                            },
+                            child: Text('创建 ${rows.length} 篇'),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _repairRow(
+    BuildContext ctx,
+    NxKnRepairTarget t, {
+    required bool applied,
+    bool skipped = false,
+  }) {
+    final scheme = Theme.of(ctx).colorScheme;
+    final textTheme = Theme.of(ctx).textTheme;
+    final icon = skipped
+        ? Icons.remove_circle_outline
+        : applied
+        ? Icons.check_circle_outline
+        : Icons.add_circle_outline;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(
+            icon,
+            size: 18,
+            color: skipped ? scheme.outline : scheme.primary,
+          ),
+          const SizedBox(width: AppSpacing.xs),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('[[${t.link}]]', style: textTheme.bodyMedium),
+                Text(
+                  '${t.source} → ${t.target}'
+                  '${skipped && t.reason != null ? '（${t.reason}）' : ''}',
+                  style: textTheme.bodySmall?.copyWith(color: scheme.outline),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _showAiSheet(NxKnAi res) {
+    return showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (ctx) {
+        final scheme = Theme.of(ctx).colorScheme;
+        final textTheme = Theme.of(ctx).textTheme;
+        final out = [
+          res.stdout.trim(),
+          res.stderr.trim(),
+        ].where((s) => s.isNotEmpty).join('\n\n');
+        return SafeArea(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.sizeOf(ctx).height * 0.8,
+            ),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(
+                AppSpacing.lg,
+                0,
+                AppSpacing.lg,
+                AppSpacing.lg,
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Icon(
+                        res.ok
+                            ? Icons.check_circle_outline
+                            : Icons.error_outline,
+                        size: 20,
+                        color: res.ok ? scheme.primary : scheme.error,
+                      ),
+                      const SizedBox(width: AppSpacing.xs),
+                      Expanded(
+                        child: Text(
+                          res.ok ? 'AI 命令执行成功' : 'AI 命令执行失败',
+                          style: textTheme.titleMedium?.copyWith(
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: AppSpacing.xxs),
+                  Text(
+                    '退出码 ${res.exitCode} · 耗时 ${(res.elapsedMs / 1000).toStringAsFixed(1)}s',
+                    style: textTheme.bodySmall?.copyWith(color: scheme.outline),
+                  ),
+                  if (res.command.isNotEmpty) ...[
+                    const SizedBox(height: AppSpacing.xxs),
+                    Text(
+                      res.command,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: textTheme.labelSmall?.copyWith(
+                        color: scheme.outline,
+                      ),
+                    ),
+                  ],
+                  if (res.error != null && res.error!.isNotEmpty) ...[
+                    const SizedBox(height: AppSpacing.xs),
+                    Text(
+                      res.error!,
+                      style: textTheme.bodySmall?.copyWith(color: scheme.error),
+                    ),
+                  ],
+                  const SizedBox(height: AppSpacing.sm),
+                  Flexible(
+                    child: Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(AppSpacing.md),
+                      decoration: BoxDecoration(
+                        color: scheme.surfaceContainerLow,
+                        borderRadius: AppBorderRadius.allLg,
+                      ),
+                      child: SingleChildScrollView(
+                        child: SelectableText(
+                          out.isEmpty ? '（没有输出）' : out,
+                          style: textTheme.bodySmall?.copyWith(
+                            fontFamily: 'monospace',
+                            height: 1.45,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: AppSpacing.sm),
+                  FilledButton(
+                    onPressed: () => Navigator.pop(ctx),
+                    child: const Text('好'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Future<String?> _askText({
+    required String title,
+    String initial = '',
+    String hint = '',
+    String confirmLabel = '确定',
+    int maxLines = 1,
+  }) {
+    return showDialog<String>(
+      context: context,
+      builder: (ctx) => _TextPromptDialog(
+        title: title,
+        initial: initial,
+        hint: hint,
+        confirmLabel: confirmLabel,
+        maxLines: maxLines,
+      ),
+    );
+  }
+
+  Future<bool> _confirmOverwrite(String to) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('目标已存在'),
+        content: Text('「$to」已经存在，覆盖后无法恢复。要覆盖吗？'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('覆盖'),
+          ),
+        ],
+      ),
+    );
+    return ok ?? false;
+  }
+
+  Future<bool> _confirmDiscard() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('有未保存的修改'),
+        content: const Text('当前笔记还没保存，继续会丢弃这些修改。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('继续编辑'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('丢弃修改'),
+          ),
+        ],
+      ),
+    );
+    return ok ?? false;
+  }
+
+  // ───────────────────────────── 小工具 ─────────────────────────────
+
+  void _toast(String msg) {
+    if (!mounted) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    messenger?.hideCurrentSnackBar();
+    messenger?.showSnackBar(
+      SnackBar(
+        content: Text(msg),
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 3),
+      ),
+    );
+  }
+
+  static String _describe(Object e) => e is MnWsException ? e.message : '$e';
+
+  static String _join(String dir, String name) =>
+      dir.isEmpty ? name : '$dir/$name';
+
+  static String _parentOf(String path) {
+    final i = path.lastIndexOf('/');
+    return i < 0 ? '' : path.substring(0, i);
+  }
+
+  static String _baseName(String path) {
+    final i = path.lastIndexOf('/');
+    return i < 0 ? path : path.substring(i + 1);
+  }
+
+  static String _titleOf(String fileName) {
+    final base = _baseName(fileName);
+    return base.toLowerCase().endsWith('.md')
+        ? base.substring(0, base.length - 3)
+        : base;
+  }
+}
+
+/// 单行 / 多行文本输入弹窗（自己持有 controller，随弹窗路由一起释放）。
+class _TextPromptDialog extends StatefulWidget {
+  final String title;
+  final String initial;
+  final String hint;
+  final String confirmLabel;
+  final int maxLines;
+
+  const _TextPromptDialog({
+    required this.title,
+    required this.initial,
+    required this.hint,
+    required this.confirmLabel,
+    required this.maxLines,
+  });
+
+  @override
+  State<_TextPromptDialog> createState() => _TextPromptDialogState();
+}
+
+class _TextPromptDialogState extends State<_TextPromptDialog> {
+  late final TextEditingController _c = TextEditingController(
+    text: widget.initial,
+  );
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  void _submit() => Navigator.of(context).pop(_c.text);
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.title),
+      content: SizedBox(
+        width: 420,
+        child: TextField(
+          controller: _c,
+          autofocus: true,
+          minLines: 1,
+          maxLines: widget.maxLines,
+          onSubmitted: (_) => _submit(),
+          decoration: InputDecoration(hintText: widget.hint),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('取消'),
+        ),
+        FilledButton(onPressed: _submit, child: Text(widget.confirmLabel)),
+      ],
+    );
+  }
+}

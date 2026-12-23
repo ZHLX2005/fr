@@ -194,6 +194,11 @@ dependencies:
   nx_kv_lab: ^1.76.11
   nx_kv_client: ^1.76.11
 
+  # nx-kn 笔记文件系统客户端（红链修复 / AI 触发）：契约由 nx-kn 的 pnpm gen:dart 生成，
+  # 以路径依赖方式随 fr 仓库 vendored 在 packages/nx_kn_client/，不走 pub.dev。
+  nx_kn_client:
+    path: packages/nx_kn_client
+
 dev_dependencies:
   flutter_test:
     sdk: flutter
