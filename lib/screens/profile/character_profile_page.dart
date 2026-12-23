@@ -28,7 +28,7 @@ const Key kDouziWardrobeKey = Key('douzi-wardrobe');
 ///
 /// #117 加衣柜入口：左侧功能按钮区（#107 布局预留位）挂小玻璃钮，
 /// 点击循环写 VM number `outfit`（Douzi Wardrobe，rive 侧 Outfit 状态机
-/// 层驱动换装 + pop 星光特效）；当前 runtime riv 无 outfit 属性时停用，
+/// 层驱动换装 + Q 弹挤压拉伸 + pop 星光特效）；当前 runtime riv 无 outfit 属性时停用，
 /// 见 [DouziWardrobe]。
 class CharacterProfilePage extends StatefulWidget {
   const CharacterProfilePage({super.key, this.onViewModel});

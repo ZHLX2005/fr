@@ -1,6 +1,6 @@
-// 小豆子衣柜（#117 建链 / #118 扩 10 档）验证：入口恒在、旧 riv（无
-// outfit 属性）优雅停用不报错；换带 Outfit 层的新 riv 后同一测试自动
-// 升级为循环换装断言（0..9 循环、回卷点 9→0）。
+// 小豆子衣柜（#117 建链 / #118 扩 10 档 / #120 扩 12 档+Q弹动效）验证：
+// 入口恒在、旧 riv（无 outfit 属性）优雅停用不报错；换带 Outfit 层的
+// 新 riv 后同一测试自动升级为循环换装断言（0..11 循环、回卷点 11→0）。
 // 纯 store 测试（持久化往返 / 越界归零）不依赖 rive，无 skip 闸门。
 //
 // widget 测试需要 rive_native.dll 才能解码 douzi.riv：
@@ -94,7 +94,13 @@ void main() {
       expect(outfit.value, 9, reason: '再点五次应到档位 9（贝雷+围巾）');
       await tester.tap(find.byKey(kDouziWardrobeKey));
       await tester.pump();
-      expect(outfit.value, 0, reason: '档位 9 再点应回卷到 0');
+      expect(outfit.value, 10, reason: '再点应到档位 10（圣诞套装）');
+      await tester.tap(find.byKey(kDouziWardrobeKey));
+      await tester.pump();
+      expect(outfit.value, 11, reason: '再点应到档位 11（麋鹿发箍）');
+      await tester.tap(find.byKey(kDouziWardrobeKey));
+      await tester.pump();
+      expect(outfit.value, 0, reason: '档位 11 再点应回卷到 0');
     }
   }, skip: !_hasRiveNative());
 
@@ -128,9 +134,12 @@ void main() {
     await DouziWardrobeStore.save(9);
     expect(await DouziWardrobeStore.load(), 9, reason: '档位 9（贝雷+围巾）合法');
 
+    await DouziWardrobeStore.save(11);
+    expect(await DouziWardrobeStore.load(), 11, reason: '档位 11（麋鹿发箍）合法');
+
     // save 是夹取语义：越界值落盘前夹回合法区间（不存垃圾）
-    await DouziWardrobeStore.save(10);
-    expect(await DouziWardrobeStore.load(), 9, reason: '超上限夹到 9');
+    await DouziWardrobeStore.save(12);
+    expect(await DouziWardrobeStore.load(), 11, reason: '超上限夹到 11');
     await DouziWardrobeStore.save(-1);
     expect(await DouziWardrobeStore.load(), 0, reason: '负数夹到 0');
   });

@@ -3,16 +3,18 @@ import 'dart:async';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:rive/rive.dart' as rive;
 
-/// 小豆子换装档位数（Douzi VM number `outfit` 的合法取值 0..9）。
+/// 小豆子换装档位数（Douzi VM number `outfit` 的合法取值 0..11）。
 ///
-/// 与 rive 云端头（2026-12-24 rev 51503952 起）Douzi Behavior 的 Outfit
+/// 与 rive 云端头（2026-12-24 #120r3 起）Douzi Behavior 的 Outfit
 /// 状态机层一一对应：0 原装粉裙 / 1 蓝色直筒裙 / 2 黄色蓬蓬裙 /
 /// 3 上衣+短裤 / 4 墨镜（原裙+饰品）/ 5 薄荷连帽衫 / 6 白T+牛仔背带裤 /
-/// 7 海军领裙 / 8 猫耳发箍（原裙+饰品）/ 9 冬装：红贝雷+围巾。
-/// 档位切换的 pop 星光特效全部在 riv 内。
-/// 素材由 `D:\DevProjects\my\rive-projects\douzi\assets-118\gen_outfits_118.py`
-/// 确定性生成（python 该文件即复现）。
-const int kDouziOutfitCount = 10;
+/// 7 海军领裙 / 8 猫耳发箍（原裙+饰品）/ 9 冬装：红贝雷+围巾 /
+/// 10 圣诞套装：圣诞帽+圣诞毛衣 / 11 麋鹿发箍（原裙+饰品）。
+/// 档位切换的 Q 弹挤压拉伸（outfit_pop 节点 squash & stretch）与
+/// pop 星光特效全部在 riv 内。
+/// 素材由 `D:\DevProjects\my\rive-projects\douzi\assets-120\gen_outfits_120.py`
+/// （圣诞档）与 `assets-118\gen_outfits_118.py`（既有 10 档）确定性生成。
+const int kDouziOutfitCount = 12;
 
 /// 小豆子换装档位持久化（SharedPreferences 单键）。
 class DouziWardrobeStore {
@@ -35,8 +37,8 @@ class DouziWardrobeStore {
 
 /// 小豆子换装接线器：页面持有，把「衣柜」点击写成 VM number `outfit`。
 ///
-/// rive 云端头的 Douzi Behavior 带 Outfit 状态机层（5 态全互连，
-/// `outfit` 等值比较驱动，200ms 交叉淡入 + 弹性 pop + 星光），fr 侧
+/// rive 云端头的 Douzi Behavior 带 Outfit 状态机层（12 态，`outfit`
+/// 等值比较驱动，200ms 交叉淡入 + outfit_pop 整身 Q 弹 + 星光），fr 侧
 /// 只需写 VM number，动画与特效全在 riv 内（编辑器原生物，无 Luau 参与）。
 ///
 /// 当前 fr runtime `assets/rive/douzi.riv` 仍是 12-23 去水印版（无
