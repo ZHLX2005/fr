@@ -333,7 +333,22 @@ class _NxKnNotesPageState extends ConsumerState<NxKnNotesPage> {
   Future<void> _movePath(String from, String to) async {
     setState(() => _busy = true);
     try {
-      await _api.move(_ep, from: from, to: to, vault: _vault);
+      try {
+        await _api.move(_ep, from: from, to: to, vault: _vault);
+      } on MnWsException catch (e) {
+        // 409 = 目标已存在（服务端默认拒绝覆盖）：问一句再带 overwrite 重试
+        if (e.status != 409) rethrow;
+        if (!mounted) return;
+        final ok = await _confirmOverwrite(to);
+        if (!ok) return;
+        await _api.move(
+          _ep,
+          from: from,
+          to: to,
+          overwrite: true,
+          vault: _vault,
+        );
+      }
       if (!mounted) return;
       await _reloadTreeQuiet();
       final open = _note?.file;
@@ -1501,6 +1516,27 @@ class _NxKnNotesPageState extends ConsumerState<NxKnNotesPage> {
         maxLines: maxLines,
       ),
     );
+  }
+
+  Future<bool> _confirmOverwrite(String to) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('目标已存在'),
+        content: Text('「$to」已经存在，覆盖后无法恢复。要覆盖吗？'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('覆盖'),
+          ),
+        ],
+      ),
+    );
+    return ok ?? false;
   }
 
   Future<bool> _confirmDiscard() async {
