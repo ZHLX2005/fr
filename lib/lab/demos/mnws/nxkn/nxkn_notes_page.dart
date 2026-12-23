@@ -275,10 +275,17 @@ class _NxKnNotesPageState extends ConsumerState<NxKnNotesPage> {
     setState(() => _busy = true);
     try {
       final title = _titleOf(file);
+      // 与 Web 新建笔记同一份 frontmatter 约束（creatime / tags / bklink）
+      final now = DateTime.now();
+      String two(int v) => v.toString().padLeft(2, '0');
+      final stamp =
+          '${now.year}-${two(now.month)}-${two(now.day)} '
+          '${two(now.hour)}:${two(now.minute)}:${two(now.second)}';
       final w = await _api.write(
         _ep,
         file: path,
-        content: '# $title\n\n',
+        content:
+            '---\ncreatime: $stamp\ntags: []\nbklink: []\n---\n\n# $title\n',
         vault: _vault,
       );
       if (!mounted) return;

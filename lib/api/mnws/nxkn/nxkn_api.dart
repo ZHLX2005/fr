@@ -325,9 +325,15 @@ class NxKnApi extends MnWsAppClient {
     MnWsEndpoint endpoint, {
     required String from,
     required String to,
+    bool overwrite = false,
     String? vault,
   }) async {
-    await _client(endpoint).obsidianMove(from: from, to: to, vault: vault);
+    await _client(endpoint).obsidianMove(
+      from: from,
+      to: to,
+      overwrite: overwrite ? true : null,
+      vault: vault,
+    );
   }
 
   /// 删除（默认进 .trash）。
