@@ -1,6 +1,6 @@
 // 写字页（RtInputView）顶部工具行测试：
-//   · 头部四颗功能按钮：清空 / 重放 / 历史 / 快捷键——全部对齐右边、同一行
-//     同一高度；历史不再属于快捷键托盘；
+//   · 头部四颗功能按钮从左到右固定为：快捷键 / 历史 / 清空 / 重放——全部对齐右边、
+//     同一行同一高度；历史不再属于快捷键托盘；
 //   · 点「快捷键」弹出 iOS 贴锚点菜单，只列「显示」「编排」两项，点哪项触发
 //     对应回调；直接点「历史」触发历史回调；
 //   · 头部虚拟字符不进字数统计、不挡提示：可见为空时显示提示与 0/5000，
@@ -52,7 +52,7 @@ TextEditingController _emptyController() => TextEditingController.fromValue(
 );
 
 void main() {
-  testWidgets('头部四个功能按钮：清空/重放/历史/快捷键，同一行且对齐右边', (tester) async {
+  testWidgets('头部四个功能按钮：快捷键/历史/清空/重放，同一行且对齐右边', (tester) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -62,23 +62,23 @@ void main() {
     await tester.pumpWidget(_host(controller, _Counters()));
     await tester.pumpAndSettle();
 
+    final shortcut = tester.getRect(find.text('快捷键'));
+    final history = tester.getRect(find.text('历史'));
     final clear = tester.getRect(find.text('清空'));
     final replay = tester.getRect(find.text('重放'));
-    final history = tester.getRect(find.text('历史'));
-    final shortcut = tester.getRect(find.text('快捷键'));
 
     // 四颗按钮同一行、同一高度
+    expect(shortcut.top, history.top);
+    expect(history.top, clear.top);
     expect(clear.top, replay.top);
-    expect(replay.top, history.top);
-    expect(history.top, shortcut.top);
-    // 顺序从左到右，且整体靠右（最左的清空在屏幕右半区）
+    // 顺序从左到右固定：快捷键 → 历史 → 清空 → 重放
+    expect(shortcut.left, lessThan(history.left));
+    expect(history.left, lessThan(clear.left));
     expect(clear.left, lessThan(replay.left));
-    expect(replay.left, lessThan(history.left));
-    expect(history.left, lessThan(shortcut.left));
     // 整组靠右（四颗按钮只占右侧一段，不是铺满整行）
-    expect(clear.left, greaterThan(390 * 0.25));
+    expect(shortcut.left, greaterThan(390 * 0.25));
     // 最右一颗离右边缘只差页面内边距 16 + 按钮内边距 14
-    expect(390 - shortcut.right, lessThan(40));
+    expect(390 - replay.right, lessThan(40));
     // 托盘里不再有「显示」「编排」常驻按钮
     expect(find.text('显示'), findsNothing);
     expect(find.text('编排'), findsNothing);
@@ -113,7 +113,7 @@ void main() {
     expect(find.text('编排'), findsNothing);
   });
 
-  testWidgets('清空 / 重放 / 历史 直接触发各自回调', (tester) async {
+  testWidgets('快捷键 / 历史 / 清空 / 重放 直接触发各自回调', (tester) async {
     final controller = _emptyController();
     addTearDown(controller.dispose);
     final c = _Counters();

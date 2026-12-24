@@ -1,6 +1,6 @@
 // lib/core/remotetype/ui/rt_input_view.dart
 //
-// 输入页 UI（纯展示）：顶部工具行（清空/重放/历史/快捷键，右对齐）+
+// 输入页 UI（纯展示）：顶部工具行（快捷键/历史/清空/重放，右对齐）+
 // 快捷键托盘 + 固定高度 composer 浮卡（同步轻闪 / 字数）。
 // 全页面布局：本视图自身不做底栏避让——主壳底栏是 Stack 浮层，是否预留
 // 高度由 rt_page 按「底栏在场 && 键盘收起」包 Padding（全屏/触摸板不预留）；
@@ -21,7 +21,8 @@ import 'rt_shortcut_bar.dart';
 
 /// 输入页（= 「写字」布局的固定形态）。
 ///
-/// 顶部工具行四个功能按钮（清空 / 重放 / 历史 / 快捷键），全部收右对齐：
+/// 顶部工具行四个功能按钮，从左到右固定顺序：快捷键 / 历史 / 清空 / 重放，
+/// 整体收右对齐：
 ///   · 历史从快捷键托盘搬到这里——历史不是快捷区的功能；
 ///   · 「快捷键」本身成为一颗按钮，点开 iOS 贴锚点弹出菜单，里面只列
 ///     「显示」（托盘外观）与「编排」（快捷键列表编排）两项。
@@ -94,17 +95,12 @@ class RtInputView extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            // 顶部工具行：四个功能按钮全部右对齐（清空 / 重放 / 历史 / 快捷键）。
+            // 顶部工具行：四个功能按钮全部右对齐，从左到右固定为
+            // 快捷键 / 历史 / 清空 / 重放。
             // 「快捷键」点开 iOS 贴锚点弹出菜单——只列显示与编排两项。
             Row(
               children: [
                 const Spacer(),
-                _FlatMiniBtn(label: '清空', onTap: onClear),
-                const SizedBox(width: 6),
-                _FlatMiniBtn(label: '重放', onTap: onReplay),
-                const SizedBox(width: 6),
-                _FlatMiniBtn(label: '历史', onTap: onHistory),
-                const SizedBox(width: 6),
                 Builder(
                   builder: (anchorContext) => _FlatMiniBtn(
                     label: '快捷键',
@@ -127,6 +123,12 @@ class RtInputView extends StatelessWidget {
                     ),
                   ),
                 ),
+                const SizedBox(width: 6),
+                _FlatMiniBtn(label: '历史', onTap: onHistory),
+                const SizedBox(width: 6),
+                _FlatMiniBtn(label: '清空', onTap: onClear),
+                const SizedBox(width: 6),
+                _FlatMiniBtn(label: '重放', onTap: onReplay),
               ],
             ),
             const SizedBox(height: 10),
@@ -270,7 +272,7 @@ class RtInputView extends StatelessWidget {
   }
 }
 
-/// 工具行按钮：清空 / 重放 / 历史 / 快捷键 同一颗浮卡样式，与原型 .btn 一致。
+/// 工具行按钮：快捷键 / 历史 / 清空 / 重放 同一颗浮卡样式，与原型 .btn 一致。
 class _FlatMiniBtn extends StatelessWidget {
   const _FlatMiniBtn({required this.label, required this.onTap});
 
