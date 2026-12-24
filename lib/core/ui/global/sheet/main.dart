@@ -173,7 +173,7 @@ class BaseSheetScaffold extends StatelessWidget {
   /// （不上抬、不压缩），键盘直接盖住下半部分。
   ///
   /// 默认 false，保持既有弹层行为；只有自带输入框的近全屏抽屉才该打开
-  /// （见 `IosSheet.edgeToEdge`）。打开后本件只订阅 `MediaQuery.sizeOf`，
+  /// （见 `IosSheet`）。打开后本件只订阅 `MediaQuery.sizeOf`，
   /// 键盘动画不再触发整棵子树重建——输入法唤醒时的重绘开销就落在这里。
   final bool ignoreKeyboardGeometry;
 

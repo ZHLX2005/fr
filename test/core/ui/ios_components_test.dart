@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:xiaodouzi_fr/core/theme/app_theme.dart';
 import 'package:xiaodouzi_fr/core/ui/global/ios/main.dart';
 import 'package:xiaodouzi_fr/core/ui/global/nav/main.dart';
+import 'package:xiaodouzi_fr/core/ui/global/sheet/main.dart';
 
 Widget _app(Widget home) {
   return MaterialApp(
@@ -335,6 +336,102 @@ void main() {
   });
 
   group('IosSheet', () {
+    /// 抽屉卡面本体：最外层的 DecoratedBox（圆角 / 投影 / 贴边都在这一层）。
+    DecoratedBox cardBox(WidgetTester tester) => tester.widget<DecoratedBox>(
+      find
+          .descendant(
+            of: find.byType(BaseSheetScaffold),
+            matching: find.byType(DecoratedBox),
+          )
+          .first,
+    );
+
+    testWidgets('底部连通屏幕底边：左右底三条边贴屏、只圆上角、无投影', (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      await _pumpSheetHarness(tester, confirmEnabled: true);
+      await tester.tap(find.text('打开'));
+      await tester.pumpAndSettle();
+
+      final rect = tester.getRect(find.byType(BaseSheetScaffold));
+      expect(rect.left, moreOrLessEquals(0, epsilon: 0.5));
+      expect(rect.right, moreOrLessEquals(390, epsilon: 0.5));
+      final card = tester.getRect(
+        find
+            .descendant(
+              of: find.byType(BaseSheetScaffold),
+              matching: find.byType(DecoratedBox),
+            )
+            .first,
+      );
+      expect(card.left, moreOrLessEquals(0, epsilon: 0.5), reason: '左边贴屏');
+      expect(card.right, moreOrLessEquals(390, epsilon: 0.5), reason: '右边贴屏');
+      expect(card.bottom, moreOrLessEquals(844, epsilon: 0.5), reason: '底边连通屏幕底部');
+
+      final decoration = cardBox(tester).decoration as BoxDecoration;
+      expect(
+        decoration.borderRadius,
+        BorderRadius.vertical(top: Radius.circular(28)),
+        reason: '只圆上角（底角贴底不圆）',
+      );
+      expect(
+        decoration.boxShadow == null || decoration.boxShadow!.isEmpty,
+        isTrue,
+        reason: '通栏贴底不画浮卡投影',
+      );
+    });
+
+    testWidgets('fillHeight 抽屉撑到 heightFactor 屏高，底边仍贴屏', (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      late BuildContext harnessContext;
+      await tester.pumpWidget(
+        _app(
+          Builder(
+            builder: (context) {
+              harnessContext = context;
+              return Scaffold(
+                body: Center(
+                  child: ElevatedButton(
+                    onPressed: () => showIosSheet<void>(
+                      context: harnessContext,
+                      builder: (_) => IosSheet(
+                        title: '编排',
+                        heightFactor: 0.6,
+                        onConfirm: () {},
+                        child: ListView(
+                          children: const [Text('正文')],
+                        ),
+                      ),
+                    ),
+                    child: const Text('打开'),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      );
+      await tester.tap(find.text('打开'));
+      await tester.pumpAndSettle();
+
+      final card = tester.getRect(
+        find
+            .descendant(
+              of: find.byType(BaseSheetScaffold),
+              matching: find.byType(DecoratedBox),
+            )
+            .first,
+      );
+      expect(card.height, moreOrLessEquals(844 * 0.6, epsilon: 0.5));
+      expect(card.bottom, moreOrLessEquals(844, epsilon: 0.5));
+      expect(card.top, moreOrLessEquals(844 * 0.4, epsilon: 0.5));
+    });
+
     testWidgets('头是「左 ✕ / 标题 / 右 ✓」，✓ 在头部而不在底部', (tester) async {
       final harness = await _pumpSheetHarness(tester, confirmEnabled: true);
       await tester.tap(find.text('打开'));

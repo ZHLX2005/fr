@@ -4,7 +4,8 @@
 //   · 「更多设置」展开后才是全天开关与备注；
 //   · 日期 / 时间选择器也改成同一套头，✕ 取消、✓ 确认。
 //   · 任务抽屉是通栏贴底形态（左右底三条边贴屏），且几何与键盘无关
-//     （键盘弹起时顶边与高度完全不变）；选择器仍是四周留白的浮卡。
+//     （键盘弹起时顶边与高度完全不变）；IosSheet 组件统一贴底通栏，
+//     日期 / 时间选择器同样贴底。
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -208,7 +209,7 @@ void main() {
       );
     });
 
-    testWidgets('日期选择器仍是四周留白的浮卡（通栏只作用于任务抽屉）', (tester) async {
+    testWidgets('日期选择器同样是贴底通栏（IosSheet 组件统一形态）', (tester) async {
       setPhoneView(tester);
       await tester.pumpWidget(
         _app(
@@ -232,12 +233,12 @@ void main() {
       await tester.pumpAndSettle();
 
       final rect = cardRect(tester);
-      expect(rect.left, moreOrLessEquals(10, epsilon: 0.5));
-      expect(rect.right, moreOrLessEquals(logicalWidth - 10, epsilon: 0.5));
+      expect(rect.left, moreOrLessEquals(0, epsilon: 0.5));
+      expect(rect.right, moreOrLessEquals(logicalWidth, epsilon: 0.5));
       expect(
         rect.bottom,
-        moreOrLessEquals(logicalHeight - 10, epsilon: 0.5),
-        reason: '选择器抽屉保持浮卡形态（四周 10dp）',
+        moreOrLessEquals(logicalHeight, epsilon: 0.5),
+        reason: '选择器抽屉与任务抽屉一样贴底通栏',
       );
     });
   });

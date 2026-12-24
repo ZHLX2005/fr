@@ -26,6 +26,10 @@ import 'rt_shortcut_bar.dart';
 ///   · 历史从快捷键托盘搬到这里——历史不是快捷区的功能；
 ///   · 「快捷键」本身成为一颗按钮，点开 iOS 贴锚点弹出菜单，里面只列
 ///     「显示」（托盘外观）与「编排」（快捷键列表编排）两项。
+///
+/// 会弹菜单 / 抽屉的按钮（快捷键 / 历史）先主动收掉输入框焦点：输入框
+/// 可能仍握着焦点（用户按返回键隐藏 IME 后焦点不会自动丢），菜单一关，
+/// 框架把焦点还回输入框 → 输入法被重新拉起，和刚弹出的抽屉抢屏。
 /// 回车注入方式（发送 / 换行）归 RT 设置管并持久化（见
 /// settings/rt_settings_page.dart）。
 ///
@@ -104,27 +108,37 @@ class RtInputView extends StatelessWidget {
                 Builder(
                   builder: (anchorContext) => _FlatMiniBtn(
                     label: '快捷键',
-                    onTap: () => showIosPopover(
-                      context: context,
-                      anchorContext: anchorContext,
-                      width: 200,
-                      items: [
-                        IosPopoverItem(
-                          icon: Icons.tune,
-                          label: '显示',
-                          onTap: onBarDisplay,
-                        ),
-                        IosPopoverItem(
-                          icon: Icons.edit_outlined,
-                          label: '编排',
-                          onTap: onEdit,
-                        ),
-                      ],
-                    ),
+                    onTap: () {
+                      // 先收掉输入框焦点，避免菜单关闭时 IME 被重新拉起。
+                      FocusManager.instance.primaryFocus?.unfocus();
+                      showIosPopover(
+                        context: context,
+                        anchorContext: anchorContext,
+                        width: 200,
+                        items: [
+                          IosPopoverItem(
+                            icon: Icons.tune,
+                            label: '显示',
+                            onTap: onBarDisplay,
+                          ),
+                          IosPopoverItem(
+                            icon: Icons.edit_outlined,
+                            label: '编排',
+                            onTap: onEdit,
+                          ),
+                        ],
+                      );
+                    },
                   ),
                 ),
                 const SizedBox(width: 6),
-                _FlatMiniBtn(label: '历史', onTap: onHistory),
+                _FlatMiniBtn(
+                  label: '历史',
+                  onTap: () {
+                    FocusManager.instance.primaryFocus?.unfocus();
+                    onHistory();
+                  },
+                ),
                 const SizedBox(width: 6),
                 _FlatMiniBtn(label: '清空', onTap: onClear),
                 const SizedBox(width: 6),

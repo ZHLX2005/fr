@@ -2,7 +2,8 @@
 //   · 头部四颗功能按钮从左到右固定为：快捷键 / 历史 / 清空 / 重放——全部对齐右边、
 //     同一行同一高度；历史不再属于快捷键托盘；
 //   · 点「快捷键」弹出 iOS 贴锚点菜单，只列「显示」「编排」两项，点哪项触发
-//     对应回调；直接点「历史」触发历史回调；
+//     对应回调；直接点「历史」触发历史回调；打开菜单 / 抽屉前先收掉输入框
+//     焦点，菜单关闭后不会把 IME 重新拉起；
 //   · 头部虚拟字符不进字数统计、不挡提示：可见为空时显示提示与 0/5000，
 //     有可见内容后提示消失、字数按可见文本算。
 
@@ -127,6 +128,59 @@ void main() {
     expect(c.clear, 1);
     expect(c.replay, 1);
     expect(c.history, 1);
+  });
+
+  testWidgets('点快捷键 / 历史先收键盘：菜单关闭后不把 IME 重新拉起', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final controller = _emptyController();
+    addTearDown(controller.dispose);
+    final c = _Counters();
+    await tester.pumpWidget(_host(controller, c));
+    await tester.pumpAndSettle();
+
+    // 输入框拿到焦点 → IME 拉起；再模拟用户按返回键隐藏键盘（焦点仍留在输入框）。
+    await tester.tap(find.byType(TextField));
+    await tester.pumpAndSettle();
+    expect(tester.testTextInput.isVisible, isTrue);
+    tester.testTextInput.hide();
+    await tester.pump();
+    expect(tester.testTextInput.isVisible, isFalse);
+
+    // 点「快捷键」→「显示」：菜单关闭后 IME 不应被焦点回还重新拉起。
+    await tester.tap(find.text('快捷键'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('显示'));
+    await tester.pumpAndSettle();
+    expect(c.display, 1);
+    expect(
+      tester.testTextInput.isVisible,
+      isFalse,
+      reason: '菜单关闭时焦点已从输入框收走，输入法不应重新弹出',
+    );
+
+    // 键盘仍开着时点「快捷键」→「编排」：打开菜单就先收键盘，关菜单也不回弹。
+    await tester.tap(find.byType(TextField));
+    await tester.pumpAndSettle();
+    expect(tester.testTextInput.isVisible, isTrue);
+    await tester.tap(find.text('快捷键'));
+    await tester.pumpAndSettle();
+    expect(tester.testTextInput.isVisible, isFalse, reason: '打开菜单即收键盘');
+    await tester.tap(find.text('编排'));
+    await tester.pumpAndSettle();
+    expect(c.edit, 1);
+    expect(tester.testTextInput.isVisible, isFalse);
+
+    // 直接点「历史」同样先收键盘。
+    await tester.tap(find.byType(TextField));
+    await tester.pumpAndSettle();
+    expect(tester.testTextInput.isVisible, isTrue);
+    await tester.tap(find.text('历史'));
+    await tester.pumpAndSettle();
+    expect(c.history, 1);
+    expect(tester.testTextInput.isVisible, isFalse);
   });
 
   testWidgets('虚拟字符不进字数、不挡提示', (tester) async {

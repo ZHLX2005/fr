@@ -3,10 +3,14 @@
 // 需求（任务 #34）：「把抽屉做成这种，左边叉叉、右边勾，正文都是设置，
 // 不要再把保存按钮放到抽屉的最下面」。
 //
-// 形态：近全宽的浮卡（四角圆角、四周留白），头部左「✕」关闭、中间标题、
-// 右「✓」确认；确认动作只在头部，正文不再放保存按钮。正文由调用方给
-// （一般是一组 IosSettingsCard）。几何（浮卡 / 键盘避让 / 占屏封顶）复用
-// BaseSheetScaffold，不另起一套壳。
+// 形态：通栏贴底抽屉（左右底三条边贴屏幕边、只圆上角、无投影、无四周
+// 留白），头部左「✕」关闭、中间标题、右「✓」确认；确认动作只在头部，
+// 正文不再放保存按钮。正文由调用方给（一般是一组 IosSettingsCard）。
+// 几何（贴底 / 键盘解耦 / 占屏封顶）复用 BaseSheetScaffold，不另起一套壳。
+//
+// 键盘几何：与键盘解耦（`ignoreKeyboardGeometry: true`）——键盘弹起时抽屉
+// 顶边与头部不动，键盘直接盖住下半部分；需要「滚到可见」的输入框由正文
+// 自己让出键盘高度（见 calendar_task_sheet.dart 的 _KeyboardRevealViewport）。
 
 import 'package:flutter/material.dart';
 
@@ -34,15 +38,12 @@ Future<T?> showIosSheet<T>({
   );
 }
 
-/// iOS 抽屉骨架：头部（✕ / 标题 / ✓）+ 正文。
+/// iOS 抽屉骨架：头部（✕ / 标题 / ✓）+ 正文。通栏贴屏幕底边（左右底三条边
+/// 贴屏、只圆上角、无投影、无 10dp 留白），几何与键盘解耦。
 ///
 /// [fillHeight] 为 true 时抽屉撑到 [heightFactor] 占屏高（正文自带滚动）；
 /// 为 false 时高度随正文内容自适应、封顶同为 [heightFactor]（选择器这类
 /// 短面板用）。
-///
-/// [edgeToEdge] 为 true 时换成通栏形态：左右贴屏幕边、贴底、只圆上角、
-/// 无投影、无 10dp 留白，且几何与键盘解耦（键盘弹起时顶边与头部不动，
-/// 只由正文自己把输入框滚到可见）。带输入框的近全屏抽屉用它。
 class IosSheet extends StatelessWidget {
   const IosSheet({
     super.key,
@@ -52,7 +53,6 @@ class IosSheet extends StatelessWidget {
     this.onConfirm,
     this.fillHeight = true,
     this.heightFactor = 0.92,
-    this.edgeToEdge = false,
     this.closeTooltip = '关闭',
     this.confirmTooltip = '保存',
   });
@@ -71,8 +71,6 @@ class IosSheet extends StatelessWidget {
   final bool fillHeight;
   final double heightFactor;
 
-  /// 通栏形态：贴边贴底、只圆上角、忽略键盘几何（见 [BaseSheetScaffold]）。
-  final bool edgeToEdge;
   final String closeTooltip;
   final String confirmTooltip;
 
@@ -86,59 +84,38 @@ class IosSheet extends StatelessWidget {
       confirmTooltip: confirmTooltip,
     );
 
-    if (edgeToEdge) {
-      // 通栏 + 键盘几何解耦：高度按占屏比定死，键盘不压缩、不上抬。
-      return BaseSheetScaffold(
-        style: BaseSheetStyle.fullWidth,
-        showHandle: false,
-        heightFactor: heightFactor,
-        // 通栏形态的默认构造函数仍是浮卡参数，这里把左右 / 底部留白清零：
-        // 抽屉贴屏幕底边与左右边，是一张连续的面。
-        horizontalInset: 0,
-        bottomInset: 0,
-        ignoreKeyboardGeometry: true,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            header,
-            Expanded(child: child),
-          ],
-        ),
-      );
-    }
-
-    if (fillHeight) {
-      return BaseSheetScaffold(
-        style: BaseSheetStyle.floating,
-        showHandle: false,
-        heightFactor: heightFactor,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            header,
-            Expanded(child: child),
-          ],
-        ),
-      );
-    }
-
     return BaseSheetScaffold(
-      style: BaseSheetStyle.floating,
+      style: BaseSheetStyle.fullWidth,
       showHandle: false,
-      shrinkToContent: true,
-      child: ConstrainedBox(
-        constraints: BoxConstraints(
-          maxHeight: MediaQuery.sizeOf(context).height * heightFactor,
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            header,
-            Flexible(child: child),
-          ],
-        ),
-      ),
+      // 通栏贴底：左右 / 底部留白清零，只圆上角、无投影。
+      horizontalInset: 0,
+      bottomInset: 0,
+      radius: 28,
+      // 键盘几何解耦：键盘不压缩、不上抬，抽屉底边始终贴屏。
+      ignoreKeyboardGeometry: true,
+      heightFactor: heightFactor,
+      shrinkToContent: !fillHeight,
+      child: fillHeight
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                header,
+                Expanded(child: child),
+              ],
+            )
+          : ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.sizeOf(context).height * heightFactor,
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  header,
+                  Flexible(child: child),
+                ],
+              ),
+            ),
     );
   }
 }
