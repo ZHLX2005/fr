@@ -12,6 +12,8 @@ const _kHistoryKey = 'rt_input_history_v1';
 const _kBarDisplayKey = 'rt_bar_display_v1';
 const _kEnterModeKey = 'rt_enter_mode_v1';
 const _kAutoPasteKey = 'rt_auto_paste_v1';
+const _kClearLocalOnlyKey = 'rt_clear_local_only_v1';
+const _kReplayClearPcKey = 'rt_replay_clear_pc_v1';
 const _kTouchpadSensitivityKey = 'rt_touchpad_sensitivity_v1';
 const _kCanvasLayoutKey = 'rt_canvas_layout_v1';
 const _kCanvasLayoutsKey = 'rt_canvas_layouts_v1';
@@ -578,7 +580,8 @@ class RtCanvasLayouts {
       return null;
     }
     for (final p in list) {
-      if (p.orientation == kRtCanvasOrientLandscape && p.kind != RtLayoutKind.writer) {
+      if (p.orientation == kRtCanvasOrientLandscape &&
+          p.kind != RtLayoutKind.writer) {
         return p;
       }
     }
@@ -792,13 +795,14 @@ class RtCanvasLayout {
   /// 手柄单键编排回写（整条替换该键的态，调用方带全量字段）。
   /// 写键即视为手柄区在场（vpadOn = true）——面板键行/画布幽灵点开等
   /// 入口不必各自记得开区块。
-  RtCanvasLayout withVpadKey(String key, RtVpadKeyState state) => RtCanvasLayout(
-    modules: modules,
-    buttons: buttons,
-    vpad: Map.of(vpad)..[key] = state,
-    vpadOn: true,
-    hideShortcuts: hideShortcuts,
-  );
+  RtCanvasLayout withVpadKey(String key, RtVpadKeyState state) =>
+      RtCanvasLayout(
+        modules: modules,
+        buttons: buttons,
+        vpad: Map.of(vpad)..[key] = state,
+        vpadOn: true,
+        hideShortcuts: hideShortcuts,
+      );
 
   /// 手柄键区区块开关回写（只翻开关，不动键级 v——重开区块恢复各键原显隐）。
   RtCanvasLayout withVpadOn(bool on) => RtCanvasLayout(
@@ -868,12 +872,7 @@ class RtCanvasLayout {
       final key = e.key.substring('vpad:'.length);
       if (!rtVpadKeyOrder.contains(key)) continue;
       final pos = e.value;
-      vpad[key] = RtVpadKeyState(
-        v: pos.v,
-        x: pos.x,
-        y: pos.y,
-        s: pos.s,
-      );
+      vpad[key] = RtVpadKeyState(v: pos.v, x: pos.x, y: pos.y, s: pos.s);
       staleButtons.add(e.key);
       vpadOn = true;
     }
@@ -1005,7 +1004,10 @@ class RtPrefs {
 
   static Future<void> saveEnterMode(String mode) async {
     final p = await SharedPreferences.getInstance();
-    await p.setString(_kEnterModeKey, mode == 'shift_enter' ? 'shift_enter' : 'enter');
+    await p.setString(
+      _kEnterModeKey,
+      mode == 'shift_enter' ? 'shift_enter' : 'enter',
+    );
   }
 
   /// 文件模块发送成功后是否**自动 Ctrl+V**（v1.5.0+）。
@@ -1021,6 +1023,35 @@ class RtPrefs {
   static Future<void> saveAutoPaste(bool value) async {
     final p = await SharedPreferences.getInstance();
     await p.setBool(_kAutoPasteKey, value);
+  }
+
+  /// 「清空」是否只影响本地输入框（默认 true）。
+  ///
+  /// true：清空只清手机端输入，不发空快照——不碰电脑端已经输入的内容
+  /// （常见于清掉没送达 / 残留的本地文字）。
+  /// false：清空时同步把电脑端 mirror 里相同长度内容一并回删。
+  static Future<bool> loadClearLocalOnly() async {
+    final p = await SharedPreferences.getInstance();
+    return p.getBool(_kClearLocalOnlyKey) ?? true;
+  }
+
+  static Future<void> saveClearLocalOnly(bool value) async {
+    final p = await SharedPreferences.getInstance();
+    await p.setBool(_kClearLocalOnlyKey, value);
+  }
+
+  /// 「重放」前是否先清空电脑端相同长度字符串（默认 false）。
+  ///
+  /// false（默认）：只把当前全文作为一次新输入重放，不先发空快照。
+  /// true：先发空快照把电脑端 mirror 清零（回删相同长度），再重发全文。
+  static Future<bool> loadReplayClearPc() async {
+    final p = await SharedPreferences.getInstance();
+    return p.getBool(_kReplayClearPcKey) ?? false;
+  }
+
+  static Future<void> saveReplayClearPc(bool value) async {
+    final p = await SharedPreferences.getInstance();
+    await p.setBool(_kReplayClearPcKey, value);
   }
 
   static Future<List<String>> loadHistory() async {
@@ -1142,7 +1173,9 @@ class RtPrefs {
     final p = await SharedPreferences.getInstance();
     final v = p.getDouble(_kBleMouseSensitivityKey);
     if (v == null) return kRtBleMouseSensitivityDefault;
-    return v.clamp(kRtBleMouseSensitivityMin, kRtBleMouseSensitivityMax).toDouble();
+    return v
+        .clamp(kRtBleMouseSensitivityMin, kRtBleMouseSensitivityMax)
+        .toDouble();
   }
 
   static Future<void> saveBleMouseSensitivity(double value) async {

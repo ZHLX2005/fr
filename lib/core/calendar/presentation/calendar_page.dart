@@ -1304,7 +1304,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
 
   /// 顶栏「⋯」的日历设置：上滑弹窗，整张面板由全局件装配
   /// （IosSheet 抽屉 + IosSettingsCard 分组卡 + IosSettingsRow 行 + IosSwitch
-  /// 开关），头部 ✕ / ✓ 圆钮不带投影（[IosSheet.buttonShadow] = false）。
+  /// 开关）。
   ///
   /// 旧版这里是贴锚点的悬浮卡片菜单（showIosPopover）；第 3 轮反馈
   /// 「设置上滑弹窗面板没有使用全局的组件，而且按钮不要阴影」。
@@ -1331,7 +1331,6 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
           return IosSheet(
             title: '日历设置',
             fillHeight: false,
-            buttonShadow: false,
             confirmTooltip: '完成',
             onConfirm: () => Navigator.of(sheetContext).pop(),
             child: Padding(

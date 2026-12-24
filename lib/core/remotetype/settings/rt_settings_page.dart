@@ -69,6 +69,8 @@ class _RtSettingsPageState extends State<RtSettingsPage> {
   );
   String _enterMode = 'enter';
   bool _autoPaste = false;
+  bool _clearLocalOnly = true;
+  bool _replayClearPc = false;
   double _sensitivity = kRtPadSensitivityDefault;
 
   @override
@@ -103,12 +105,16 @@ class _RtSettingsPageState extends State<RtSettingsPage> {
     }
     final enterMode = await RtPrefs.loadEnterMode();
     final autoPaste = await RtPrefs.loadAutoPaste();
+    final clearLocalOnly = await RtPrefs.loadClearLocalOnly();
+    final replayClearPc = await RtPrefs.loadReplayClearPc();
     final sensitivity = await RtPrefs.loadTouchpadSensitivity();
     if (!mounted) return;
     setState(() {
       _layouts = layouts;
       _enterMode = enterMode;
       _autoPaste = autoPaste;
+      _clearLocalOnly = clearLocalOnly;
+      _replayClearPc = replayClearPc;
       _sensitivity = sensitivity;
     });
   }
@@ -148,6 +154,18 @@ class _RtSettingsPageState extends State<RtSettingsPage> {
     final next = !_autoPaste;
     setState(() => _autoPaste = next);
     await RtPrefs.saveAutoPaste(next);
+  }
+
+  Future<void> _toggleClearLocalOnly() async {
+    final next = !_clearLocalOnly;
+    setState(() => _clearLocalOnly = next);
+    await RtPrefs.saveClearLocalOnly(next);
+  }
+
+  Future<void> _toggleReplayClearPc() async {
+    final next = !_replayClearPc;
+    setState(() => _replayClearPc = next);
+    await RtPrefs.saveReplayClearPc(next);
   }
 
   Future<void> _openSensitivity() async {
@@ -199,7 +217,8 @@ class _RtSettingsPageState extends State<RtSettingsPage> {
               : _editOnCanvas,
           onResetBuiltin: (id) =>
               _saveLayouts(rtLayoutsResetBuiltin(_layouts, id)),
-          onRename: (id, name) => _saveLayouts(rtLayoutsRename(_layouts, id, name)),
+          onRename: (id, name) =>
+              _saveLayouts(rtLayoutsRename(_layouts, id, name)),
           onDelete: (id) => _saveLayouts(rtLayoutsDeleteCustom(_layouts, id)),
         ),
         RtNewLayoutRow(
@@ -223,10 +242,41 @@ class _RtSettingsPageState extends State<RtSettingsPage> {
               subtitle: Text(
                 _autoPaste
                     ? '开——送达剪贴板 ${(kRtAutoPasteDelay.inMilliseconds / 1000).toStringAsFixed(1)}s 后'
-                        '自动发 Ctrl+V，贴进电脑当前焦点窗口'
+                          '自动发 Ctrl+V，贴进电脑当前焦点窗口'
                     : '关——到剪贴板为止，在电脑上手动 Ctrl+V',
               ),
-              trailing: Switch(value: _autoPaste, onChanged: (_) => _toggleAutoPaste()),
+              trailing: Switch(
+                value: _autoPaste,
+                onChanged: (_) => _toggleAutoPaste(),
+              ),
+            ),
+            const SettingsCardSeparator(),
+            ListTile(
+              leading: const Icon(Icons.backspace_outlined),
+              title: const Text('清空仅影响本地输入'),
+              subtitle: Text(
+                _clearLocalOnly
+                    ? '开——清空只清手机输入框，电脑端不受影响（默认）'
+                    : '关——清空时把电脑端相同长度的内容一并清掉',
+              ),
+              trailing: Switch(
+                value: _clearLocalOnly,
+                onChanged: (_) => _toggleClearLocalOnly(),
+              ),
+            ),
+            const SettingsCardSeparator(),
+            ListTile(
+              leading: const Icon(Icons.replay),
+              title: const Text('重放前清理电脑相同长度'),
+              subtitle: Text(
+                _replayClearPc
+                    ? '开——先清掉电脑端相同长度内容，再把全文重放一遍'
+                    : '关——不先清空，只把全文作为新输入重放（默认）',
+              ),
+              trailing: Switch(
+                value: _replayClearPc,
+                onChanged: (_) => _toggleReplayClearPc(),
+              ),
             ),
           ],
         ),

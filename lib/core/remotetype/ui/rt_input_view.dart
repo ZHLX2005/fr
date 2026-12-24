@@ -1,7 +1,7 @@
 // lib/core/remotetype/ui/rt_input_view.dart
 //
-// 输入页 UI（纯展示）：顶部工具行（回车开关 + 清空/重放）+ 快捷键托盘 +
-// 固定高度 composer 浮卡（同步轻闪 / 字数）。
+// 输入页 UI（纯展示）：顶部工具行（清空/重放/历史/快捷键，右对齐）+
+// 快捷键托盘 + 固定高度 composer 浮卡（同步轻闪 / 字数）。
 // 全页面布局：本视图自身不做底栏避让——主壳底栏是 Stack 浮层，是否预留
 // 高度由 rt_page 按「底栏在场 && 键盘收起」包 Padding（全屏/触摸板不预留）；
 // composer 固定高度、不随键盘响应式伸缩——expands 输入框高度抖动会
@@ -13,15 +13,23 @@
 import 'package:flutter/material.dart';
 
 import '../../../core/theme/context/colors.dart';
+import '../../ui/global/ios/main.dart' show IosPopoverItem, showIosPopover;
 import '../data/rt_constants.dart';
+import '../data/rt_input_text.dart';
 import '../data/rt_prefs.dart';
 import 'rt_shortcut_bar.dart';
 
 /// 输入页（= 「写字」布局的固定形态）。
 ///
-/// 回车注入方式（发送 / 换行）不再摆在工具行上——它归 RT 设置管并持久化
-/// （见 settings/rt_settings_page.dart）。写字页因此是「固定死」的形态：
-/// 工具行只剩清空 / 重放两个行内小动作。
+/// 顶部工具行四个功能按钮（清空 / 重放 / 历史 / 快捷键），全部收右对齐：
+///   · 历史从快捷键托盘搬到这里——历史不是快捷区的功能；
+///   · 「快捷键」本身成为一颗按钮，点开 iOS 贴锚点弹出菜单，里面只列
+///     「显示」（托盘外观）与「编排」（快捷键列表编排）两项。
+/// 回车注入方式（发送 / 换行）归 RT 设置管并持久化（见
+/// settings/rt_settings_page.dart）。
+///
+/// 输入框头部常驻一个零宽虚拟字符（见 data/rt_input_text.dart）：可见内容
+/// 为空时按手机键盘退格可删掉它，同步管线据此向 PC 映射一次 backspace。
 class RtInputView extends StatelessWidget {
   const RtInputView({
     super.key,
@@ -71,7 +79,8 @@ class RtInputView extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.colors;
     final cs = c.scheme;
-    final charCount = controller.text.characters.length;
+    final visibleText = rtVisibleText(controller.text);
+    final charCount = visibleText.characters.length;
     // 对齐原型：composer 固定矮卡——expands 输入框随键盘伸缩时 IME 会重建
     // 合成区、往正文里搅换行（bug 根因），所以高度钉死、页面不做键盘避让。
     const double fieldHeight = 148;
@@ -85,13 +94,39 @@ class RtInputView extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            // 顶部工具行：清空 / 重放收右边（回车开关归 RT 设置，见文件头）。
+            // 顶部工具行：四个功能按钮全部右对齐（清空 / 重放 / 历史 / 快捷键）。
+            // 「快捷键」点开 iOS 贴锚点弹出菜单——只列显示与编排两项。
             Row(
               children: [
                 const Spacer(),
                 _FlatMiniBtn(label: '清空', onTap: onClear),
                 const SizedBox(width: 6),
                 _FlatMiniBtn(label: '重放', onTap: onReplay),
+                const SizedBox(width: 6),
+                _FlatMiniBtn(label: '历史', onTap: onHistory),
+                const SizedBox(width: 6),
+                Builder(
+                  builder: (anchorContext) => _FlatMiniBtn(
+                    label: '快捷键',
+                    onTap: () => showIosPopover(
+                      context: context,
+                      anchorContext: anchorContext,
+                      width: 200,
+                      items: [
+                        IosPopoverItem(
+                          icon: Icons.tune,
+                          label: '显示',
+                          onTap: onBarDisplay,
+                        ),
+                        IosPopoverItem(
+                          icon: Icons.edit_outlined,
+                          label: '编排',
+                          onTap: onEdit,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
               ],
             ),
             const SizedBox(height: 10),
@@ -101,9 +136,6 @@ class RtInputView extends StatelessWidget {
               connected: connected,
               firingId: firingId,
               onFire: onFire,
-              onEdit: onEdit,
-              onHistory: onHistory,
-              onDisplay: onBarDisplay,
             ),
             const SizedBox(height: 12),
             AnimatedScale(
@@ -122,46 +154,68 @@ class RtInputView extends StatelessWidget {
                   child: Column(
                     children: [
                       Expanded(
-                        child: TextField(
-                          controller: controller,
-                          onChanged: (_) => onTextChanged(),
-                          onTapOutside: (_) {
-                            if (controller.value.composing != TextRange.empty) {
-                              onComposerTapOutside();
-                            }
-                          },
-                          maxLines: null,
-                          expands: true,
-                          maxLength: kRtMaxTextLength,
-                          textAlignVertical: TextAlignVertical.top,
-                          style: TextStyle(
-                            fontSize: 17,
-                            height: 1.45,
-                            color: c.text,
-                          ),
-                          cursorColor: cs.primary,
-                          // 对齐原型 .composer textarea：无描边、透明底，焦点也不出框。
-                          decoration: InputDecoration(
-                            hintText: '打字或语音听写，内容会同步到电脑…',
-                            hintStyle: TextStyle(
-                              color: c.textMuted.withValues(alpha: 0.7),
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            TextField(
+                              controller: controller,
+                              onChanged: (_) => onTextChanged(),
+                              onTapOutside: (_) {
+                                if (controller.value.composing !=
+                                    TextRange.empty) {
+                                  onComposerTapOutside();
+                                }
+                              },
+                              maxLines: null,
+                              expands: true,
+                              // 头部虚拟字符占 1 个字符位，上限 +1；可见字数
+                              // 由下方自定义计数按 rtVisibleText 统计。
+                              maxLength: kRtMaxTextLength + 1,
+                              textAlignVertical: TextAlignVertical.top,
+                              style: TextStyle(
+                                fontSize: 17,
+                                height: 1.45,
+                                color: c.text,
+                              ),
+                              cursorColor: cs.primary,
+                              // 对齐原型 .composer textarea：无描边、透明底，
+                              // 焦点也不出框。hint 改用上面叠层——控制器常驻
+                              // 虚拟字符，hintText 永远不会显示。
+                              decoration: InputDecoration(
+                                filled: false,
+                                isDense: true,
+                                border: InputBorder.none,
+                                enabledBorder: InputBorder.none,
+                                focusedBorder: InputBorder.none,
+                                disabledBorder: InputBorder.none,
+                                errorBorder: InputBorder.none,
+                                focusedErrorBorder: InputBorder.none,
+                                contentPadding: const EdgeInsets.fromLTRB(
+                                  16,
+                                  16,
+                                  16,
+                                  6,
+                                ),
+                                counterText: '',
+                              ),
                             ),
-                            filled: false,
-                            isDense: true,
-                            border: InputBorder.none,
-                            enabledBorder: InputBorder.none,
-                            focusedBorder: InputBorder.none,
-                            disabledBorder: InputBorder.none,
-                            errorBorder: InputBorder.none,
-                            focusedErrorBorder: InputBorder.none,
-                            contentPadding: const EdgeInsets.fromLTRB(
-                              16,
-                              16,
-                              16,
-                              6,
-                            ),
-                            counterText: '',
-                          ),
+                            if (visibleText.isEmpty)
+                              Positioned(
+                                left: 16,
+                                top: 16,
+                                right: 16,
+                                child: IgnorePointer(
+                                  child: Text(
+                                    '打字或语音听写，内容会同步到电脑…',
+                                    style: TextStyle(
+                                      fontSize: 17,
+                                      height: 1.45,
+                                      color: c.textMuted.withValues(alpha: 0.7),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
                         ),
                       ),
                       Padding(
@@ -216,8 +270,9 @@ class RtInputView extends StatelessWidget {
   }
 }
 
-/// 清空 / 重放这类行内小动作按钮：浮卡样式，与原型 .btn 一致。
-class _FlatMiniBtn extends StatelessWidget {  const _FlatMiniBtn({required this.label, required this.onTap});
+/// 工具行按钮：清空 / 重放 / 历史 / 快捷键 同一颗浮卡样式，与原型 .btn 一致。
+class _FlatMiniBtn extends StatelessWidget {
+  const _FlatMiniBtn({required this.label, required this.onTap});
 
   final String label;
   final VoidCallback onTap;

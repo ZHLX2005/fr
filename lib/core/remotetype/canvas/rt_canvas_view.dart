@@ -44,6 +44,7 @@ import 'rt_canvas_modules.dart'
 import 'rt_canvas_stick.dart' show RtCanvasStick;
 import 'rt_canvas_vpad.dart'
     show RtCanvasVpad, rtVpadKeyGroups, rtVpadKeyLabel;
+import '../data/rt_input_text.dart' show rtVisibleText;
 import '../data/rt_prefs.dart'
     show
         RtCanvasAnchor,
@@ -95,6 +96,7 @@ class RtCanvasView extends StatefulWidget {
     required this.sensitivity,
     required this.onSensitivityChanged,
     required this.textController,
+    this.onClearInput,
     required this.shortcuts,
     required this.firingId,
     required this.activeLayout,
@@ -119,6 +121,10 @@ class RtCanvasView extends StatefulWidget {
   final ValueChanged<double> onSensitivityChanged;
 
   final TextEditingController textController;
+
+  /// 输入模块右侧清空键：页面层接管（遵循「清空仅影响本地输入」偏好并
+  /// 保住头部虚拟字符）。缺省退回直接 clear（仅测试等无页面装配场景）。
+  final VoidCallback? onClearInput;
   final List<RtShortcutItem> shortcuts;
   final String? firingId;
 
@@ -1529,15 +1535,35 @@ class _RtCanvasViewState extends State<RtCanvasView>
           child: Row(
             children: [
               Expanded(
-                child: TextField(
-                  controller: widget.textController,
-                  focusNode: _inputFocus,
-                  style: const TextStyle(fontSize: 14),
-                  decoration: const InputDecoration(
-                    hintText: '输入同步到电脑…',
-                    border: InputBorder.none,
-                    isDense: true,
-                    contentPadding: EdgeInsets.symmetric(vertical: 10),
+                // 控制器头部常驻零宽虚拟字符（见 rt_input_text），hintText
+                // 永远不会显示——改用叠层提示，可见文本为空时出现。跟控制器
+                // 走 ValueListenableBuilder，输入时提示即时消失。
+                child: ValueListenableBuilder<TextEditingValue>(
+                  valueListenable: widget.textController,
+                  builder: (context, value, _) => Stack(
+                    alignment: Alignment.centerLeft,
+                    children: [
+                      TextField(
+                        controller: widget.textController,
+                        focusNode: _inputFocus,
+                        style: const TextStyle(fontSize: 14),
+                        decoration: const InputDecoration(
+                          border: InputBorder.none,
+                          isDense: true,
+                          contentPadding: EdgeInsets.symmetric(vertical: 10),
+                        ),
+                      ),
+                      if (rtVisibleText(value.text).isEmpty)
+                        IgnorePointer(
+                          child: Text(
+                            '输入同步到电脑…',
+                            style: TextStyle(
+                              fontSize: 14,
+                              color: context.colors.textMuted,
+                            ),
+                          ),
+                        ),
+                    ],
                   ),
                 ),
               ),
@@ -1545,7 +1571,12 @@ class _RtCanvasViewState extends State<RtCanvasView>
                 icon: const Icon(Icons.backspace_outlined, size: 18),
                 tooltip: '清空',
                 onPressed: () {
-                  widget.textController.clear();
+                  final clear = widget.onClearInput;
+                  if (clear != null) {
+                    clear();
+                  } else {
+                    widget.textController.clear();
+                  }
                   unawaited(HapticFeedback.selectionClick());
                 },
               ),

@@ -27,7 +27,8 @@ import '../../../core/theme/context/colors.dart';
 typedef RtKeyCallback = void Function(String keyId, {required bool isModifier});
 
 /// 可按住键（⌫/Del）的按下/松开回调。[pressed] = true 按下、false 松开。
-typedef RtKeyHoldCallback = void Function(String keyId, {required bool pressed});
+typedef RtKeyHoldCallback =
+    void Function(String keyId, {required bool pressed});
 
 /// 全键盘展示：5 行主键区 + 折叠的 Esc/F1-F12 行。
 ///
@@ -173,7 +174,9 @@ class _RtVirtualKeyboardState extends State<RtVirtualKeyboard> {
     return LayoutBuilder(
       builder: (context, constraints) {
         // 5 行主键 + 可选 Fn 行。屏宽卡在 container 内（≤420dp 即可读）。
-        final width = constraints.maxWidth;
+        // 行宽要扣掉 Container 的 8dp 左右内边距——不扣的话每行会比可用
+        // 宽度多算 16dp，RenderFlex 溢出。
+        final width = constraints.maxWidth - 16;
         return Container(
           decoration: BoxDecoration(
             color: cs.surface,
@@ -235,11 +238,8 @@ class _RtVirtualKeyboardState extends State<RtVirtualKeyboard> {
                 : () => widget.onKey(k.id, isModifier: _mods.contains(k.id)),
             onHoldChanged:
                 (widget.onKeyHold != null && _holdableKeys.contains(k.id))
-                    ? (pressed) => widget.onKeyHold!(
-                        k.id,
-                        pressed: pressed,
-                      )
-                    : null,
+                ? (pressed) => widget.onKeyHold!(k.id, pressed: pressed)
+                : null,
           ),
         ),
       );

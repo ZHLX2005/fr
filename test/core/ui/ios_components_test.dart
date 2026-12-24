@@ -128,7 +128,7 @@ void main() {
       return container.decoration! as BoxDecoration;
     }
 
-    testWidgets('材质：竖向渐变（顶亮底暗）+ 外投影 + 顶部发丝高光；不用毛玻璃', (tester) async {
+    testWidgets('扁平线条感：浅细线描边，无渐变 / 无投影 / 无高光画笔', (tester) async {
       await tester.pumpWidget(
         _app(
           Scaffold(
@@ -146,31 +146,30 @@ void main() {
         ),
       );
 
+      final cs = AppTheme.getThemeData(AppThemeMode.zen).colorScheme;
       for (var i = 0; i < 2; i++) {
         final decoration = decorationOf(tester, i);
-        final gradient = decoration.gradient! as LinearGradient;
-        expect(gradient.begin, Alignment.topCenter);
-        expect(gradient.end, Alignment.bottomCenter);
+        expect(decoration.gradient, isNull, reason: '不要渐变（第 $i 颗）');
         expect(
-          gradient.colors.first.computeLuminance(),
-          greaterThan(gradient.colors.last.computeLuminance()),
-          reason: '顶部应比底部亮（第 $i 颗）',
+          decoration.boxShadow == null || decoration.boxShadow!.isEmpty,
+          isTrue,
+          reason: '不要投影（第 $i 颗）',
         );
-        expect(
-          decoration.boxShadow,
-          isNotEmpty,
-          reason: '要有柔和外投影（第 $i 颗）',
-        );
-        // 强调钮纯色饼感来自「无描边 + 单色」，现在两者都不是单色。
-        expect(
-          decoration.color,
-          isNull,
-          reason: '底色改由渐变承担（第 $i 颗）',
-        );
+        expect(decoration.color, cs.surface, reason: '纯色底（第 $i 颗）');
+        final border = decoration.border! as Border;
+        expect(border.top.width, 1, reason: '1dp 浅线描边（第 $i 颗）');
+        expect(border.top.color.a, lessThan(1.0), reason: '浅线而非实黑（第 $i 颗）');
       }
 
-      // 顶部发丝高光：每颗钮一份画笔，且不引入 BackdropFilter（重绘成本）。
-      expect(find.byType(CustomPaint), findsWidgets);
+      // 不再画顶部高光弧；也不引入 BackdropFilter。
+      expect(
+        find.descendant(
+          of: find.byType(IosCircleButton),
+          matching: find.byType(CustomPaint),
+        ),
+        findsNothing,
+        reason: '扁平线条风格没有高光画笔',
+      );
       expect(
         find.descendant(
           of: find.byType(IosCircleButton),
@@ -181,13 +180,11 @@ void main() {
       );
     });
 
-    testWidgets('顶部发丝高光铺满整颗钮（不是缩在图标大小的小方框里）', (tester) async {
+    testWidgets('描边圆钮：默认 44×44、iconSize 20', (tester) async {
       await tester.pumpWidget(
         _app(
           Scaffold(
             body: Center(
-              // 强调钮无描边，画布正好等于钮尺寸；中性钮有 1dp 描边，画布
-              // 是 42（描边内缩），同样远大于 20 的图标。
               child: IosCircleButton(
                 icon: Icons.check_rounded,
                 variant: IosCircleButtonVariant.accent,
@@ -198,15 +195,9 @@ void main() {
         ),
       );
 
-      final highlight = find.descendant(
-        of: find.byType(IosCircleButton),
-        matching: find.byType(CustomPaint),
-      );
-      final highlightSize = tester.getSize(highlight.first);
       expect(
-        highlightSize,
+        tester.getSize(find.byType(IosCircleButton)),
         const Size(44, 44),
-        reason: '高光画布应铺满 44×44 的圆，弧才沿圆周走',
       );
       expect(
         tester.getSize(find.byIcon(Icons.check_rounded)),
@@ -215,7 +206,7 @@ void main() {
       );
     });
 
-    testWidgets('禁用态：底色与图标一起变淡，且仍是渐变圆钮', (tester) async {
+    testWidgets('禁用态：描边与图标一起变淡（仍能区分中性 / 强调）', (tester) async {
       await tester.pumpWidget(
         _app(
           Scaffold(
@@ -242,47 +233,28 @@ void main() {
         ),
       );
 
-      Color topOf(int index) =>
-          (decorationOf(tester, index).gradient! as LinearGradient).colors.first;
+      Border borderOf(int index) =>
+          decorationOf(tester, index).border! as Border;
+      Color iconOf(int index) => tester
+          .widget<Icon>(
+            find.descendant(
+              of: find.byType(IosCircleButton).at(index),
+              matching: find.byType(Icon),
+            ),
+          )
+          .color!;
 
+      // 中性 / 强调的禁用态描边都比启用态更淡。
+      expect(borderOf(1).top.color.a, lessThan(borderOf(0).top.color.a));
+      expect(borderOf(3).top.color.a, lessThan(borderOf(2).top.color.a));
+
+      // 图标也一起变淡。
+      expect(iconOf(1).a, lessThan(iconOf(0).a), reason: '中性禁用图标更淡');
+      expect(iconOf(3).a, lessThan(iconOf(2).a), reason: '强调禁用图标更淡');
+      // 强调启用态图标用主题色，中性用中性色。
       final cs = AppTheme.getThemeData(AppThemeMode.zen).colorScheme;
-      final surfaceLum = cs.surface.computeLuminance();
-
-      // 中性：启用态是 surface 掺一点 onSurface；禁用态必须更靠近 surface。
-      final neutralEnabled = topOf(0);
-      final neutralDisabled = topOf(1);
-      expect(
-        (neutralDisabled.computeLuminance() - surfaceLum).abs(),
-        lessThan((neutralEnabled.computeLuminance() - surfaceLum).abs()),
-        reason: '禁用态中性底应更贴近 surface（即更淡），而不是更深',
-      );
-
-      // 强调：实心 primary → 淡淡一层 primary 掺色。
-      final accentEnabled = topOf(2);
-      final accentDisabled = topOf(3);
-      expect(
-        (accentDisabled.computeLuminance() - surfaceLum).abs(),
-        lessThan((accentEnabled.computeLuminance() - surfaceLum).abs()),
-        reason: '禁用态强调底应从实心退回近乎 surface',
-      );
-
-      final enabledIcon = tester.widget<Icon>(
-        find.descendant(
-          of: find.byType(IosCircleButton).at(0),
-          matching: find.byType(Icon),
-        ),
-      );
-      final disabledIcon = tester.widget<Icon>(
-        find.descendant(
-          of: find.byType(IosCircleButton).at(1),
-          matching: find.byType(Icon),
-        ),
-      );
-      expect(
-        disabledIcon.color!.a,
-        lessThan(enabledIcon.color!.a),
-        reason: '禁用态图标也应一起变淡',
-      );
+      expect(iconOf(2), cs.primary);
+      expect(iconOf(0), cs.onSurface);
     });
   });
 

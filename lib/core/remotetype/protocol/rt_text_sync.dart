@@ -3,12 +3,18 @@
 // 文本同步管线：控制器监听 → composing 挂起/补发 → 250ms 防抖 → syncText。
 // 会话与端到端状态经 getter 注入，结果经回调交还页面（记账 / 落历史 / 清空 /
 // 提示），本类不持有 BuildContext、不感知 UI。
+//
+// 虚拟字符（见 data/rt_input_text.dart）：输入框头部常驻一个零宽字符，所有
+// 同步 / 历史 / 字数只用可见文本。可见内容为空时用户按手机键盘退格会删掉
+// 这个虚拟字符（控制器文本变空）——这里识别成「空框退格」，补回虚拟字符并
+// 调 onEmptyBackspace，由页面向 PC 发一次 backspace。
 
 import 'dart:async';
 
 import 'package:flutter/material.dart';
 
 import '../data/rt_constants.dart';
+import '../data/rt_input_text.dart';
 import 'rt_session.dart';
 
 /// 文本同步管线（页面持有一份，随页面销毁）。
@@ -21,8 +27,11 @@ class RtTextSync {
     required this.onSyncSent,
     required this.persistHistory,
     required this.onFlushed,
+    required this.onEmptyBackspace,
     required this.onNotify,
-  });
+  }) {
+    _lastVisible = rtVisibleText(controller.text);
+  }
 
   /// 监听对象（页面负责 addListener/removeListener）。
   final TextEditingController controller;
@@ -42,8 +51,13 @@ class RtTextSync {
   /// 发送模式收尾：正文落历史（页面负责 RtPrefs.pushHistory + setState）。
   final Future<void> Function(String body) persistHistory;
 
-  /// 一轮发送收尾：清识别基线 + 清输入框（发送模式 flush 与空卡回车共用）。
+  /// 一轮发送收尾：输入框已由管线静默重置为空（只剩头部虚拟字符），
+  /// 本回调只负责页面刷新（setState）。
   final void Function() onFlushed;
+
+  /// 空框退格：手机输入框可见内容为空时用户按了退格（删掉了头部虚拟字符）。
+  /// 页面负责向 PC 发一次 backspace；管线已经把虚拟字符补回去了。
+  final VoidCallback onEmptyBackspace;
 
   /// 需要用户看见的提示（页面负责 mounted 守卫 + SnackBar）。
   final void Function(String message) onNotify;
@@ -58,7 +72,9 @@ class RtTextSync {
   // 控制器事件状态：onChanged 只在文本变化时触发，「结束合成」（composing
   // 清空但文本不变）那帧只有 controller 监听能捕获——语音文字卡同步的根因
   bool _wasComposing = false;
-  String _lastText = '';
+  String _lastVisible = '';
+  // 管线自己写回控制器（补虚拟字符 / 重置 / 程序化填文本）时不让监听重入。
+  bool _settingValue = false;
   bool _disposed = false;
 
   /// 端到端确认到达：撤掉待发的提示（_e2eHintShown 不重置，见 rt_page _onEvent）。
@@ -84,6 +100,45 @@ class RtTextSync {
     cancelPending();
   }
 
+  void _setValue(TextEditingValue v) {
+    _settingValue = true;
+    try {
+      controller.value = v;
+    } finally {
+      _settingValue = false;
+    }
+  }
+
+  /// 静默重置为空输入（只剩头部虚拟字符）：取消待发同步，不触发空框退格。
+  /// 用于发送收尾（flush）和「清空仅本地」。
+  void resetInputSilently() {
+    _debounce?.cancel();
+    _composingTimer?.cancel();
+    final v = TextEditingValue(
+      text: kRtVirtualChar,
+      selection: const TextSelection.collapsed(offset: 1),
+    );
+    _setValue(v);
+    _lastVisible = '';
+    _wasComposing = false;
+  }
+
+  /// 程序化写入可见文本（历史回填等）：不触发空框退格，也不自动调度同步；
+  /// 需要同步时调用方自行 [scheduleSync]。
+  void setVisibleText(String visible) {
+    _debounce?.cancel();
+    _composingTimer?.cancel();
+    final v = TextEditingValue(
+      text: kRtVirtualChar + visible,
+      selection: TextSelection.collapsed(
+        offset: kRtVirtualChar.length + visible.length,
+      ),
+    );
+    _setValue(v);
+    _lastVisible = visible;
+    _wasComposing = false;
+  }
+
   /// 控制器级监听（不用 onChanged：它只在文本变化时触发，收尾帧捕获不到）。
   ///
   /// 输入法语音的完整事件序列：
@@ -91,20 +146,42 @@ class RtTextSync {
   ///   ② 结束合成：composing 清空但【文本不变】→ 只有这里能捕获 → 补发
   ///   ③ 部分输入法从不结束合成 → 静默 1.5s 且合成区已是汉字 → 直接上传
   void onControllerChanged() {
-    final v = controller.value;
+    if (_disposed || _settingValue) return;
+    var v = controller.value;
+
+    // 空框退格：上一次可见文本为空，这次虚拟字符也没了（控制器文本整个变空）
+    // —— 手机键盘在空框上按了退格。补回虚拟字符并让页面给 PC 发退格。
+    if (_lastVisible.isEmpty &&
+        v.text.isEmpty &&
+        v.composing == TextRange.empty) {
+      final restored = rtNormalizeInputValue(v);
+      _setValue(restored);
+      _lastVisible = '';
+      onEmptyBackspace();
+      return;
+    }
+
+    // 保证「头部恰好一个虚拟字符 + 可见文本」不变量（选区跟着移动）。
+    final normalized = rtNormalizeInputValue(v);
+    if (!identical(normalized, v)) {
+      _setValue(normalized);
+      v = normalized;
+    }
+    final raw = v.text;
+    final visible = rtVisibleText(raw);
     final composing = v.composing != TextRange.empty;
-    final textChanged = v.text != _lastText;
+    final visibleChanged = visible != _lastVisible;
 
     if (composing) {
       _wasComposing = true;
-      if (!textChanged) return; // 纯光标/选区移动
-      _lastText = v.text;
+      if (!visibleChanged) return; // 纯光标/选区移动
+      _lastVisible = visible;
       _composingTimer?.cancel();
       _composingTimer = Timer(const Duration(milliseconds: 1500), () {
         final vv = controller.value;
         if (_disposed || vv.composing == TextRange.empty) return;
         if (_hasCjk(vv.composing.textInside(vv.text))) {
-          _lastText = vv.text;
+          _lastVisible = rtVisibleText(vv.text);
           scheduleSync();
         }
       });
@@ -114,8 +191,8 @@ class RtTextSync {
     _composingTimer?.cancel();
     final wasComposing = _wasComposing;
     _wasComposing = false;
-    if (textChanged || wasComposing) {
-      _lastText = v.text;
+    if (visibleChanged || wasComposing) {
+      _lastVisible = visible;
       scheduleSync();
     }
   }
@@ -152,12 +229,14 @@ class RtTextSync {
     _debounce?.cancel();
     _debounce = Timer(kRtSyncDebounce, () {
       if (_disposed) return;
-      final text = controller.text;
+      // 只同步可见文本：头部虚拟字符不进协议。
+      final text = rtVisibleText(controller.text);
       // 发送模式 + 句尾 Enter =「发送」：PC 端注入 Enter 后目标框清空、
       // mirror 归零（rt-align commitApplied），手机端同步清空开始新一条，
       // 两侧对齐到空。空卡回车（只有换行）不发包，直接开新卡。
       final flushAfterSend = enterMode() == 'enter' && text.endsWith('\n');
       if (flushAfterSend && text.trim().isEmpty) {
+        resetInputSilently();
         onFlushed();
         return;
       }
@@ -172,6 +251,8 @@ class RtTextSync {
                 if (body.isNotEmpty) {
                   await persistHistory(body);
                 }
+                if (_disposed) return;
+                resetInputSilently();
                 onFlushed();
               }
             }

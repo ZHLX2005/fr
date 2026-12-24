@@ -13,14 +13,20 @@ import 'package:flutter/material.dart';
 
 import '../../../core/theme/context/colors.dart';
 import '../../ui/global/dialog/main.dart';
+import '../../ui/global/ios/main.dart' show IosSheet, showIosSheet;
 import '../../ui/global/notification/main.dart';
 import '../data/rt_constants.dart';
 import '../data/rt_prefs.dart';
 import 'rt_virtual_keyboard.dart';
 
 // ============================================================
-// 顶部托盘（chips + 历史 / 编排入口）
+// 快捷键托盘（只放 chips；标题行与入口已归顶部工具行）
 // ============================================================
+//
+// 原托盘头部「快捷键 label + 显示 / 历史 / 编排」三颗 ghost 按钮已撤：
+// 历史搬到页面顶部工具行与清空/重放对齐；「快捷键」本身在顶部工具行成为
+// 一颗按钮，点开 iOS 贴锚点弹出菜单（显示 / 编排），头部只留四个功能且
+// 全部右对齐。
 
 class RtShortcutBar extends StatelessWidget {
   const RtShortcutBar({
@@ -30,9 +36,6 @@ class RtShortcutBar extends StatelessWidget {
     required this.connected,
     required this.firingId,
     required this.onFire,
-    required this.onEdit,
-    required this.onHistory,
-    required this.onDisplay,
   });
 
   final List<RtShortcutItem> shortcuts;
@@ -42,14 +45,11 @@ class RtShortcutBar extends StatelessWidget {
   final bool connected;
   final String? firingId;
   final Future<void> Function(RtShortcutItem item) onFire;
-  final VoidCallback onEdit;
-  final VoidCallback onHistory;
-  final VoidCallback onDisplay;
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    final cs = c.scheme;
+    final cs = context.colors.scheme;
     return Container(
       padding: const EdgeInsets.fromLTRB(10, 10, 10, 12),
       decoration: BoxDecoration(
@@ -59,28 +59,9 @@ class RtShortcutBar extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            children: [
-              Text(
-                '快捷键',
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                  color: c.textMuted,
-                ),
-              ),
-              const Spacer(),
-              _GhostBtn(label: '显示', onTap: onDisplay),
-              const SizedBox(width: 6),
-              _GhostBtn(label: '历史', onTap: onHistory),
-              const SizedBox(width: 6),
-              _GhostBtn(label: '编排', onTap: onEdit),
-            ],
-          ),
-          const SizedBox(height: 8),
           if (shortcuts.isEmpty)
             Text(
-              '暂无快捷键，点「编排」添加',
+              '暂无快捷键，点右上方「快捷键」→「编排」添加',
               style: TextStyle(fontSize: 12, color: c.textMuted),
             )
           else if (display.rows == 2)
@@ -126,37 +107,6 @@ class RtShortcutBar extends StatelessWidget {
               ),
             ),
         ],
-      ),
-    );
-  }
-}
-
-class _GhostBtn extends StatelessWidget {
-  const _GhostBtn({required this.label, required this.onTap});
-
-  final String label;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final cs = context.colors.scheme;
-    return Material(
-      color: cs.primaryContainer,
-      borderRadius: BorderRadius.circular(10),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(10),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-          child: Text(
-            label,
-            style: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w700,
-              color: cs.onPrimaryContainer,
-            ),
-          ),
-        ),
       ),
     );
   }
@@ -289,14 +239,14 @@ class _ShortcutChip extends StatelessWidget {
 // 托盘显示配置 sheet
 // ============================================================
 
-/// 托盘外观配置：只显名字 / 显示按键明细；单行 / 双行。
+/// 托盘外观配置（iOS 抽屉：左上 ✕ 取消、右上 ✓ 确认）：只显名字 / 显示按键
+/// 明细；单行 / 双行。
 Future<RtBarDisplay?> showRtBarDisplaySheet({
   required BuildContext context,
   required RtBarDisplay current,
 }) {
-  return showModalBottomSheet<RtBarDisplay>(
+  return showIosSheet<RtBarDisplay>(
     context: context,
-    showDragHandle: true,
     builder: (_) => _BarDisplaySheet(current: current),
   );
 }
@@ -321,18 +271,16 @@ class _BarDisplaySheetState extends State<_BarDisplaySheet> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    return SafeArea(
+    return IosSheet(
+      title: '快捷键显示',
+      fillHeight: false,
+      heightFactor: 0.7,
+      confirmTooltip: '完成',
+      onConfirm: _pop,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
-            child: Text(
-              '快捷键显示',
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
-          ),
           SwitchListTile(
             title: const Text('只显示名字'),
             subtitle: Text(
@@ -351,10 +299,7 @@ class _BarDisplaySheetState extends State<_BarDisplaySheet> {
             value: _rows == 2,
             onChanged: (v) => setState(() => _rows = v ? 2 : 1),
           ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
-            child: FilledButton(onPressed: _pop, child: const Text('完成')),
-          ),
+          const SizedBox(height: 12),
         ],
       ),
     );
@@ -365,15 +310,14 @@ class _BarDisplaySheetState extends State<_BarDisplaySheet> {
 // 编排 sheet
 // ============================================================
 
-/// 显示名 + 序列 (chord[]) + intervalMs 的完整编辑形态。
+/// 显示名 + 序列 (chord[]) + intervalMs 的完整编辑形态（iOS 抽屉：左上 ✕
+/// 取消、右上 ✓ 保存）。
 Future<RtShortcutItem?> showRtShortcutItemEditor({
   required BuildContext context,
   required RtShortcutItem? initial,
 }) {
-  return showModalBottomSheet<RtShortcutItem>(
+  return showIosSheet<RtShortcutItem>(
     context: context,
-    isScrollControlled: true,
-    showDragHandle: true,
     builder: (_) => _ShortcutItemEditorSheet(initial: initial),
   );
 }
@@ -438,22 +382,20 @@ class _ShortcutItemEditorSheetState extends State<_ShortcutItemEditorSheet> {
       AppNotification.show(context, '默认库里的快捷键都已添加');
       return;
     }
-    final picked = await showModalBottomSheet<RtShortcutItem>(
+    final picked = await showIosSheet<RtShortcutItem>(
       context: context,
-      showDragHandle: true,
       builder: (ctx) {
         final cs = Theme.of(ctx).colorScheme;
-        return SafeArea(
+        return IosSheet(
+          title: '从默认库添加',
+          fillHeight: false,
+          heightFactor: 0.6,
+          confirmTooltip: '关闭',
+          onConfirm: () => Navigator.pop(ctx),
           child: ListView(
             shrinkWrap: true,
+            padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
             children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                child: Text(
-                  '从默认库添加',
-                  style: Theme.of(ctx).textTheme.titleMedium,
-                ),
-              ),
               for (final d in pickable)
                 ListTile(
                   title: Text(d.label),
@@ -476,8 +418,11 @@ class _ShortcutItemEditorSheetState extends State<_ShortcutItemEditorSheet> {
   void _save() {
     final label = _labelCtrl.text.trim();
     if (label.isEmpty || _chords.isEmpty) {
-      AppNotification.show(context, '显示名与至少一条快捷键都不能为空',
-          type: AppNotificationType.error);
+      AppNotification.show(
+        context,
+        '显示名与至少一条快捷键都不能为空',
+        type: AppNotificationType.error,
+      );
       return;
     }
     Navigator.pop(
@@ -495,228 +440,185 @@ class _ShortcutItemEditorSheetState extends State<_ShortcutItemEditorSheet> {
   Widget build(BuildContext context) {
     final c = context.colors;
     final cs = c.scheme;
-    final bottom = MediaQuery.viewInsetsOf(context).bottom;
-    return Padding(
-      padding: EdgeInsets.only(bottom: bottom),
-      child: SafeArea(
-        child: SizedBox(
-          height: MediaQuery.sizeOf(context).height * 0.85,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                child: Row(
-                  children: [
-                    Text(
-                      widget.initial == null ? '新增快捷键' : '编辑快捷键',
-                      style: Theme.of(context).textTheme.titleMedium,
-                    ),
-                    const Spacer(),
-                  ],
+    return IosSheet(
+      title: widget.initial == null ? '新增快捷键' : '编辑快捷键',
+      fillHeight: true,
+      heightFactor: 0.9,
+      confirmTooltip: '保存',
+      onConfirm: _canSave ? _save : null,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // —— 显示名 ——
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: TextField(
+              controller: _labelCtrl,
+              onChanged: (_) => setState(() {}),
+              decoration: InputDecoration(
+                labelText: '显示名',
+                hintText: '如：保存宏',
+                isDense: true,
+                border: const OutlineInputBorder(),
+                enabledBorder: const OutlineInputBorder(),
+                focusedBorder: OutlineInputBorder(
+                  borderSide: BorderSide(color: cs.primary, width: 1.5),
                 ),
               ),
-              // —— 显示名 ——
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                child: TextField(
-                  controller: _labelCtrl,
-                  onChanged: (_) => setState(() {}),
-                  decoration: InputDecoration(
-                    labelText: '显示名',
-                    hintText: '如：保存宏',
-                    isDense: true,
-                    border: const OutlineInputBorder(),
-                    enabledBorder: const OutlineInputBorder(),
-                    focusedBorder: OutlineInputBorder(
-                      borderSide: BorderSide(color: cs.primary, width: 1.5),
-                    ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+            child: Row(
+              children: [
+                Text(
+                  '键序列',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: c.text,
                   ),
                 ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
-                child: Row(
-                  children: [
-                    Text(
-                      '键序列',
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
-                        color: c.text,
-                      ),
-                    ),
-                    const Spacer(),
-                    Text(
-                      '长按拖动排序 · 左滑删除',
-                      style: TextStyle(fontSize: 11, color: c.textMuted),
-                    ),
-                  ],
+                const Spacer(),
+                Text(
+                  '长按拖动排序 · 左滑删除',
+                  style: TextStyle(fontSize: 11, color: c.textMuted),
                 ),
-              ),
-              Expanded(
-                child: _chords.isEmpty
-                    ? Center(
-                        child: Text(
-                          '序列为空，点下方按钮加一组',
-                          style: TextStyle(fontSize: 12, color: c.textMuted),
+              ],
+            ),
+          ),
+          Expanded(
+            child: _chords.isEmpty
+                ? Center(
+                    child: Text(
+                      '序列为空，点下方按钮加一组',
+                      style: TextStyle(fontSize: 12, color: c.textMuted),
+                    ),
+                  )
+                : ReorderableListView.builder(
+                    buildDefaultDragHandles: false,
+                    padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
+                    itemCount: _chords.length,
+                    onReorder: (oldIndex, newIndex) {
+                      setState(() {
+                        if (newIndex > oldIndex) newIndex -= 1;
+                        final item = _chords.removeAt(oldIndex);
+                        _chords.insert(newIndex, item);
+                      });
+                    },
+                    itemBuilder: (context, index) {
+                      final chord = _chords[index];
+                      return Dismissible(
+                        key: ValueKey('chord_${index}_${chord.keys.join('_')}'),
+                        direction: DismissDirection.endToStart,
+                        background: Container(
+                          alignment: Alignment.centerRight,
+                          padding: const EdgeInsets.only(right: 16),
+                          margin: const EdgeInsets.symmetric(vertical: 4),
+                          decoration: BoxDecoration(
+                            color: cs.errorContainer,
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Icon(Icons.delete_outline, color: cs.error),
                         ),
-                      )
-                    : ReorderableListView.builder(
-                        buildDefaultDragHandles: false,
-                        padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
-                        itemCount: _chords.length,
-                        onReorder: (oldIndex, newIndex) {
-                          setState(() {
-                            if (newIndex > oldIndex) newIndex -= 1;
-                            final item = _chords.removeAt(oldIndex);
-                            _chords.insert(newIndex, item);
-                          });
+                        onDismissed: (_) {
+                          setState(() => _chords.removeAt(index));
                         },
-                        itemBuilder: (context, index) {
-                          final chord = _chords[index];
-                          return Dismissible(
-                            key: ValueKey(
-                              'chord_${index}_${chord.keys.join('_')}',
-                            ),
-                            direction: DismissDirection.endToStart,
-                            background: Container(
-                              alignment: Alignment.centerRight,
-                              padding: const EdgeInsets.only(right: 16),
-                              margin: const EdgeInsets.symmetric(vertical: 4),
-                              decoration: BoxDecoration(
-                                color: cs.errorContainer,
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                              child: Icon(
-                                Icons.delete_outline,
-                                color: cs.error,
-                              ),
-                            ),
-                            onDismissed: (_) {
-                              setState(() => _chords.removeAt(index));
-                            },
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 4),
-                              child: _ChordCard(
-                                index: index,
-                                chord: chord,
-                                total: _chords.length,
-                              ),
-                            ),
-                          );
-                        },
-                      ),
-              ),
-              // —— 间隔 slider ——
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-                child: Container(
-                  decoration: BoxDecoration(
-                    color: cs.surface,
-                    borderRadius: BorderRadius.circular(14),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 4),
+                          child: _ChordCard(
+                            index: index,
+                            chord: chord,
+                            total: _chords.length,
+                          ),
+                        ),
+                      );
+                    },
                   ),
-                  padding: const EdgeInsets.fromLTRB(14, 10, 14, 4),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
+          ),
+          // —— 间隔 slider ——
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+            child: Container(
+              decoration: BoxDecoration(
+                color: cs.surfaceContainerHighest,
+                borderRadius: BorderRadius.circular(14),
+              ),
+              padding: const EdgeInsets.fromLTRB(14, 10, 14, 4),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
                     children: [
-                      Row(
-                        children: [
-                          Text(
-                            '各组间隔',
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w700,
-                              color: c.text,
-                            ),
-                          ),
-                          const Spacer(),
-                          Text(
-                            '$_intervalMs ms',
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w700,
-                              color: cs.primary,
-                              fontFeatures: const [
-                                FontFeature.tabularFigures(),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                      SliderTheme(
-                        data: SliderTheme.of(context).copyWith(
-                          trackHeight: 3,
-                          thumbShape: const RoundSliderThumbShape(
-                            enabledThumbRadius: 8,
-                          ),
-                          overlayShape: SliderComponentShape.noOverlay,
-                        ),
-                        child: Slider(
-                          min: kRtShortcutIntervalMinMs.toDouble(),
-                          max: kRtShortcutIntervalMaxMs.toDouble(),
-                          divisions: kRtShortcutIntervalDivisions,
-                          value: _intervalMs.toDouble(),
-                          onChanged: (v) =>
-                              setState(() => _intervalMs = v.round()),
-                        ),
-                      ),
                       Text(
-                        '0 = 立即接龙；1000 = 1 秒（上限）',
-                        style: TextStyle(fontSize: 11, color: c.textMuted),
+                        '各组间隔',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: c.text,
+                        ),
+                      ),
+                      const Spacer(),
+                      Text(
+                        '$_intervalMs ms',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: cs.primary,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
                       ),
                     ],
                   ),
-                ),
+                  SliderTheme(
+                    data: SliderTheme.of(context).copyWith(
+                      trackHeight: 3,
+                      thumbShape: const RoundSliderThumbShape(
+                        enabledThumbRadius: 8,
+                      ),
+                      overlayShape: SliderComponentShape.noOverlay,
+                    ),
+                    child: Slider(
+                      min: kRtShortcutIntervalMinMs.toDouble(),
+                      max: kRtShortcutIntervalMaxMs.toDouble(),
+                      divisions: kRtShortcutIntervalDivisions,
+                      value: _intervalMs.toDouble(),
+                      onChanged: (v) => setState(() => _intervalMs = v.round()),
+                    ),
+                  ),
+                  Text(
+                    '0 = 立即接龙；1000 = 1 秒（上限）',
+                    style: TextStyle(fontSize: 11, color: c.textMuted),
+                  ),
+                ],
               ),
-              // —— 加入按钮：自绘键盘 / 默认库 ——
-              Padding(
-                padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: _addFromDefaults,
-                        icon: const Icon(Icons.library_add_outlined, size: 18),
-                        label: const Text('默认库'),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      flex: 2,
-                      child: FilledButton.icon(
-                        onPressed: _addChord,
-                        icon: const Icon(Icons.keyboard_alt_outlined, size: 18),
-                        label: const Text('+ 加一组快捷键'),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              // —— 取消 / 完成 ——
-              Padding(
-                padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton(
-                        onPressed: () => Navigator.pop(context, null),
-                        child: const Text('取消'),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: FilledButton(
-                        onPressed: _canSave ? _save : null,
-                        child: const Text('完成'),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
+            ),
           ),
-        ),
+          // —— 加入按钮：自绘键盘 / 默认库 ——
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+            child: Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: _addFromDefaults,
+                    icon: const Icon(Icons.library_add_outlined, size: 18),
+                    label: const Text('默认库'),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  flex: 2,
+                  child: FilledButton.icon(
+                    onPressed: _addChord,
+                    icon: const Icon(Icons.keyboard_alt_outlined, size: 18),
+                    label: const Text('+ 加一组快捷键'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -743,11 +645,8 @@ class _ChordCard extends StatelessWidget {
         : chord.keys.sublist(0, chord.keys.length - 1);
     final mainKey = chord.keys.isEmpty ? '?' : chord.keys.last;
     return Material(
-      color: cs.surface,
+      color: cs.surfaceContainerHighest,
       borderRadius: BorderRadius.circular(12),
-      elevation: 0.5,
-      shadowColor: cs.shadow.withValues(alpha: 0.06),
-      surfaceTintColor: Colors.transparent,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(8, 10, 14, 10),
         child: Row(
@@ -848,10 +747,8 @@ class _ModifierChip extends StatelessWidget {
 ///     组操作的简单。
 ///   - 「修饰重置」清 modifier 但不收键。
 Future<RtChord?> showRtChordComposer({required BuildContext context}) {
-  return showModalBottomSheet<RtChord>(
+  return showIosSheet<RtChord>(
     context: context,
-    isScrollControlled: true,
-    showDragHandle: true,
     builder: (_) => const _ChordComposerSheet(),
   );
 }
@@ -889,114 +786,89 @@ class _ChordComposerSheetState extends State<_ChordComposerSheet> {
   Widget build(BuildContext context) {
     final c = context.colors;
     final cs = c.scheme;
-    final bottom = MediaQuery.viewInsetsOf(context).bottom;
     final modLabels = _activeMods.map((m) => RtKeyDisplay.labelFor(m)).toList();
-    return Padding(
-      padding: EdgeInsets.only(bottom: bottom),
-      child: SafeArea(
-        child: SizedBox(
-          height: MediaQuery.sizeOf(context).height * 0.78,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
-                child: Row(
-                  children: [
-                    Text(
-                      '点键录一组',
-                      style: Theme.of(context).textTheme.titleMedium,
-                    ),
-                    const Spacer(),
-                    TextButton(
-                      onPressed: _activeMods.isEmpty
-                          ? null
-                          : () => setState(_activeMods.clear),
-                      child: const Text('修饰重置'),
-                    ),
-                  ],
-                ),
+    return IosSheet(
+      title: '点键录一组',
+      fillHeight: true,
+      heightFactor: 0.88,
+      confirmTooltip: '录制',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 0),
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: TextButton(
+                onPressed: _activeMods.isEmpty
+                    ? null
+                    : () => setState(_activeMods.clear),
+                child: const Text('修饰重置'),
               ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 8,
-                  ),
-                  decoration: BoxDecoration(
-                    color: cs.surfaceContainerHighest,
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Row(
-                    children: [
-                      Text(
-                        '当前：',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: c.textMuted,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          modLabels.isEmpty
-                              ? '（无修饰）'
-                              : '${modLabels.join(' + ')}  +  _',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w700,
-                            color: c.text,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(8, 0, 8, 0),
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: TextButton.icon(
-                    onPressed: () => setState(() => _showFn = !_showFn),
-                    icon: Icon(
-                      _showFn ? Icons.expand_less : Icons.expand_more,
-                      size: 16,
-                    ),
-                    label: Text(_showFn ? '收起 Fn' : '展开 Fn (Esc/F1-F12)'),
-                  ),
-                ),
-              ),
-              Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
-                  child: RtVirtualKeyboard(
-                    activeModifiers: _activeMods,
-                    showFnRow: _showFn,
-                    onKey: _onKey,
-                  ),
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton(
-                        onPressed: () => Navigator.pop(context, null),
-                        child: const Text('取消'),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
+            ),
           ),
-        ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: cs.surfaceContainerHighest,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Row(
+                children: [
+                  Text(
+                    '当前：',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: c.textMuted,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      modLabels.isEmpty
+                          ? '（无修饰）'
+                          : '${modLabels.join(' + ')}  +  _',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: c.text,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(8, 0, 8, 0),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                onPressed: () => setState(() => _showFn = !_showFn),
+                icon: Icon(
+                  _showFn ? Icons.expand_less : Icons.expand_more,
+                  size: 16,
+                ),
+                label: Text(_showFn ? '收起 Fn' : '展开 Fn (Esc/F1-F12)'),
+              ),
+            ),
+          ),
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(8, 0, 8, 12),
+              child: RtVirtualKeyboard(
+                activeModifiers: _activeMods,
+                showFnRow: _showFn,
+                onKey: _onKey,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -1091,10 +963,8 @@ Future<List<RtShortcutItem>?> showRtShortcutListEditor({
   required BuildContext context,
   required List<RtShortcutItem> current,
 }) {
-  return showModalBottomSheet<List<RtShortcutItem>>(
+  return showIosSheet<List<RtShortcutItem>>(
     context: context,
-    isScrollControlled: true,
-    showDragHandle: true,
     builder: (_) => _ShortcutListEditorSheet(initial: current),
   );
 }
@@ -1149,193 +1019,165 @@ class _ShortcutListEditorSheetState extends State<_ShortcutListEditorSheet> {
   @override
   Widget build(BuildContext context) {
     final cs = context.colors.scheme;
-    final bottom = MediaQuery.viewInsetsOf(context).bottom;
-    return Padding(
-      padding: EdgeInsets.only(bottom: bottom),
-      child: SafeArea(
-        child: SizedBox(
-          height: MediaQuery.sizeOf(context).height * 0.78,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                child: Row(
-                  children: [
-                    Text(
-                      '编排快捷键（${_items.length}）',
-                      style: Theme.of(context).textTheme.titleMedium,
-                    ),
-                    const Spacer(),
-                    TextButton(
-                      onPressed: () async {
-                        await BaseConfirmDialog.show(
-                          context: context,
-                          title: '恢复默认？',
-                          message: '当前编排将被覆盖为 10 条默认快捷键',
-                          confirmLabel: '恢复',
-                          onConfirm: () =>
-                              setState(() => _items = kDefaultRtShortcuts()),
-                        );
-                      },
-                      child: const Text('恢复默认'),
-                    ),
-                  ],
+    return IosSheet(
+      title: '编排快捷键（${_items.length}）',
+      fillHeight: true,
+      heightFactor: 0.88,
+      confirmTooltip: '保存',
+      onConfirm: () => Navigator.pop(context, _items),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 8, 6),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    '点卡片编辑 · 长按拖动排序 · 左滑删除',
+                    style: TextStyle(fontSize: 12, color: cs.outline),
+                  ),
                 ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
-                child: Text(
-                  '点卡片编辑 · 长按拖动排序 · 左滑删除',
-                  style: TextStyle(fontSize: 12, color: cs.outline),
+                TextButton(
+                  onPressed: () async {
+                    await BaseConfirmDialog.show(
+                      context: context,
+                      title: '恢复默认？',
+                      message: '当前编排将被覆盖为 10 条默认快捷键',
+                      confirmLabel: '恢复',
+                      onConfirm: () =>
+                          setState(() => _items = kDefaultRtShortcuts()),
+                    );
+                  },
+                  child: const Text('恢复默认'),
                 ),
-              ),
-              Expanded(
-                child: _items.isEmpty
-                    ? Center(
-                        child: Text(
-                          '列表为空，点下方按钮加一条',
-                          style: TextStyle(color: context.colors.textMuted),
+              ],
+            ),
+          ),
+          Expanded(
+            child: _items.isEmpty
+                ? Center(
+                    child: Text(
+                      '列表为空，点下方按钮加一条',
+                      style: TextStyle(color: context.colors.textMuted),
+                    ),
+                  )
+                : ReorderableListView.builder(
+                    buildDefaultDragHandles: false,
+                    padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
+                    itemCount: _items.length,
+                    onReorder: (oldIndex, newIndex) {
+                      setState(() {
+                        if (newIndex > oldIndex) newIndex -= 1;
+                        final item = _items.removeAt(oldIndex);
+                        _items.insert(newIndex, item);
+                      });
+                    },
+                    itemBuilder: (context, index) {
+                      final item = _items[index];
+                      return Dismissible(
+                        key: ValueKey('item_${item.id}'),
+                        direction: DismissDirection.endToStart,
+                        background: Container(
+                          alignment: Alignment.centerRight,
+                          padding: const EdgeInsets.only(right: 16),
+                          margin: const EdgeInsets.symmetric(vertical: 4),
+                          decoration: BoxDecoration(
+                            color: cs.errorContainer,
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Icon(Icons.delete_outline, color: cs.error),
                         ),
-                      )
-                    : ReorderableListView.builder(
-                        buildDefaultDragHandles: false,
-                        padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
-                        itemCount: _items.length,
-                        onReorder: (oldIndex, newIndex) {
-                          setState(() {
-                            if (newIndex > oldIndex) newIndex -= 1;
-                            final item = _items.removeAt(oldIndex);
-                            _items.insert(newIndex, item);
-                          });
+                        onDismissed: (_) {
+                          setState(
+                            () => _items.removeWhere((e) => e.id == item.id),
+                          );
                         },
-                        itemBuilder: (context, index) {
-                          final item = _items[index];
-                          return Dismissible(
-                            key: ValueKey('item_${item.id}'),
-                            direction: DismissDirection.endToStart,
-                            background: Container(
-                              alignment: Alignment.centerRight,
-                              padding: const EdgeInsets.only(right: 16),
-                              margin: const EdgeInsets.symmetric(vertical: 4),
-                              decoration: BoxDecoration(
-                                color: cs.errorContainer,
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                              child: Icon(
-                                Icons.delete_outline,
-                                color: cs.error,
-                              ),
-                            ),
-                            onDismissed: (_) {
-                              setState(
-                                () =>
-                                    _items.removeWhere((e) => e.id == item.id),
-                              );
-                            },
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 4),
-                              child: Material(
-                                color: cs.surface,
-                                elevation: 0.5,
-                                shadowColor: cs.shadow.withValues(alpha: 0.06),
-                                surfaceTintColor: Colors.transparent,
-                                borderRadius: BorderRadius.circular(12),
-                                child: InkWell(
-                                  onTap: () => _editAt(index),
-                                  borderRadius: BorderRadius.circular(12),
-                                  child: Padding(
-                                    padding: const EdgeInsets.fromLTRB(
-                                      8,
-                                      10,
-                                      14,
-                                      10,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 4),
+                          child: Material(
+                            color: cs.surfaceContainerHighest,
+                            borderRadius: BorderRadius.circular(12),
+                            child: InkWell(
+                              onTap: () => _editAt(index),
+                              borderRadius: BorderRadius.circular(12),
+                              child: Padding(
+                                padding: const EdgeInsets.fromLTRB(
+                                  8,
+                                  10,
+                                  14,
+                                  10,
+                                ),
+                                child: Row(
+                                  children: [
+                                    // 同 chord 卡片：手柄自带拖拽手势。
+                                    ReorderableDragStartListener(
+                                      index: index,
+                                      child: Icon(
+                                        Icons.drag_handle,
+                                        color: cs.outline,
+                                        size: 18,
+                                      ),
                                     ),
-                                    child: Row(
-                                      children: [
-                                        // 同 chord 卡片：手柄自带拖拽手势。
-                                        ReorderableDragStartListener(
-                                          index: index,
-                                          child: Icon(
-                                            Icons.drag_handle,
-                                            color: cs.outline,
-                                            size: 18,
+                                    const SizedBox(width: 6),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Text(
+                                            item.label,
+                                            style: TextStyle(
+                                              fontSize: 14,
+                                              fontWeight: FontWeight.w700,
+                                              color: context
+                                                  .colors
+                                                  .scheme
+                                                  .onSurface,
+                                            ),
                                           ),
-                                        ),
-                                        const SizedBox(width: 6),
-                                        Expanded(
-                                          child: Column(
-                                            crossAxisAlignment:
-                                                CrossAxisAlignment.start,
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              Text(
-                                                item.label,
-                                                style: TextStyle(
-                                                  fontSize: 14,
-                                                  fontWeight: FontWeight.w700,
-                                                  color: context
-                                                      .colors
-                                                      .scheme
-                                                      .onSurface,
-                                                ),
-                                              ),
-                                              const SizedBox(height: 2),
-                                              Text(
-                                                item.chords.length == 1 &&
-                                                        item.intervalMs == 0
-                                                    ? item.chords.first.keys
-                                                          .join(' + ')
-                                                    : '× ${item.chords.length}'
-                                                          '${item.intervalMs > 0 ? ' · ${item.intervalMs} ms' : ''}',
-                                                style: TextStyle(
-                                                  fontSize: 12,
-                                                  color:
-                                                      context.colors.textMuted,
-                                                ),
-                                              ),
-                                            ],
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            item.chords.length == 1 &&
+                                                    item.intervalMs == 0
+                                                ? item.chords.first.keys.join(
+                                                    ' + ',
+                                                  )
+                                                : '× ${item.chords.length}'
+                                                      '${item.intervalMs > 0 ? ' · ${item.intervalMs} ms' : ''}',
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              color: context.colors.textMuted,
+                                            ),
                                           ),
-                                        ),
-                                        Icon(
-                                          Icons.chevron_right,
-                                          color: cs.outline,
-                                          size: 20,
-                                        ),
-                                      ],
+                                        ],
+                                      ),
                                     ),
-                                  ),
+                                    Icon(
+                                      Icons.chevron_right,
+                                      color: cs.outline,
+                                      size: 20,
+                                    ),
+                                  ],
                                 ),
                               ),
                             ),
-                          );
-                        },
-                      ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: _addNew,
-                        icon: const Icon(Icons.add, size: 18),
-                        label: const Text('+ 新增'),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: FilledButton(
-                        onPressed: () => Navigator.pop(context, _items),
-                        child: const Text('完成'),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
           ),
-        ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+            child: OutlinedButton.icon(
+              onPressed: _addNew,
+              icon: const Icon(Icons.add, size: 18),
+              label: const Text('+ 新增'),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -1365,10 +1207,8 @@ Future<String?> showRtHistorySheet({
   required List<String> history,
   required Future<void> Function() onClear,
 }) {
-  return showModalBottomSheet<String>(
+  return showIosSheet<String>(
     context: context,
-    isScrollControlled: true,
-    showDragHandle: true,
     builder: (_) => _HistorySheet(history: history, onClear: onClear),
   );
 }
@@ -1383,72 +1223,68 @@ class _HistorySheet extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.colors;
     final cs = c.scheme;
-    return SafeArea(
-      child: SizedBox(
-        height: MediaQuery.sizeOf(context).height * 0.55,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
+    return IosSheet(
+      title: '历史输入',
+      fillHeight: true,
+      heightFactor: 0.62,
+      confirmTooltip: '关闭',
+      onConfirm: () => Navigator.pop(context),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (history.isNotEmpty)
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 8, 8),
-              child: Row(
-                children: [
-                  Text('历史输入', style: Theme.of(context).textTheme.titleMedium),
-                  const Spacer(),
-                  if (history.isNotEmpty)
-                    TextButton(
-                      onPressed: () async {
-                        await onClear();
-                        if (context.mounted) Navigator.pop(context);
-                      },
-                      child: Text('清空', style: TextStyle(color: cs.error)),
-                    ),
-                ],
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: TextButton(
+                  onPressed: () async {
+                    await onClear();
+                    if (context.mounted) Navigator.pop(context);
+                  },
+                  child: Text('清空', style: TextStyle(color: cs.error)),
+                ),
               ),
             ),
-            Expanded(
-              child: history.isEmpty
-                  ? Center(
-                      child: Text(
-                        '暂无记录\n发送（回车注入=发送）后会自动保存',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(color: c.textMuted, fontSize: 13),
-                      ),
-                    )
-                  : ListView.separated(
-                      padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-                      itemCount: history.length,
-                      separatorBuilder: (_, _) => const SizedBox(height: 8),
-                      itemBuilder: (context, i) {
-                        final text = history[i];
-                        return Material(
-                          color: c.surface,
-                          elevation: 0.5,
-                          shadowColor: cs.shadow.withValues(alpha: 0.06),
-                          surfaceTintColor: Colors.transparent,
+          Expanded(
+            child: history.isEmpty
+                ? Center(
+                    child: Text(
+                      '暂无记录\n发送（回车注入=发送）后会自动保存',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: c.textMuted, fontSize: 13),
+                    ),
+                  )
+                : ListView.separated(
+                    padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                    itemCount: history.length,
+                    separatorBuilder: (_, _) => const SizedBox(height: 8),
+                    itemBuilder: (context, i) {
+                      final text = history[i];
+                      return Material(
+                        color: cs.surfaceContainerHighest,
+                        borderRadius: BorderRadius.circular(12),
+                        child: InkWell(
+                          onTap: () => Navigator.pop(context, text),
                           borderRadius: BorderRadius.circular(12),
-                          child: InkWell(
-                            onTap: () => Navigator.pop(context, text),
-                            borderRadius: BorderRadius.circular(12),
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 14,
-                                vertical: 12,
-                              ),
-                              child: Text(
-                                text,
-                                maxLines: 4,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(fontSize: 14),
-                              ),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 12,
+                            ),
+                            child: Text(
+                              text,
+                              maxLines: 4,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 14),
                             ),
                           ),
-                        );
-                      },
-                    ),
-            ),
-          ],
-        ),
+                        ),
+                      );
+                    },
+                  ),
+          ),
+        ],
       ),
     );
   }

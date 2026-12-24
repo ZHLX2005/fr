@@ -59,6 +59,7 @@ import '../../core/ui/global/nav/main.dart'
         kCompactNavControlSize;
 import '../../lab/demo_session_host.dart';
 import 'data/rt_constants.dart';
+import 'data/rt_input_text.dart';
 import 'ui/rt_connecting_overlay.dart';
 import 'canvas/template/rt_canvas_presets.dart';
 import 'canvas/rt_canvas_view.dart';
@@ -100,7 +101,14 @@ class _RemoteTypePageState extends ConsumerState<RemoteTypePage> {
   Timer? _pollTimer;
 
   // 输入页状态
-  final _textController = TextEditingController();
+  // 输入框头部常驻虚拟字符（见 data/rt_input_text.dart）：可见内容为空时
+  // 手机键盘退格也能删掉它 → 映射成 PC 端一次 backspace。
+  final _textController = TextEditingController.fromValue(
+    TextEditingValue(
+      text: kRtVirtualChar,
+      selection: TextSelection.collapsed(offset: kRtVirtualChar.length),
+    ),
+  );
   bool _e2eOk = false;
   bool _connected = false;
   StreamSubscription<RtEvent>? _eventSub;
@@ -122,6 +130,12 @@ class _RemoteTypePageState extends ConsumerState<RemoteTypePage> {
   RtBarDisplay _barDisplay = RtBarDisplay.defaults;
   // 重放进行中（连点保护）
   bool _replaying = false;
+
+  // 输入偏好（RT 设置页可改，默认值见 RtPrefs）
+  //   · 清空仅影响本地输入（默认 true）：清空不向 PC 发空快照；
+  //   · 重放前清理电脑（默认 false）：重放不先清空，只把全文作为新输入重放。
+  bool _clearLocalOnly = true;
+  bool _replayClearPc = false;
 
   // 横屏画布模式（触摸板/输入框/键盘/按钮同一画布编排，详见 rt_canvas_view.dart）：
   // 不再用页面级布尔态切两套写死的页面——当前渲染什么由**激活布局的 kind**
@@ -149,9 +163,8 @@ class _RemoteTypePageState extends ConsumerState<RemoteTypePage> {
   );
 
   /// 当前朝向的激活布局条目（横竖屏各一套，隔离）。
-  RtCanvasNamedLayout? get _activeEntry => _layouts.activeFor(
-    _canvasOrientation,
-  );
+  RtCanvasNamedLayout? get _activeEntry =>
+      _layouts.activeFor(_canvasOrientation);
 
   /// 当前是否渲染画布：激活布局 kind=canvas。写字布局（kind=writer）走
   /// 输入页——写字页是「布局之一」，不是页面级的另一套固定形态。
@@ -184,10 +197,25 @@ class _RemoteTypePageState extends ConsumerState<RemoteTypePage> {
       if (mounted) setState(() => _history = next);
     },
     onFlushed: () {
-      _textController.clear();
+      // 输入框已由同步管线静默重置（只剩头部虚拟字符）；这里只刷新页面字数。
+      if (mounted) setState(() {});
+    },
+    onEmptyBackspace: () {
+      unawaited(_sendBackspaceToPc());
     },
     onNotify: _showSnack,
   );
+
+  /// 空框退格：手机输入框可见内容为空时按下退格 → 映射成 PC 端一次 backspace。
+  ///
+  /// 走 hotkey 事件通道（PC 端不进全文快照 mirror）：此时可见文本为空、
+  /// 正常快照 diff 已无字符可回删，这一次退格只能作为独立按键送给 PC。
+  Future<void> _sendBackspaceToPc() async {
+    final session = _session;
+    if (session == null || !_connected) return;
+    final sent = await session.syncHotkey(const ['backspace']);
+    if (sent && mounted) setState(() => _syncSent += 1);
+  }
 
   void _showSnack(String message) {
     if (!mounted) return;
@@ -241,6 +269,8 @@ class _RemoteTypePageState extends ConsumerState<RemoteTypePage> {
     final padSensitivity = await RtPrefs.loadTouchpadSensitivity();
     // 回车注入方式（发送 / 换行）：归 RT 设置管，写字页不再带这颗开关。
     final enterMode = await RtPrefs.loadEnterMode();
+    final clearLocalOnly = await RtPrefs.loadClearLocalOnly();
+    final replayClearPc = await RtPrefs.loadReplayClearPc();
     var layouts = await RtPrefs.loadCanvasLayouts();
     // 持久化空（首跑或新装）：不写盘，只在内存里铺内置——首次编辑/切换
     // / 复制再落盘，避免每启动都触发一次 SharedPreferences 写入。
@@ -277,6 +307,8 @@ class _RemoteTypePageState extends ConsumerState<RemoteTypePage> {
       _barDisplay = barDisplay;
       _padSensitivity = padSensitivity;
       _enterMode = enterMode;
+      _clearLocalOnly = clearLocalOnly;
+      _replayClearPc = replayClearPc;
       _layouts = layouts;
     });
   }
@@ -376,8 +408,7 @@ class _RemoteTypePageState extends ConsumerState<RemoteTypePage> {
 
   /// 进/出画布编辑子态：纯画布内部状态，方向锁与底栏不动。
   void _setCanvasEdit(bool on) {
-    if (_canvasEdit == on &&
-        (on || _editBindOrientation == null)) {
+    if (_canvasEdit == on && (on || _editBindOrientation == null)) {
       return;
     }
     setState(() {
@@ -568,10 +599,14 @@ class _RemoteTypePageState extends ConsumerState<RemoteTypePage> {
       );
     }
     final enterMode = await RtPrefs.loadEnterMode();
+    final clearLocalOnly = await RtPrefs.loadClearLocalOnly();
+    final replayClearPc = await RtPrefs.loadReplayClearPc();
     if (!mounted) return;
     setState(() {
       _layouts = layouts;
       _enterMode = enterMode;
+      _clearLocalOnly = clearLocalOnly;
+      _replayClearPc = replayClearPc;
     });
   }
 
@@ -619,15 +654,21 @@ class _RemoteTypePageState extends ConsumerState<RemoteTypePage> {
     var key = _keyController.text.trim();
 
     if (_selectedClient == null) {
-      AppNotification.show(context, '请先在列表中选择要连接的电脑',
-          type: AppNotificationType.error);
+      AppNotification.show(
+        context,
+        '请先在列表中选择要连接的电脑',
+        type: AppNotificationType.error,
+      );
       return;
     }
     // 统一登录路径下 key 来自服务端；走到这里还拿不到就是列表过期了，
     // 提示刷新比让用户去填一个他不知道的 key 有用得多。
     if (!unified && key.isEmpty) {
-      AppNotification.show(context, '请输入配对 key',
-          type: AppNotificationType.error);
+      AppNotification.show(
+        context,
+        '请输入配对 key',
+        type: AppNotificationType.error,
+      );
       return;
     }
 
@@ -815,8 +856,7 @@ class _RemoteTypePageState extends ConsumerState<RemoteTypePage> {
     if (_firingShortcutId != null) return;
     final session = _session;
     if (session == null || !_connected) {
-      AppNotification.show(context, '未连接电脑',
-          type: AppNotificationType.error);
+      AppNotification.show(context, '未连接电脑', type: AppNotificationType.error);
       return;
     }
     // Win+L 等锁屏类：条上一点即发，误触代价高，先确认。
@@ -880,13 +920,30 @@ class _RemoteTypePageState extends ConsumerState<RemoteTypePage> {
     setState(() => _barDisplay = next);
   }
 
+  /// 清空输入框（顶部「清空」按钮 / 画布输入模块清空键共用）。
+  ///
+  /// 偏好「清空仅影响本地输入」：
+  ///   · 开（默认）——只清本地输入框，取消待发同步，不向 PC 发任何包；
+  ///     电脑端保持原样。用于清掉没送达 / 残留在手机里的文字。
+  ///   · 关——清空后照常发一笔空快照，PC 端回删相同长度的内容。
+  void _clearInput() {
+    _sync.resetInputSilently();
+    if (!_clearLocalOnly) {
+      _sync.cancelPending();
+      _sync.scheduleSync();
+    }
+    if (mounted) setState(() {});
+  }
+
   /// 重放当前输入框全文。
   ///
   /// 场景：PC 端焦点丢了，之前的注入没落进目标框；用户把焦点点回去后用这个
-  /// 原样重打。协议是全文快照 + mirror diff（mn-rt rt-align.js：mirror 相同
-  /// 则 planTransition 为空 → no-op），**原样重发会被判成无变化**，所以先发
-  /// 空快照把 mirror 清零，再重发全文——两步直发 session（不过 _sync 管线，
-  /// 避免它成功后清空输入框 / 触发历史入库）。
+  /// 原样重打。偏好「重放前清理电脑」：
+  ///   · 关（默认）——只把当前全文作为一次新输入发出（单笔快照，PC 端按
+  ///     mirror → 全文 自行 diff）。
+  ///   · 开——先发空快照把 mirror 清零（回删电脑端相同长度内容），再重发
+  ///     全文；两步直发 session（不过 _sync 管线，避免它成功后清空输入框 /
+  ///     触发历史入库）。
   Future<void> _replayText() async {
     if (_replaying) return;
     final session = _session;
@@ -894,7 +951,7 @@ class _RemoteTypePageState extends ConsumerState<RemoteTypePage> {
       _showSnack('未连接电脑');
       return;
     }
-    final text = _textController.text;
+    final text = rtVisibleText(_textController.text);
     if (text.trim().isEmpty) {
       _showSnack('输入框为空，没有可重放的内容');
       return;
@@ -902,16 +959,27 @@ class _RemoteTypePageState extends ConsumerState<RemoteTypePage> {
     setState(() => _replaying = true);
     String? error;
     try {
-      // ① 空快照：PC 端 diff 出 backspace 计划，把 mirror（上次注入内容）
-      //    清零。焦点此刻在目标框时正好清掉残留；不在时与协议的固有前提
-      //    一致（注入永远落在当前焦点框）。
-      final cleared = await session.syncText('');
-      final resent = cleared ? await session.syncText(text) : false;
-      if (!resent) {
-        error = '发送失败（连接已断开？）';
+      if (_replayClearPc) {
+        // ① 空快照：PC 端 diff 出 backspace 计划，把 mirror（上次注入内容）
+        //    清零。焦点此刻在目标框时正好清掉残留；不在时与协议的固有前提
+        //    一致（注入永远落在当前焦点框）。
+        final cleared = await session.syncText('');
+        final resent = cleared ? await session.syncText(text) : false;
+        if (!resent) {
+          error = '发送失败（连接已断开？）';
+        } else {
+          setState(() => _syncSent += 2);
+          _flashSynced();
+        }
       } else {
-        setState(() => _syncSent += 2);
-        _flashSynced();
+        // 默认：不发空快照，只把全文作为新输入重放。
+        final sent = await session.syncText(text);
+        if (!sent) {
+          error = '发送失败（连接已断开？）';
+        } else {
+          setState(() => _syncSent += 1);
+          _flashSynced();
+        }
       }
     } catch (e) {
       error = '重放异常：$e';
@@ -931,11 +999,9 @@ class _RemoteTypePageState extends ConsumerState<RemoteTypePage> {
       },
     );
     if (picked == null || !mounted) return;
-    final text = picked;
-    _textController.value = TextEditingValue(
-      text: text,
-      selection: TextSelection.collapsed(offset: text.length),
-    );
+    // 可见文本进控制器（头部虚拟字符由管线补）；随后照常同步一笔。
+    _sync.setVisibleText(picked);
+    setState(() {});
     _sync.scheduleSync();
   }
 
@@ -1009,7 +1075,8 @@ class _RemoteTypePageState extends ConsumerState<RemoteTypePage> {
 
   /// 画布键盘模块一次按键（修饰键已粘滞合成进 chord）→ hotkey 通道。
   /// 与快捷键条同一 syncHotkey 路径；Win+L 之类锁屏组合与条上同规，先确认。
-  Future<void> _onKbChord(List<String> keys) async {    final session = _session;
+  Future<void> _onKbChord(List<String> keys) async {
+    final session = _session;
     if (session == null || !_connected) {
       _showSnack('未连接电脑');
       return;
@@ -1082,6 +1149,7 @@ class _RemoteTypePageState extends ConsumerState<RemoteTypePage> {
           unawaited(RtPrefs.saveTouchpadSensitivity(v));
         },
         textController: _textController,
+        onClearInput: _clearInput,
         shortcuts: _shortcuts,
         firingId: _firingShortcutId,
         activeLayout: _activeEntry?.data ?? const RtCanvasLayout(),
@@ -1091,10 +1159,7 @@ class _RemoteTypePageState extends ConsumerState<RemoteTypePage> {
         composerModule: RtInputView(
           controller: _textController,
           syncFlash: _syncFlash,
-          onClear: () {
-            _textController.clear();
-            setState(() {});
-          },
+          onClear: _clearInput,
           onReplay: _replayText,
           onComposerTapOutside: _sync.scheduleSync,
           onTextChanged: () => setState(() {}),
@@ -1157,16 +1222,11 @@ class _RemoteTypePageState extends ConsumerState<RemoteTypePage> {
                   )
                 : Padding(
                     // 给共享头部让位（头部是页面级浮层，压在内容之上）。
-                    padding: const EdgeInsets.only(
-                      top: kRtSharedHeaderHeight,
-                    ),
+                    padding: const EdgeInsets.only(top: kRtSharedHeaderHeight),
                     child: RtInputView(
                       controller: _textController,
                       syncFlash: _syncFlash,
-                      onClear: () {
-                        _textController.clear();
-                        setState(() {});
-                      },
+                      onClear: _clearInput,
                       onReplay: _replayText,
                       onComposerTapOutside: _sync.scheduleSync,
                       onTextChanged: () => setState(() {}),
@@ -1188,12 +1248,7 @@ class _RemoteTypePageState extends ConsumerState<RemoteTypePage> {
     // 共享头部：所有布局（内置 / 内置固定 / 自定义）共用这一组控件——
     // 画布与写字页长一个样，浮在内容之上。
     if (_session != null) {
-      body = Stack(
-        children: [
-          body,
-          _sharedHeader(),
-        ],
-      );
+      body = Stack(children: [body, _sharedHeader()]);
     }
     if (barShown) {
       body = Padding(

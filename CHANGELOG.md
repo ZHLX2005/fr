@@ -9,6 +9,10 @@
 
 ## 2026-12-24
 
+### 远程输入（remotetype）
+
+- **feat** **写字页头部四按钮右对齐 + 快捷键 iOS 菜单 + 清空/重放偏好 + 空框退格映射 PC（任务 #38 第 1 轮）**：①顶部工具行收成四颗同款浮卡按钮并整体右对齐——**清空 / 重放 / 历史 / 快捷键**；「历史」从快捷键托盘搬出（历史不是快捷区的功能），托盘只保留 chips；「快捷键」本身成按钮，点开 iOS 贴锚点弹出菜单（`showIosPopover`）只列「显示」（托盘外观）与「编排」（快捷键列表），不再常驻三颗 ghost 按钮。②RT 设置「输入」新增两个偏好并持久化：「清空仅影响本地输入」默认**开**（清空只清手机输入并取消待发同步，不碰电脑端；关则发空快照让 PC 回删同长度内容）、「重放前清理电脑相同长度」默认**关**（重放只把全文作为一次新输入发出；开才先发空快照清零 mirror 再重发）。③输入框头部常驻零宽虚拟字符（`data/rt_input_text.dart`，U+200B）：可见内容为空时手机键盘退格能删掉它，同步管线识别为「空框退格」→ 立即补回虚拟字符并向 PC 发一次 `backspace` 热键，解决「手机已删空后无法再删 PC 字符」；所有同步 / 历史 / 字数只看可见文本，粘贴或语音整段替换会自动补回虚拟字符、不误判为退格；提示改叠层（虚拟字符不挡 hint）。④快捷键相关抽屉（显示配置 / 历史输入 / 列表编排 / 单条编辑 / 默认库 / 录键）全部改用 `IosSheet`（左上 ✕ 关闭、右上 ✓ 确认，底部取消/完成按钮移除）；`IosCircleButton`（ios_sheet 头部两钮）改为扁平淡线风格——去渐变、去投影、去高光画笔，只留 1dp 浅描边 + 纯色底，按下轻微回缩染色；顺带修掉虚拟键盘行宽未扣内边距导致的 16dp 溢出。验证：`dart analyze` 0 issues；新增/更新测试 `rt_input_text_test` 9 条、`rt_text_sync_test` 9 条、`rt_input_view_test` 4 条、`rt_settings_input_prefs_test` 3 条、`rt_shortcut_sheets_test` 6 条、`ios_components_test` 11 条；`test/core/remotetype` 全量 248 条 + 日历抽屉相关 12 条全过。
+
 ### 个人页 / 设置页（profile）
 
 - **fix** **小豆子桌宠「单击仍然进拖动态」再修（任务 #119）**：#116 补空 `onTap` 只恢复了手势竞技场竞争，但 `onPanStart` 有**两条**触发路径，单击时手指在屏上来回滚动都能走到（纯框架探针实测）：(a) pan slop 按**累计路径**算（真机 `FlutterView` 把 `ViewConfiguration.getScaledTouchSlop()` 喂进 `DeviceGestureSettings`，panSlop ≈ 16dp；测试环境 `kPanSlop`=36px）；(b) Tap 识别器在净位移 > touchSlop（真机 ≈ 8dp，测试 18px）时自我否决，pan 成了竞技场唯一成员而「默认判胜」。修复把「进拖动态」从 `onPanStart` 挪到**净位移**（落点 → 当前位置）≥ 24px 之后（高于两条路径的线）：单击滚回原点净位移≈0，真实拖拽必然持续远离落点；门槛前的位移按 slop 语义吞掉不补进人物偏移；落点只记第一根手指，该指针 up/cancel 即清（多指不覆盖、无脏落点）。验证：`dart analyze` 0 issues；`character_profile_pet_test.dart` 6/6（新增 r23 回归「累计 80px / 净 ≤20px 滚动单击全程无柔光、人物不动、held 不写；5px×6 小步真实拖拽照常点亮」）；手机尺寸 touch 探针前后对照：8px 抖动慢点按 320ms held=true 帧 8→0、`_grab` 气泡 0.86→0、人物位移 6.5px→0.01px、全窗像素差 20.2 万→0.47 万；鼠标 4px 抖动单击 held 6→0 帧（鼠标 slop 仅 2px，单击极易触发）；60px 真实拖拽照常（mood 1.0 / 位移 40px）。证据存 `.tool/119/`。

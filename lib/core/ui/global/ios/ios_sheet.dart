@@ -55,7 +55,6 @@ class IosSheet extends StatelessWidget {
     this.edgeToEdge = false,
     this.closeTooltip = '关闭',
     this.confirmTooltip = '保存',
-    this.buttonShadow = true,
   });
 
   final String title;
@@ -77,9 +76,6 @@ class IosSheet extends StatelessWidget {
   final String closeTooltip;
   final String confirmTooltip;
 
-  /// 头部 ✕ / ✓ 圆钮是否带外投影；false = 平贴（面板要求「按钮不要阴影」）。
-  final bool buttonShadow;
-
   @override
   Widget build(BuildContext context) {
     final header = _IosSheetHeader(
@@ -88,7 +84,6 @@ class IosSheet extends StatelessWidget {
       onConfirm: onConfirm,
       closeTooltip: closeTooltip,
       confirmTooltip: confirmTooltip,
-      buttonShadow: buttonShadow,
     );
 
     if (edgeToEdge) {
@@ -155,7 +150,6 @@ class _IosSheetHeader extends StatelessWidget {
     required this.onConfirm,
     required this.closeTooltip,
     required this.confirmTooltip,
-    required this.buttonShadow,
   });
 
   final String title;
@@ -163,7 +157,6 @@ class _IosSheetHeader extends StatelessWidget {
   final VoidCallback? onConfirm;
   final String closeTooltip;
   final String confirmTooltip;
-  final bool buttonShadow;
 
   @override
   Widget build(BuildContext context) {
@@ -182,7 +175,6 @@ class _IosSheetHeader extends StatelessWidget {
             key: kIosSheetCloseKey,
             icon: Icons.close_rounded,
             tooltip: closeTooltip,
-            shadow: buttonShadow,
             onTap: onClose ?? () => Navigator.of(context).maybePop(),
           ),
           const SizedBox(width: AppSpacing.md),
@@ -204,7 +196,6 @@ class _IosSheetHeader extends StatelessWidget {
             icon: Icons.check_rounded,
             variant: IosCircleButtonVariant.accent,
             tooltip: confirmTooltip,
-            shadow: buttonShadow,
             onTap: onConfirm,
           ),
         ],
