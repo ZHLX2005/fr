@@ -7,7 +7,7 @@ import 'package:rive/rive.dart' as rive;
 /// 小豆子衣柜自由搭配（#124 第 5 轮）：单 number `outfit` 12 套预设升级为
 /// 三分类槽任意组合。
 ///
-/// 与 rive 云端头（2026-12-24 #124r5 起，rev 51519721）Douzi Behavior 的
+/// 与 rive 云端头（2026-12-24 #126r7 起，rev 51527725）Douzi Behavior 的
 /// Clothes Mix / Hat Mix / Access Mix 状态机层一一对应：
 /// - 衣服 [kDouziClothesCount] 档：0 原装粉裙 / 1 蓝色直筒裙 / 2 黄色蓬蓬裙 /
 ///   3 上衣+短裤 / 4 薄荷连帽衫 / 5 白T+牛仔背带裤 / 6 海军领裙 / 7 圣诞毛衣
@@ -18,6 +18,9 @@ import 'package:rive/rive.dart' as rive;
 /// 组合空间 8×7×3 = 168；旧 12 套预设全部可由组合复原（[legacyOutfitSelection]）。
 /// 档位切换的 Q 弹挤压拉伸与星光特效全部在 riv 内；旧 `outfit` number、
 /// Outfit 层与 Wardrobe Tour（#121）原样保留。
+/// #126r7：rive 侧衣柜托盘同构扩成分层布局——帽饰(7)/配饰(3)/衣服(8)三个
+/// 分层行 + 12 快捷预设行，行内单选、层间自由叠加（帽子+墨镜同戴即两个
+/// 分层共存），与本文件三槽语义一一对应；VM 键与档位表不变。
 /// 素材由 `D:\DevProjects\my\rive-projects\douzi\assets-124\gen_items_124.py`
 /// （草帽/蝴蝶结）与 assets-118/120 生成脚本（既有件）确定性生成。
 const int kDouziClothesCount = 8;
@@ -144,7 +147,7 @@ class DouziWardrobeStore {
 /// 小豆子自由搭配接线器：页面持有，把三槽档位写进 VM number
 /// `clothes` / `hat` / `accessory`。
 ///
-/// rive 云端头（#124r5 rev 51519721）的 Douzi Behavior 带 Clothes Mix /
+/// rive 云端头（#126r7 rev 51527725）的 Douzi Behavior 带 Clothes Mix /
 /// Hat Mix / Access Mix 状态机层（AnyState 等值比较驱动，200ms 交叉淡入 +
 /// outfit_pop Q 弹 + 星光），fr 侧只需写 VM number。旧 `outfit` /
 /// tourStart 语义原样保留在 riv 内，fr 不参与。
