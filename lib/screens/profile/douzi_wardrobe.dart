@@ -1,92 +1,346 @@
 import 'dart:async';
 
+import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:rive/rive.dart' as rive;
 
-/// 小豆子换装档位数（Douzi VM number `outfit` 的合法取值 0..11）。
+/// 小豆子衣柜自由搭配（#124 第 5 轮）：单 number `outfit` 12 套预设升级为
+/// 三分类槽任意组合。
 ///
-/// 与 rive 云端头（2026-12-24 #120r3 起）Douzi Behavior 的 Outfit
-/// 状态机层一一对应：0 原装粉裙 / 1 蓝色直筒裙 / 2 黄色蓬蓬裙 /
-/// 3 上衣+短裤 / 4 墨镜（原裙+饰品）/ 5 薄荷连帽衫 / 6 白T+牛仔背带裤 /
-/// 7 海军领裙 / 8 猫耳发箍（原裙+饰品）/ 9 冬装：红贝雷+围巾 /
-/// 10 圣诞套装：圣诞帽+圣诞毛衣 / 11 麋鹿发箍（原裙+饰品）。
-/// 档位切换的 Q 弹挤压拉伸（outfit_pop 节点 squash & stretch）与
-/// pop 星光特效全部在 riv 内。
-/// 素材由 `D:\DevProjects\my\rive-projects\douzi\assets-120\gen_outfits_120.py`
-/// （圣诞档）与 `assets-118\gen_outfits_118.py`（既有 10 档）确定性生成。
-const int kDouziOutfitCount = 12;
+/// 与 rive 云端头（2026-12-24 #124r5 起，rev 51519721）Douzi Behavior 的
+/// Clothes Mix / Hat Mix / Access Mix 状态机层一一对应：
+/// - 衣服 [kDouziClothesCount] 档：0 原装粉裙 / 1 蓝色直筒裙 / 2 黄色蓬蓬裙 /
+///   3 上衣+短裤 / 4 薄荷连帽衫 / 5 白T+牛仔背带裤 / 6 海军领裙 / 7 圣诞毛衣
+/// - 帽饰 [kDouziHatCount] 档：0 无 / 1 猫耳发箍 / 2 红贝雷 / 3 圣诞帽 /
+///   4 麋鹿角 / 5 草帽 / 6 蝴蝶结（5/6 为 #124 新绘）
+/// - 配饰 [kDouziAccessoryCount] 档：0 无 / 1 墨镜 / 2 红围巾
+///
+/// 组合空间 8×7×3 = 168；旧 12 套预设全部可由组合复原（[legacyOutfitSelection]）。
+/// 档位切换的 Q 弹挤压拉伸与星光特效全部在 riv 内；旧 `outfit` number、
+/// Outfit 层与 Wardrobe Tour（#121）原样保留。
+/// 素材由 `D:\DevProjects\my\rive-projects\douzi\assets-124\gen_items_124.py`
+/// （草帽/蝴蝶结）与 assets-118/120 生成脚本（既有件）确定性生成。
+const int kDouziClothesCount = 8;
+const int kDouziHatCount = 7;
+const int kDouziAccessoryCount = 3;
 
-/// 小豆子换装档位持久化（SharedPreferences 单键）。
+/// 单次搭配选择（三槽档位，构造时夹取到合法区间）。
+class DouziOutfitSelection {
+  /// 衣服档（0..[kDouziClothesCount]-1）。
+  final int clothes;
+
+  /// 帽饰档（0..[kDouziHatCount]-1）。
+  final int hat;
+
+  /// 配饰档（0..[kDouziAccessoryCount]-1）。
+  final int accessory;
+
+  /// 创建选择；越界值夹取到合法区间。
+  const DouziOutfitSelection({
+    int clothes = 0,
+    int hat = 0,
+    int accessory = 0,
+  })  : clothes = clothes < 0
+            ? 0
+            : (clothes >= kDouziClothesCount ? kDouziClothesCount - 1 : clothes),
+        hat = hat < 0
+            ? 0
+            : (hat >= kDouziHatCount ? kDouziHatCount - 1 : hat),
+        accessory = accessory < 0
+            ? 0
+            : (accessory >= kDouziAccessoryCount
+                ? kDouziAccessoryCount - 1
+                : accessory);
+
+  @override
+  bool operator ==(Object other) =>
+      other is DouziOutfitSelection &&
+      other.clothes == clothes &&
+      other.hat == hat &&
+      other.accessory == accessory;
+
+  @override
+  int get hashCode => Object.hash(clothes, hat, accessory);
+
+  @override
+  String toString() => 'DouziOutfitSelection($clothes, $hat, $accessory)';
+}
+
+/// 旧 12 套预设档位 → 三槽组合的迁移映射（#117→#120 档位语义拆解）。
+///
+/// 0 原装裙 / 1 蓝裙 / 2 蓬蓬裙 / 3 T恤短裤 / 4 墨镜 / 5 连帽衫 /
+/// 6 背带裤 / 7 海军领 / 8 猫耳 / 9 贝雷+围巾 / 10 圣诞套装 / 11 麋鹿角。
+/// 越界旧档（<0 或 >11）一律归原装全 0，与 [DouziWardrobeStore.load] 的
+/// 垃圾值守卫语义一致。
+DouziOutfitSelection legacyOutfitSelection(int outfit) {
+  const table = <int, (int, int, int)>{
+    0: (0, 0, 0),
+    1: (1, 0, 0),
+    2: (2, 0, 0),
+    3: (3, 0, 0),
+    4: (0, 0, 1),
+    5: (4, 0, 0),
+    6: (5, 0, 0),
+    7: (6, 0, 0),
+    8: (0, 1, 0),
+    9: (0, 2, 2),
+    10: (7, 3, 0),
+    11: (0, 4, 0),
+  };
+  final triple = (outfit >= 0 && outfit <= 11) ? table[outfit] : null;
+  if (triple == null) return const DouziOutfitSelection();
+  return DouziOutfitSelection(
+    clothes: triple.$1,
+    hat: triple.$2,
+    accessory: triple.$3,
+  );
+}
+
+/// 小豆子衣柜三槽持久化（SharedPreferences 每槽单键）。
+///
+/// 首次读取时迁移旧单键 `douzi.outfit`（#117-#120 预设档位）：新槽键齐全则
+/// 不再读旧键；否则按 [legacyOutfitSelection] 拆解旧档位回填（旧键保留
+/// 不删，回滚无副作用）。
 class DouziWardrobeStore {
-  /// 档位存储键。
-  static const _key = 'douzi.outfit';
+  /// 三槽存储键与旧版单键。
+  static const _keyClothes = 'douzi.clothes';
+  static const _keyHat = 'douzi.hat';
+  static const _keyAccessory = 'douzi.accessory';
+  static const _keyLegacyOutfit = 'douzi.outfit';
 
-  /// 读已存档位；缺省 / 越界一律归 0（原装裙）。
-  static Future<int> load() async {
+  /// 读三槽选择；槽键缺失时迁移旧单键，缺省 / 越界一律归 0。
+  static Future<DouziOutfitSelection> load() async {
     final prefs = await SharedPreferences.getInstance();
-    final value = prefs.getInt(_key) ?? 0;
-    return (value >= 0 && value < kDouziOutfitCount) ? value : 0;
+    final hasAll = prefs.containsKey(_keyClothes) &&
+        prefs.containsKey(_keyHat) &&
+        prefs.containsKey(_keyAccessory);
+    if (hasAll) {
+      return DouziOutfitSelection(
+        clothes: prefs.getInt(_keyClothes) ?? 0,
+        hat: prefs.getInt(_keyHat) ?? 0,
+        accessory: prefs.getInt(_keyAccessory) ?? 0,
+      );
+    }
+    // 迁移：旧预设档 → 三槽组合（旧档越界按 0 处理）。
+    final legacy = prefs.getInt(_keyLegacyOutfit) ?? 0;
+    final migrated = legacy >= 0 && legacy <= 11
+        ? legacyOutfitSelection(legacy)
+        : const DouziOutfitSelection();
+    await save(migrated);
+    return migrated;
   }
 
-  /// 落盘档位（越界值夹回合法区间）。
-  static Future<void> save(int outfit) async {
+  /// 落盘三槽（越界值夹回合法区间）。
+  static Future<void> save(DouziOutfitSelection selection) async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setInt(_key, outfit.clamp(0, kDouziOutfitCount - 1));
+    await prefs.setInt(
+        _keyClothes, selection.clothes.clamp(0, kDouziClothesCount - 1));
+    await prefs.setInt(_keyHat, selection.hat.clamp(0, kDouziHatCount - 1));
+    await prefs.setInt(
+        _keyAccessory, selection.accessory.clamp(0, kDouziAccessoryCount - 1));
   }
 }
 
-/// 小豆子换装接线器：页面持有，把「衣柜」点击写成 VM number `outfit`。
+/// 小豆子自由搭配接线器：页面持有，把三槽档位写进 VM number
+/// `clothes` / `hat` / `accessory`。
 ///
-/// rive 云端头的 Douzi Behavior 带 Outfit 状态机层（12 态，`outfit`
-/// 等值比较驱动，200ms 交叉淡入 + outfit_pop 整身 Q 弹 + 星光），fr 侧
-/// 只需写 VM number，动画与特效全在 riv 内（编辑器原生物，无 Luau 参与）。
+/// rive 云端头（#124r5 rev 51519721）的 Douzi Behavior 带 Clothes Mix /
+/// Hat Mix / Access Mix 状态机层（AnyState 等值比较驱动，200ms 交叉淡入 +
+/// outfit_pop Q 弹 + 星光），fr 侧只需写 VM number。旧 `outfit` /
+/// tourStart 语义原样保留在 riv 内，fr 不参与。
 ///
-/// 当前 fr runtime `assets/rive/douzi.riv` 仍是 12-23 去水印版（无
-/// `outfit` 属性）：`number('outfit')` 取到 null → [available] false、
-/// [cycle] 返回 null，衣柜按钮停用且不报错（照 #110 drowse 先例：
-/// 旧 riv 缺属性则链停用）。主人导出无水印新版 riv 替换 runtime 后，
-/// 同一代码自动点亮。
+/// 当前 fr runtime `assets/rive/douzi.riv` 仍是 12-23 去水印版（无新属性）：
+/// `number('clothes')` 等取到 null → [available] false、[setClothes] 等
+/// 返回 false，衣柜按钮停用且不报错（照 #110/#117 先例：旧 riv 缺属性则
+/// 链停用）。主人导出无水印新版 riv 替换 runtime 后，同一代码自动点亮。
 class DouziWardrobe {
-  rive.ViewModelInstanceNumber? _prop;
+  rive.ViewModelInstanceNumber? _clothes;
+  rive.ViewModelInstanceNumber? _hat;
+  rive.ViewModelInstanceNumber? _accessory;
   bool _disposed = false;
 
-  /// riv 是否带 outfit 属性（决定衣柜按钮可用性）。
-  bool get available => !_disposed && _prop != null;
+  /// riv 是否带三槽属性（决定衣柜按钮可用性）。
+  bool get available =>
+      !_disposed &&
+      _clothes != null &&
+      _hat != null &&
+      _accessory != null;
 
-  /// 当前档位（未加载 / 不可用时 0）。
-  int get outfit {
-    final prop = _prop;
-    if (_disposed || prop == null) return 0;
-    return prop.value.round().clamp(0, kDouziOutfitCount - 1);
+  /// 当前选择（未加载 / 不可用时全 0）。
+  DouziOutfitSelection get selection {
+    if (_disposed) return const DouziOutfitSelection();
+    int read(rive.ViewModelInstanceNumber? prop, int max) {
+      final p = prop;
+      if (p == null) return 0;
+      final v = p.value.round();
+      return v < 0 ? 0 : (v >= max ? max - 1 : v);
+    }
+
+    return DouziOutfitSelection(
+      clothes: read(_clothes, kDouziClothesCount),
+      hat: read(_hat, kDouziHatCount),
+      accessory: read(_accessory, kDouziAccessoryCount),
+    );
   }
 
-  /// onLoaded 时接 VM：绑属性并异步播种已存档位（盘 → VM）。
+  /// onLoaded 时接 VM：绑三槽属性并异步播种已存选择（盘 → VM）。
   void attach(rive.ViewModelInstance? vm) {
-    _prop = vm?.number('outfit');
+    _clothes = vm?.number('clothes');
+    _hat = vm?.number('hat');
+    _accessory = vm?.number('accessory');
     unawaited(_seed());
   }
 
   Future<void> _seed() async {
     final stored = await DouziWardrobeStore.load();
-    final prop = _prop;
-    if (_disposed || prop == null) return;
-    prop.value = stored.toDouble();
+    final clothes = _clothes;
+    final hat = _hat;
+    final accessory = _accessory;
+    if (_disposed || clothes == null || hat == null || accessory == null) {
+      return;
+    }
+    clothes.value = stored.clothes.toDouble();
+    hat.value = stored.hat.toDouble();
+    accessory.value = stored.accessory.toDouble();
   }
 
-  /// 切到下一档（循环），写 VM 并落盘；不可用返回 null（停用语义）。
-  int? cycle() {
-    final prop = _prop;
-    if (_disposed || prop == null) return null;
-    final next = (outfit + 1) % kDouziOutfitCount;
-    prop.value = next.toDouble();
-    unawaited(DouziWardrobeStore.save(next));
-    return next;
+  /// 设衣服档：写 VM 并落盘；不可用返回 false（停用语义）。
+  Future<bool> setClothes(int value) =>
+      _set(_clothes, value.clamp(0, kDouziClothesCount - 1));
+
+  /// 设帽饰档：写 VM 并落盘；不可用返回 false（停用语义）。
+  Future<bool> setHat(int value) =>
+      _set(_hat, value.clamp(0, kDouziHatCount - 1));
+
+  /// 设配饰档：写 VM 并落盘；不可用返回 false（停用语义）。
+  Future<bool> setAccessory(int value) =>
+      _set(_accessory, value.clamp(0, kDouziAccessoryCount - 1));
+
+  Future<bool> _set(rive.ViewModelInstanceNumber? prop, int clamped) async {
+    final p = prop;
+    if (_disposed || p == null) return false;
+    p.value = clamped.toDouble();
+    await DouziWardrobeStore.save(selection);
+    return true;
   }
 
-  /// 收尾：解除绑定（此后不再触碰 VM）。档位在每次 cycle 时即时落盘，
+  /// 收尾：解除绑定（此后不再触碰 VM）。选择在每次 set 时即时落盘，
   /// 无需 dispose 时回存。
   void dispose() {
     _disposed = true;
-    _prop = null;
+    _clothes = null;
+    _hat = null;
+    _accessory = null;
   }
+}
+
+/// 各槽位的中文名（面板呈现用）。
+const List<String> kDouziClothesLabels = [
+  '原装裙',
+  '蓝裙',
+  '蓬蓬裙',
+  'T恤短裤',
+  '连帽衫',
+  '背带裤',
+  '海军领裙',
+  '圣诞毛衣',
+];
+const List<String> kDouziHatLabels = [
+  '无',
+  '猫耳',
+  '贝雷',
+  '圣诞帽',
+  '麋鹿角',
+  '草帽',
+  '蝴蝶结',
+];
+const List<String> kDouziAccessoryLabels = ['无', '墨镜', '围巾'];
+
+/// 衣柜自由搭配面板（#124）：模态底栏，三分类区各自一组选择芯片。
+///
+/// 点芯片即写 VM 并落盘（Q 弹在 riv 内）；当前档高亮。旧 riv（无新属性）
+/// 不会走到这里——入口按钮已按 [DouziWardrobe.available] 停用。
+Future<void> showDouziWardrobeSheet(
+  BuildContext context,
+  DouziWardrobe wardrobe,
+) {
+  return showModalBottomSheet<void>(
+    context: context,
+    showDragHandle: true,
+    builder: (sheetContext) {
+      return StatefulBuilder(
+        builder: (sheetContext, setSheetState) {
+          final selection = wardrobe.selection;
+          Widget section(
+            String title,
+            List<String> labels,
+            int current,
+            ValueChanged<int> onPicked,
+          ) {
+            return Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(title, style: Theme.of(sheetContext).textTheme.titleSmall),
+                  const SizedBox(height: 4),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    children: [
+                      for (var i = 0; i < labels.length; i++)
+                        ChoiceChip(
+                          label: Text(labels[i]),
+                          selected: current == i,
+                          onSelected: (_) {
+                            onPicked(i);
+                            setSheetState(() {});
+                          },
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            );
+          }
+
+          return SafeArea(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(left: 16, bottom: 4),
+                  child: Text(
+                    '衣柜自由搭配',
+                    style: Theme.of(sheetContext).textTheme.titleMedium,
+                  ),
+                ),
+                section(
+                  '衣服',
+                  kDouziClothesLabels,
+                  selection.clothes,
+                  wardrobe.setClothes,
+                ),
+                section(
+                  '帽饰',
+                  kDouziHatLabels,
+                  selection.hat,
+                  wardrobe.setHat,
+                ),
+                section(
+                  '配饰',
+                  kDouziAccessoryLabels,
+                  selection.accessory,
+                  wardrobe.setAccessory,
+                ),
+                const SizedBox(height: 8),
+              ],
+            ),
+          );
+        },
+      );
+    },
+  );
 }

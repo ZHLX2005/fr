@@ -1,7 +1,7 @@
-// 小豆子衣柜（#117 建链 / #118 扩 10 档 / #120 扩 12 档+Q弹动效）验证：
-// 入口恒在、旧 riv（无 outfit 属性）优雅停用不报错；换带 Outfit 层的
-// 新 riv 后同一测试自动升级为循环换装断言（0..11 循环、回卷点 11→0）。
-// 纯 store 测试（持久化往返 / 越界归零）不依赖 rive，无 skip 闸门。
+// 小豆子衣柜自由搭配（#124r5：单 outfit 预设 → 三槽任意组合）验证：
+// 入口恒在、旧 riv（无 clothes/hat/accessory 属性）优雅停用不报错；换带
+// 三槽属性的新 riv 后同一测试自动升级为面板选档断言（写 VM + 落盘）。
+// 纯 store 测试（持久化往返 / 越界夹取 / 旧键迁移）不依赖 rive，无 skip 闸门。
 //
 // widget 测试需要 rive_native.dll 才能解码 douzi.riv：
 //   复制 <pub cache>/rive_native-*/windows/bin/lib/release/rive_native.dll
@@ -57,11 +57,11 @@ void main() {
     SharedPreferences.setMockInitialValues(<String, Object>{});
   });
 
-  testWidgets('wardrobe: entry visible, degrades on riv without outfit', (
+  testWidgets('wardrobe: entry visible, degrades on riv without slots', (
     tester,
   ) async {
     final vm = await _pumpLoadedPage(tester);
-    final outfit = vm.number('outfit');
+    final clothes = vm.number('clothes');
 
     expect(
       find.byKey(kDouziWardrobeKey),
@@ -69,53 +69,49 @@ void main() {
       reason: '衣柜入口应恒在（左侧功能按钮区）',
     );
 
-    if (outfit == null) {
-      // 12-23 runtime riv（无 outfit 属性）：停用——点击不报错、
-      // 不抛异常、页面继续存活（#110 drowse 先例：缺属性则链停用）。
+    if (clothes == null) {
+      // 12-23 runtime riv（无三槽属性）：停用——点击不报错、不弹面板、
+      // 页面继续存活（#110/#117 先例：缺属性则链停用）。
       await tester.tap(find.byKey(kDouziWardrobeKey), warnIfMissed: false);
       await tester.pump();
       expect(tester.takeException(), isNull, reason: '停用点击不应抛错');
       expect(find.byType(rive.RiveWidget, skipOffstage: false), findsOneWidget);
     } else {
-      // 新 riv（带 Outfit 层）：点击循环换装并即时可感。
-      expect(outfit.value, 0, reason: '空存储时初始档位应为 0（原装裙）');
+      // 新 riv（带三槽属性）：点入口弹面板，点「圣诞毛衣」芯片写 VM。
+      expect(clothes.value, 0, reason: '空存储时初始衣服档应为 0（原装裙）');
+      // 不能用 pumpAndSettle：RiveWidget 连续动画永不 settle。
       await tester.tap(find.byKey(kDouziWardrobeKey));
-      await tester.pump();
-      expect(outfit.value, 1, reason: '点击衣柜应从 0 循环到 1');
-      await tester.tap(find.byKey(kDouziWardrobeKey));
-      await tester.tap(find.byKey(kDouziWardrobeKey));
-      await tester.tap(find.byKey(kDouziWardrobeKey));
-      await tester.pump();
-      expect(outfit.value, 4, reason: '连点三次应到档位 4（墨镜）');
-      for (var i = 0; i < 5; i++) {
-        await tester.tap(find.byKey(kDouziWardrobeKey));
-        await tester.pump();
-      }
-      expect(outfit.value, 9, reason: '再点五次应到档位 9（贝雷+围巾）');
-      await tester.tap(find.byKey(kDouziWardrobeKey));
-      await tester.pump();
-      expect(outfit.value, 10, reason: '再点应到档位 10（圣诞套装）');
-      await tester.tap(find.byKey(kDouziWardrobeKey));
-      await tester.pump();
-      expect(outfit.value, 11, reason: '再点应到档位 11（麋鹿发箍）');
-      await tester.tap(find.byKey(kDouziWardrobeKey));
-      await tester.pump();
-      expect(outfit.value, 0, reason: '档位 11 再点应回卷到 0');
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('衣柜自由搭配'), findsOneWidget,
+          reason: '点衣柜入口应弹自由搭配面板');
+      await tester.tap(find.text('圣诞毛衣'));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(clothes.value, 7, reason: '点圣诞毛衣芯片应写 clothes=7');
+      await tester.tap(find.text('草帽'));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(vm.number('hat')!.value, 5, reason: '点草帽芯片应写 hat=5');
+      await tester.tap(find.text('围巾'));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(vm.number('accessory')!.value, 2, reason: '点围巾芯片应写 accessory=2');
     }
   }, skip: !_hasRiveNative());
 
-  testWidgets('wardrobe: stored outfit seeds VM on load (new riv only)', (
+  testWidgets('wardrobe: stored slots seed VM on load (new riv only)', (
     tester,
   ) async {
-    // 预置档位 2 → 页面加载后播种进 VM（盘 → VM）。旧 riv 无属性，
-    // 只断言页面正常加载（seed 静默丢弃）。
+    // 预置三槽（圣诞毛衣 + 圣诞帽 + 墨镜）→ 页面加载后播种进 VM（盘 → VM）。
+    // 旧 riv 无属性，只断言页面正常加载（seed 静默丢弃）。
     SharedPreferences.setMockInitialValues(<String, Object>{
-      'douzi.outfit': 2,
+      'douzi.clothes': 7,
+      'douzi.hat': 3,
+      'douzi.accessory': 1,
     });
     final vm = await _pumpLoadedPage(tester);
-    final outfit = vm.number('outfit');
-    if (outfit != null) {
-      expect(outfit.value, 2, reason: '已存档位应在加载时播种进 VM');
+    final clothes = vm.number('clothes');
+    if (clothes != null) {
+      expect(clothes.value, 7, reason: '已存衣服档应在加载时播种进 VM');
+      expect(vm.number('hat')!.value, 3, reason: '已存帽饰档应播种');
+      expect(vm.number('accessory')!.value, 1, reason: '已存配饰档应播种');
     } else {
       expect(
         find.byType(rive.RiveWidget, skipOffstage: false),
@@ -125,22 +121,78 @@ void main() {
     }
   }, skip: !_hasRiveNative());
 
-  test('wardrobe store: roundtrip, save clamps, load guards garbage', () async {
-    expect(await DouziWardrobeStore.load(), 0, reason: '空存储缺省档位 0');
+  test('wardrobe store: roundtrip, clamps, guards garbage per slot', () async {
+    expect(await DouziWardrobeStore.load(), const DouziOutfitSelection(),
+        reason: '空存储缺省全 0（原装裙/无帽/无饰）');
 
-    await DouziWardrobeStore.save(3);
-    expect(await DouziWardrobeStore.load(), 3);
+    await DouziWardrobeStore.save(
+      const DouziOutfitSelection(clothes: 3, hat: 2, accessory: 2),
+    );
+    expect(
+      await DouziWardrobeStore.load(),
+      const DouziOutfitSelection(clothes: 3, hat: 2, accessory: 2),
+      reason: '三槽往返（贝雷+围巾组合）',
+    );
 
-    await DouziWardrobeStore.save(9);
-    expect(await DouziWardrobeStore.load(), 9, reason: '档位 9（贝雷+围巾）合法');
-
-    await DouziWardrobeStore.save(11);
-    expect(await DouziWardrobeStore.load(), 11, reason: '档位 11（麋鹿发箍）合法');
+    await DouziWardrobeStore.save(
+      const DouziOutfitSelection(clothes: 7, hat: 6, accessory: 1),
+    );
+    expect(
+      await DouziWardrobeStore.load(),
+      const DouziOutfitSelection(clothes: 7, hat: 6, accessory: 1),
+      reason: '上限档位（圣诞毛衣/蝴蝶结/墨镜）合法',
+    );
 
     // save 是夹取语义：越界值落盘前夹回合法区间（不存垃圾）
-    await DouziWardrobeStore.save(12);
-    expect(await DouziWardrobeStore.load(), 11, reason: '超上限夹到 11');
-    await DouziWardrobeStore.save(-1);
-    expect(await DouziWardrobeStore.load(), 0, reason: '负数夹到 0');
+    await DouziWardrobeStore.save(
+      const DouziOutfitSelection(clothes: 8, hat: 7, accessory: 3),
+    );
+    expect(
+      await DouziWardrobeStore.load(),
+      const DouziOutfitSelection(clothes: 7, hat: 6, accessory: 2),
+      reason: '超上限各槽夹到最大档',
+    );
+    await DouziWardrobeStore.save(
+      const DouziOutfitSelection(clothes: -1, hat: -3, accessory: -9),
+    );
+    expect(
+      await DouziWardrobeStore.load(),
+      const DouziOutfitSelection(),
+      reason: '负数夹到 0',
+    );
+  });
+
+  test('wardrobe store: legacy douzi.outfit migrates to slot combo', () async {
+    // #117-#120 旧预设档 → 三槽组合，12 档全量对表。
+    const cases = <int, DouziOutfitSelection>{
+      0: DouziOutfitSelection(),
+      1: DouziOutfitSelection(clothes: 1),
+      2: DouziOutfitSelection(clothes: 2),
+      3: DouziOutfitSelection(clothes: 3),
+      4: DouziOutfitSelection(accessory: 1), // 墨镜
+      5: DouziOutfitSelection(clothes: 4), // 连帽衫
+      6: DouziOutfitSelection(clothes: 5), // 背带裤
+      7: DouziOutfitSelection(clothes: 6), // 海军领
+      8: DouziOutfitSelection(hat: 1), // 猫耳
+      9: DouziOutfitSelection(hat: 2, accessory: 2), // 贝雷+围巾
+      10: DouziOutfitSelection(clothes: 7, hat: 3), // 圣诞套装
+      11: DouziOutfitSelection(hat: 4), // 麋鹿角
+    };
+    for (final entry in cases.entries) {
+      SharedPreferences.setMockInitialValues(<String, Object>{
+        'douzi.outfit': entry.key,
+      });
+      final loaded = await DouziWardrobeStore.load();
+      expect(loaded, entry.value,
+          reason: '旧档 ${entry.key} 应迁移为 ${entry.value}');
+      // 迁移后新槽键齐全：再次读取稳定且不再依赖旧键语义。
+      expect(await DouziWardrobeStore.load(), entry.value,
+          reason: '迁移结果应落盘稳定');
+    }
+  });
+
+  test('legacyOutfitSelection clamps out-of-range presets', () {
+    expect(legacyOutfitSelection(-1), const DouziOutfitSelection());
+    expect(legacyOutfitSelection(99), const DouziOutfitSelection());
   });
 }

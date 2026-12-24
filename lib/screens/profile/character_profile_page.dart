@@ -26,10 +26,11 @@ const Key kDouziWardrobeKey = Key('douzi-wardrobe');
 /// 全部移除，单页全屏只保留人物 rive（拖拽 / 表情交互原样保留）；
 /// 导航换全局组件 AppNavBar.compact（悬浮小玻璃返回钮）。
 ///
-/// #117 加衣柜入口：左侧功能按钮区（#107 布局预留位）挂小玻璃钮，
-/// 点击循环写 VM number `outfit`（Douzi Wardrobe，rive 侧 Outfit 状态机
-/// 层驱动换装 + Q 弹挤压拉伸 + pop 星光特效）；当前 runtime riv 无 outfit 属性时停用，
-/// 见 [DouziWardrobe]。
+/// #117 加衣柜入口：左侧功能按钮区（#107 布局预留位）挂小玻璃钮。
+/// #124 起自由搭配：点击弹分类衣柜面板（衣服/帽饰/配饰三区），写 VM
+/// number `clothes` / `hat` / `accessory`（rive 侧 Clothes Mix / Hat Mix /
+/// Access Mix 状态机层驱动 + Q 弹 + 星光）；当前 runtime riv 无新属性时
+/// 停用，见 [DouziWardrobe]。
 class CharacterProfilePage extends StatefulWidget {
   const CharacterProfilePage({super.key, this.onViewModel});
 
@@ -57,8 +58,8 @@ class _CharacterProfilePageState extends State<CharacterProfilePage>
   /// [didChangeAppLifecycleState] / [dispose]。
   final DouziAffectionBinder _affectionBinder = DouziAffectionBinder();
 
-  /// 衣柜换装接线（点击 → VM number `outfit`）。
-  /// 旧 riv 无 outfit 属性时停用（按钮灰置不可点，不报错）。
+  /// 衣柜自由搭配接线（面板三区 → VM number `clothes`/`hat`/`accessory`）。
+  /// 旧 riv 无新属性时停用（按钮灰置不可点，不报错）。
   final DouziWardrobe _wardrobe = DouziWardrobe();
 
   @override
@@ -120,8 +121,8 @@ class _CharacterProfilePageState extends State<CharacterProfilePage>
             ),
           ),
           // 衣柜入口：左侧功能按钮区（#107 布局左右侧功能位）。
-          // 旧 riv 无 outfit 属性时灰置停用（点击无效不报错），
-          // 换带 Outfit 层的新 riv 后自动点亮。
+          // 旧 riv 无新属性时灰置停用（点击无效不报错），
+          // 换带三槽属性的新 riv 后自动点亮；点击弹自由搭配面板。
           Align(
             alignment: const Alignment(-1.0, 0.1),
             child: Padding(
@@ -136,10 +137,10 @@ class _CharacterProfilePageState extends State<CharacterProfilePage>
                   iconSize: kCompactNavControlIconSize,
                   variant: BaseIconButtonVariant.glass,
                   onTap: _wardrobe.available
-                      ? () {
-                          final next = _wardrobe.cycle();
-                          if (next != null && mounted) setState(() {});
-                        }
+                      ? () => unawaited(showDouziWardrobeSheet(
+                            context,
+                            _wardrobe,
+                          ))
                       : null,
                 ),
               ),
