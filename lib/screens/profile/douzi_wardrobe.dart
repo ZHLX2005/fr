@@ -21,6 +21,14 @@ import 'package:rive/rive.dart' as rive;
 /// #126r7：rive 侧衣柜托盘同构扩成分层布局——帽饰(7)/配饰(3)/衣服(8)三个
 /// 分层行 + 12 快捷预设行，行内单选、层间自由叠加（帽子+墨镜同戴即两个
 /// 分层共存），与本文件三槽语义一一对应；VM 键与档位表不变。
+/// #127r8（云端 2806550 rev 51529617）：画布 320×320 → 520×360，托盘重绘为
+/// 画布右侧独立竖柜（人物居中、永不遮挡）；rive 侧按钮全部删除——衣柜开关
+/// 由 fr 侧提供并走根 VM boolean `wardrobeUI`（true=展开 / false=收起，
+/// rive 内含 20 帧滑入 / 300ms 滑出动效）；`tour`+`tourStart` 自动轮播通道
+/// 原样保留（rive 内无入口按钮，由 fr 触发）。当前 fr 的模态底栏面板与本
+/// riv 内托盘是两套并行 UI：接新 riv 后 fr 只需写 `wardrobeUI` 即可复用
+/// rive 内托盘；注意新画布为 13:9，方形容器 + Fit.contain 会把人物缩小，
+/// 届时 fr 侧占位框需按 520:360 拓宽。
 /// 素材由 `D:\DevProjects\my\rive-projects\douzi\assets-124\gen_items_124.py`
 /// （草帽/蝴蝶结）与 assets-118/120 生成脚本（既有件）确定性生成。
 const int kDouziClothesCount = 8;
