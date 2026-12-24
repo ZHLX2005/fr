@@ -226,10 +226,12 @@ class _CharacterProfilePageState extends State<CharacterProfilePage>
 ///   `Tap` 仍由 riv 内部点击行为自触发（0.1.11 实测照常工作），Flutter
 ///   侧不重复发——重复发会把单击变成 DblTap 惊跳。
 ///
-/// VM 清单（douzi.riv 12-22 实测 dump，rive_native 0.1.11）：
-/// trigger Tap/poke/sneeze/wake，boolean held/headPress/headMove/moved6/
-/// angry/asleep，number affection。`onViewModel` 把自动绑定的 VM 实例
-/// 交给页面层（好感度持久化接线，见 [DouziAffectionBinder]）。
+/// VM 清单（douzi.riv 12-24 实测 dump，rive_native 0.1.11，19 属性）：
+/// trigger Tap/poke/sneeze/wake/tourStart，boolean held/headPress/headMove/
+/// moved6/angry/asleep/drowse/tour/wardrobeUI，number affection/outfit/
+/// clothes/hat/accessory。`onViewModel` 把自动绑定的 VM 实例交给页面层
+/// （好感度持久化接线见 [DouziAffectionBinder]，衣柜三槽 + wardrobeUI
+/// 见 [DouziWardrobe]）。
 ///
 /// 已知边界：pan 无重入守卫——弹簧未收敛时再次抓起，会以当前飞行偏移为
 /// 新基准续拖（视觉上偏移可叠加）；实测未复现异常，未做防御。

@@ -78,18 +78,26 @@ void main() {
       expect(find.byType(rive.RiveWidget, skipOffstage: false), findsOneWidget);
     } else {
       // 新 riv（带三槽属性）：点入口弹面板，点「圣诞毛衣」芯片写 VM。
+      // #131r12 起面板内容滚动包裹（三分类芯片超半屏上限），底部芯片
+      // 点前先 ensureVisible 滚进可视区。
       expect(clothes.value, 0, reason: '空存储时初始衣服档应为 0（原装裙）');
       // 不能用 pumpAndSettle：RiveWidget 连续动画永不 settle。
       await tester.tap(find.byKey(kDouziWardrobeKey));
       await tester.pump(const Duration(milliseconds: 400));
       expect(find.text('衣柜自由搭配'), findsOneWidget,
           reason: '点衣柜入口应弹自由搭配面板');
+      await tester.ensureVisible(find.text('圣诞毛衣'));
+      await tester.pump(const Duration(milliseconds: 100));
       await tester.tap(find.text('圣诞毛衣'));
       await tester.pump(const Duration(milliseconds: 100));
       expect(clothes.value, 7, reason: '点圣诞毛衣芯片应写 clothes=7');
+      await tester.ensureVisible(find.text('草帽'));
+      await tester.pump(const Duration(milliseconds: 100));
       await tester.tap(find.text('草帽'));
       await tester.pump(const Duration(milliseconds: 100));
       expect(vm.number('hat')!.value, 5, reason: '点草帽芯片应写 hat=5');
+      await tester.ensureVisible(find.text('围巾'));
+      await tester.pump(const Duration(milliseconds: 100));
       await tester.tap(find.text('围巾'));
       await tester.pump(const Duration(milliseconds: 100));
       expect(vm.number('accessory')!.value, 2, reason: '点围巾芯片应写 accessory=2');
@@ -118,6 +126,40 @@ void main() {
         findsOneWidget,
         reason: '旧 riv 播种静默丢弃，页面不受影响',
       );
+    }
+  }, skip: !_hasRiveNative());
+
+  testWidgets('wardrobe: panel open/close writes VM wardrobeUI (131r12)', (
+    tester,
+  ) async {
+    // #131r12 最小接线：fr 衣柜面板开/关 → rive 根 VM boolean `wardrobeUI`
+    // （true=rive 内托盘滑入 / false=滑出，#128 语义）。旧 riv 无此属性时
+    // 面板照常开关、写入静默降级（不报错）。
+    final vm = await _pumpLoadedPage(tester);
+    final wardrobeUI = vm.boolean('wardrobeUI');
+
+    await tester.tap(find.byKey(kDouziWardrobeKey), warnIfMissed: false);
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('衣柜自由搭配'), findsOneWidget,
+        reason: '点衣柜入口应弹自由搭配面板');
+
+    if (wardrobeUI == null) {
+      // 12-23 旧 riv：无 wardrobeUI 属性——面板开关不报错即算通过。
+      expect(tester.takeException(), isNull);
+      await tester.tapAt(const Offset(400, 20));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('衣柜自由搭配'), findsNothing,
+          reason: '点 scrim 应关闭面板');
+      expect(tester.takeException(), isNull);
+    } else {
+      expect(wardrobeUI.value, isTrue,
+          reason: '面板打开应写 wardrobeUI=true（rive 托盘滑入）');
+      // 关面板（点 scrim 外区域）→ whenComplete 写 false。
+      await tester.tapAt(const Offset(400, 20));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text('衣柜自由搭配'), findsNothing, reason: '面板应已关闭');
+      expect(wardrobeUI.value, isFalse,
+          reason: '面板关闭应写 wardrobeUI=false（托盘滑出）');
     }
   }, skip: !_hasRiveNative());
 

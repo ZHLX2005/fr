@@ -160,14 +160,22 @@ class DouziWardrobeStore {
 /// outfit_pop Q 弹 + 星光），fr 侧只需写 VM number。旧 `outfit` /
 /// tourStart 语义原样保留在 riv 内，fr 不参与。
 ///
-/// 当前 fr runtime `assets/rive/douzi.riv` 仍是 12-23 去水印版（无新属性）：
-/// `number('clothes')` 等取到 null → [available] false、[setClothes] 等
-/// 返回 false，衣柜按钮停用且不报错（照 #110/#117 先例：旧 riv 缺属性则
-/// 链停用）。主人导出无水印新版 riv 替换 runtime 后，同一代码自动点亮。
+/// 当前 fr runtime `assets/rive/douzi.riv` 已换 12-24 去水印版（#131r12，
+/// 云端 rev 51532703 导出，VM 19 属性齐全）：`number('clothes')` 等全部
+/// 命中、[available] true、衣柜按钮点亮；12-23 旧 riv（无新属性）时取到
+/// null → available false、setClothes 等返回 false，按钮灰置不报错
+/// （照 #110/#117 先例：旧 riv 缺属性则链停用）。
+/// #131r12：补 `wardrobeUI` boolean 最小接线——fr 衣柜面板开/关同步写
+/// rive 根 VM `wardrobeUI`（true=rive 内托盘滑入 / false=滑出，#128 语义），
+/// 见 [DouziWardrobe.setPanelVisible] 与 [showDouziWardrobeSheet]。
 class DouziWardrobe {
   rive.ViewModelInstanceNumber? _clothes;
   rive.ViewModelInstanceNumber? _hat;
   rive.ViewModelInstanceNumber? _accessory;
+
+  /// rive 根 VM boolean `wardrobeUI`（#128：true=托盘滑入显示 /
+  /// false=滑出隐藏）；12-23 旧 riv 无此属性时为 null（写入方静默降级）。
+  rive.ViewModelInstanceBoolean? _wardrobeUI;
   bool _disposed = false;
 
   /// riv 是否带三槽属性（决定衣柜按钮可用性）。
@@ -194,11 +202,13 @@ class DouziWardrobe {
     );
   }
 
-  /// onLoaded 时接 VM：绑三槽属性并异步播种已存选择（盘 → VM）。
+  /// onLoaded 时接 VM：绑三槽属性与 wardrobeUI 开关，并异步播种已存选择
+  /// （盘 → VM）。
   void attach(rive.ViewModelInstance? vm) {
     _clothes = vm?.number('clothes');
     _hat = vm?.number('hat');
     _accessory = vm?.number('accessory');
+    _wardrobeUI = vm?.boolean('wardrobeUI');
     unawaited(_seed());
   }
 
@@ -235,6 +245,19 @@ class DouziWardrobe {
     return true;
   }
 
+  /// 写 rive 根 VM boolean `wardrobeUI`（#128 语义：true=托盘滑入显示 /
+  /// false=滑出隐藏）。旧 riv 无此属性时为 no-op（静默降级）。
+  ///
+  /// #131r12 最小接线：fr 衣柜面板开/关 → VM `wardrobeUI`，让 rive 内
+  /// 托盘随 fr 面板同步显隐（滑动动效在 riv 内）。
+  void setPanelVisible(bool visible) {
+    final prop = _wardrobeUI;
+    if (_disposed || prop == null) return;
+    if (prop.value != visible) {
+      prop.value = visible;
+    }
+  }
+
   /// 收尾：解除绑定（此后不再触碰 VM）。选择在每次 set 时即时落盘，
   /// 无需 dispose 时回存。
   void dispose() {
@@ -242,6 +265,7 @@ class DouziWardrobe {
     _clothes = null;
     _hat = null;
     _accessory = null;
+    _wardrobeUI = null;
   }
 }
 
@@ -271,10 +295,15 @@ const List<String> kDouziAccessoryLabels = ['无', '墨镜', '围巾'];
 ///
 /// 点芯片即写 VM 并落盘（Q 弹在 riv 内）；当前档高亮。旧 riv（无新属性）
 /// 不会走到这里——入口按钮已按 [DouziWardrobe.available] 停用。
+/// #131r12：面板开/关同步写 VM `wardrobeUI`（rive 内托盘滑入/滑出，
+/// 见 [DouziWardrobe.setPanelVisible]）；三分类芯片总高超出面板半屏上限
+/// （800×600 测试面 Column 溢出 39px、底部芯片点不到），改为滚动内容
+/// 包裹——矮屏下溢出变可滚动，其余布局语义不变。
 Future<void> showDouziWardrobeSheet(
   BuildContext context,
   DouziWardrobe wardrobe,
 ) {
+  wardrobe.setPanelVisible(true);
   return showModalBottomSheet<void>(
     context: context,
     showDragHandle: true,
@@ -317,10 +346,11 @@ Future<void> showDouziWardrobeSheet(
           }
 
           return SafeArea(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
                 Padding(
                   padding: const EdgeInsets.only(left: 16, bottom: 4),
                   child: Text(
@@ -348,10 +378,11 @@ Future<void> showDouziWardrobeSheet(
                 ),
                 const SizedBox(height: 8),
               ],
+              ),
             ),
           );
         },
       );
     },
-  );
+  ).whenComplete(() => wardrobe.setPanelVisible(false));
 }
