@@ -38,8 +38,9 @@ class ConstGlobalRing {
   /// 开关持久化 key。设置在 KV 清单页（见 kvcli_todo_demo 的圆环开关行）。
   static const String prefEnabled = 'global_ring_enabled';
 
-  /// 未持久化过时的默认开关态 —— 特性默认开启，不想要就去 KV 清单页关掉。
-  static const bool defaultEnabled = true;
+  /// 未持久化过时的默认开关态 —— 默认关闭，不随 app 启动自动显示；
+  /// 需要时去 KV 清单页手动打开。
+  static const bool defaultEnabled = false;
 
   /// 未持久化过时的默认落位（右下角，避让底部栏）
   static const double defaultNormX = 1.0;

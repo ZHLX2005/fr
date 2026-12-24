@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
 import 'package:rive/rive.dart' as rive;
@@ -207,6 +208,18 @@ class _CharacterProfilePageState extends State<CharacterProfilePage>
 ///   r23 把「进拖动态」从 onPanStart 挪到净位移（落点 → 当前位置）
 ///   ≥ [_DouziPetPanelState._kDragNetSlop] 之后：单击滚回原点净位移≈0，
 ///   真实拖拽必然持续远离落点。24 > 18/16，两条路径都盖得住。
+/// - **r24（#123）滑动点按仍进拖动态**：模拟器（emulator-5554 探针日志）
+///   实测两类残留路径——(a) 真机「普通点击」的手指在玻璃上常见 24-36
+///   逻辑 px（≈4-6mm）滑移，r23 的纯位移门槛照样放行（实测 ENTER-DRAG
+///   + 嘿咻气泡 + 柔光，松手才回弹）；(b) riv 的 Grab listener（dragStart）
+///   在 ≤2 逻辑 px 的微动上就触发，把 held 写 true 一帧——post-frame
+///   兜底只能保证下一帧复位，那一帧已被状态机看见。修复双管齐下：
+///   (a) 拖拽门槛改双 lane——净位移 ≥24 **且按压 ≥220ms**（点按保护窗，
+///   点按类交互 100-200ms 内必抬手）走常规 lane，净位移一步 ≥48（≈7.6mm，
+///   任何点按都到不了）走即时 lane 保住快速甩拽；(b) held 压制提前到
+///   同步——父 Listener 与 riv listener 同事件分发、顺序靠后（[_squashHeld]），
+///   状态机 advance 前 held 已复位，Pend 门闩一帧都攒不到。见
+///   [_DouziPetPanelState._dragGatePassed]。
 /// - **空闲睡眠链**：静止 12s 写 VM `drowse`（犯困 zzz），再 30s 写
 ///   `asleep`（躺下睡死）；任何交互（按下/拖动/回前台）先唤醒再重置计时。
 ///   12-22 旧 riv 无 `drowse` 属性，取到 null 时整条链停用（旧行为不变）。
@@ -275,6 +288,62 @@ class _DouziPetPanelState extends State<_DouziPetPanel>
   /// 24 高于两条路径的线（真机 8/16dp、测试 18/36px），24dp ≈ 3.8mm。
   static const double _kDragNetSlop = 24.0;
 
+  /// r24（#123）：点按保护窗——净位移过 [_kDragNetSlop] 还不够，按压时长
+  /// 也必须越过本窗才进拖动态。
+  ///
+  /// 模拟器实测（emulator-5554 / Android 14 / bd140282 + 探针）：真机上
+  /// 「普通点击」的手指在玻璃上滑动 24-36 逻辑 px（≈4-6mm）极常见——r23 的
+  /// 纯位移门槛把这类点按全部判成拖拽（ENTER-DRAG + 嘿咻气泡 + 柔光 +
+  /// 抓起脸），正是主人本轮主诉。位移门槛区分不了「点按时手指滑了一小段」
+  /// 和「真的开拖」，但**时长**可以：点按类交互（含慢点按）指头落下后
+  /// 100-200ms 内就抬走，真实拖拽必然按住持续走。落点后 [press ≥ 220ms]
+  /// 且净位移仍 ≥ 24 才进拖拽；更快的真实拖拽走 [_kDragHardSlop] 即时线。
+  static const Duration _kDragTapGuard = Duration(milliseconds: 220);
+
+  /// r24（#123）：即时拖拽线（逻辑像素）——净位移一步甩过它（≈7.6mm，
+  /// 任何点按都到不了）就无视点按保护窗立即进拖拽，保住快速甩拽的跟手感。
+  static const double _kDragHardSlop = 48.0;
+
+  /// r24（#123）：本次指针序列的落点时刻（[_pressClock] 计时）。
+  /// 拖拽双 lane 门槛用：净位移 ≥ [_kDragNetSlop] 且按压 ≥ [_kDragTapGuard]，
+  /// 或净位移一步 ≥ [_kDragHardSlop]。落点指针结束（up/cancel）即停表清空。
+  final Stopwatch _pressClock = Stopwatch();
+
+  /// r24（#123）：点按保护窗到期检查（[_armTapGuard] 装填）。
+  ///
+  /// 门槛靠指针事件驱动评估，「滑出一小段后按住不动」没有后续 move 事件、
+  /// 时窗满了也没人重判——装一个一次性 Timer 在窗满瞬间补一刀：指针还按着、
+  /// 未拖拽、净位移过线就进拖拽（对齐 r18 语义「按住不动 >250ms 出抓取脸」）。
+  /// up/cancel 在 [_clearTrackedPointer] 里取消。
+  Timer? _tapGuardTimer;
+
+  /// r24（#123）：装填点按保护窗到期检查（每次落点都重装）。
+  void _armTapGuard() {
+    _tapGuardTimer?.cancel();
+    _tapGuardTimer = Timer(_kDragTapGuard, () {
+      if (!mounted || _dragging || _trackedPointer == null) return;
+      final net = _netFromDown(_lastPointerGlobal);
+      _probe(
+        'tapGuard fire net=${net?.toStringAsFixed(1)} '
+        'press=${_pressClock.elapsedMilliseconds}ms',
+      );
+      // Timer 到期本身就是「时窗已满」的判据（真机真时钟 / 测试 FakeAsync
+      // 各自成立；Stopwatch 在 FakeAsync 里不走，这里不能重查时长），
+      // 只补判净位移是否仍过 [_kDragNetSlop]。
+      if (net != null && net >= _kDragNetSlop) _enterDrag();
+    });
+  }
+
+  /// r24（#123）：当前净位移是否已够格进拖拽（双 lane 门槛）。
+  ///
+  /// [net] 为落点 → 当前位置净位移；无落点记录（null）一律不放行。
+  bool _dragGatePassed(double? net) {
+    if (net == null) return false;
+    if (net >= _kDragHardSlop) return true;
+    return net >= _kDragNetSlop &&
+        _pressClock.elapsedMilliseconds >= _kDragTapGuard.inMilliseconds;
+  }
+
   /// 本次指针序列的落点（全局坐标），raw Listener 的 onPointerDown 记录。
   Offset? _pointerDownGlobal;
 
@@ -285,9 +354,11 @@ class _DouziPetPanelState extends State<_DouziPetPanel>
   /// 最近一次指针事件的全局坐标（raw Listener 记录）。
   ///
   /// onPanStart 的 [DragStartDetails.globalPosition] 不保证是越界那一刻的
-  /// 位置（框架可能报落点），用它算净位移会漏掉「一帧就甩过门槛」的快拖，
-  /// 所以统一读 raw 层记录的位置——raw Listener 在同一事件的识别器之前
-  /// 收到回调，取到的就是越界事件本身的位置。
+  /// 位置（框架可能报落点），用它算净位移会漏掉「一帧就甩过门槛」的快拖。
+  /// 注意 r24 实测：同一指针事件里本父 Listener 晚于子树内的识别器收到
+  /// 回调（命中测试子先父后），所以 pan 认领瞬间 [_lastPointerGlobal] 还
+  /// 是上一个事件的位置——真正的门槛主判在 raw 层 [onPointerMove] 里
+  /// （事件自带位置，最鲜），pan 回调只是次级路径。
   Offset? _lastPointerGlobal;
 
   /// 当前位置相对落点的净位移；没有落点记录时返回 null（不判定）。
@@ -303,6 +374,24 @@ class _DouziPetPanelState extends State<_DouziPetPanel>
     _trackedPointer = null;
     _pointerDownGlobal = null;
     _lastPointerGlobal = null;
+    _pressClock.stop();
+    _pressClock.reset();
+    _tapGuardTimer?.cancel();
+    _tapGuardTimer = null;
+  }
+
+  /// 非 pan 认领的指针序列里，把 held 压回 false（两道）。
+  ///
+  /// 0.1.11 下 riv 的 Grab listener（dragStart）在小位移上就会触发，把
+  /// held 写 true。**同步一道**：本面板 Listener 是 riv 内部 listener 的
+  /// 父级，同一指针事件里晚于它收到回调——此处立刻写 false，状态机下次
+  /// advance 时 held 已复位，Pend 门闩（≥15 帧才出抓取脸）一帧都攒不到，
+  /// 单击绝不闪抓取脸。**post-frame 一道**（[_queueHeldVeto]）：万一 up
+  /// listener 缺席或语义有差异，帧末把 held 压回 false。
+  /// 拖拽中（[_panActive]）两道都让位，真实拖拽的 held 不被误压。
+  void _squashHeld() {
+    if (!_panActive) _setBool(_moodProp, false);
+    _queueHeldVeto();
   }
 
   /// post-frame held 兜底是否已排队（去重，一帧至多一枪）
@@ -345,6 +434,9 @@ class _DouziPetPanelState extends State<_DouziPetPanel>
   double _releaseVx = 0;
   bool _dragging = false;
 
+  /// 探针：松手回弹「settle」一枪去重（见 [_onSpringTick]）
+  bool _settleProbed = false;
+
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
@@ -365,10 +457,22 @@ class _DouziPetPanelState extends State<_DouziPetPanel>
       _offset = _releaseOffset * s;
       _tilt = _tiltAtRelease * s;
     });
+    // 探针：松手回弹首次回到锚点（|ofs| < 0.5）时记一笔，自动化回归
+    // 拿它当「松手回弹到位」的判据（一枪，之后不再重复）。
+    if (!_settleProbed && !_dragging && _offset.distance < 0.5) {
+      _settleProbed = true;
+      _probe('settle ofs=$_offset');
+    }
   }
 
   void _onVisualTick() {
     setState(() {});
+  }
+
+  /// 探针日志（仅 debug 构建）：模拟器自动化回归靠它判定「是否进拖拽态」。
+  /// 真机/自动化用 `adb logcat -s flutter` 采集，release 构建零开销。
+  void _probe(String message) {
+    if (kDebugMode) debugPrint('[douzi] $message');
   }
 
   void _onPanStart(DragStartDetails details) {
@@ -380,11 +484,20 @@ class _DouziPetPanelState extends State<_DouziPetPanel>
     // 过门槛再由 [_enterDrag] 统一进入。见类文档 r23 节。
     _resetIdle();
     final net = _netFromDown(_lastPointerGlobal ?? details.globalPosition);
-    if (net != null && net >= _kDragNetSlop) _enterDrag();
+    _probe(
+      'panStart net=${net?.toStringAsFixed(1)} press=${_pressClock.elapsedMilliseconds}ms '
+      'down=$_pointerDownGlobal last=$_lastPointerGlobal dragging=$_dragging',
+    );
+    if (_dragGatePassed(net)) _enterDrag();
   }
 
   /// 净位移过门槛后正式进入拖动态（原 onPanStart 的全部副作用）。
+  /// 幂等：raw 层与 pan 回调都会调，重复触发不重建状态。
   void _enterDrag() {
+    if (_dragging) return;
+    _probe(
+      'ENTER-DRAG press=${_pressClock.elapsedMilliseconds}ms ofs=$_offset',
+    );
     _spring.stop();
     _dragging = true;
     _panActive = true;
@@ -405,7 +518,12 @@ class _DouziPetPanelState extends State<_DouziPetPanel>
       // 净位移未过门槛：当作「还没开始拖」，人物不动、held 不写。
       // 门槛前的位移按 slop 语义吞掉，不补进 _offset（避免单击抖出一段位移）。
       final net = _netFromDown(details.globalPosition);
-      if (net == null || net < _kDragNetSlop) return;
+      _probe(
+        'panUpdate pre-gate net=${net?.toStringAsFixed(1)} '
+        'press=${_pressClock.elapsedMilliseconds}ms '
+        'at=${details.globalPosition} down=$_pointerDownGlobal',
+      );
+      if (!_dragGatePassed(net)) return;
       _enterDrag();
     }
     final halfW = math.max(0.0, _panelSize.width / 2);
@@ -420,9 +538,15 @@ class _DouziPetPanelState extends State<_DouziPetPanel>
     });
   }
 
-  void _onPanEnd(DragEndDetails details) => _release();
+  void _onPanEnd(DragEndDetails details) {
+    _probe('panEnd dragging=$_dragging');
+    _release();
+  }
 
-  void _onPanCancel() => _release();
+  void _onPanCancel() {
+    _probe('panCancel dragging=$_dragging');
+    _release();
+  }
 
   /// r22（#116）：竞技场占位用空 tap——不为点击做事（点击反馈由 riv 内部
   /// click listener 自触发 Tap trigger），只为让 pan 识别器不再「按下即胜」，
@@ -445,6 +569,7 @@ class _DouziPetPanelState extends State<_DouziPetPanel>
     _spring
       ..reset()
       ..animateWith(SpringSimulation(_returnSpring, 1, 0, 0));
+    _settleProbed = false;
   }
 
   void _setMood(bool grabbed) => _setBool(_moodProp, grabbed);
@@ -461,6 +586,9 @@ class _DouziPetPanelState extends State<_DouziPetPanel>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _heldVetoQueued = false;
       if (!mounted || _panActive) return;
+      if (_moodProp?.value ?? false) {
+        _probe('held-TRUE-without-flutter-drag (riv-side latch)');
+      }
       _setBool(_moodProp, false);
     });
     // 指针事件若没命中人物（rive 不重绘），仍保证有一帧来跑回调
@@ -527,23 +655,54 @@ class _DouziPetPanelState extends State<_DouziPetPanel>
               _trackedPointer = event.pointer;
               _pointerDownGlobal = event.position;
               _lastPointerGlobal = event.position;
+              _pressClock
+                ..reset()
+                ..start();
+              _armTapGuard();
+            } else {
+              _probe('STALE-DOWN tracked=$_trackedPointer new=${event.pointer}');
             }
+            _probe('down p=${event.pointer} at=${event.position}');
             _resetIdle();
-            _queueHeldVeto();
+            _squashHeld();
           },
           onPointerMove: (event) {
             if (event.pointer == _trackedPointer) {
               _lastPointerGlobal = event.position;
+              // r24 主门槛：raw 层拿到的位置最鲜（panStart 认领事件里
+              // recognizer 先于本 Listener 收到回调，DragStartDetails 可能
+              // 还报着落点；一帧甩过门槛的快拖在这里不能漏）。pan 未认领、
+              // 竞技场未开标时门槛过线也照样进拖拽——up 时由本 Listener
+              // 兜底 _release（见上）。净位移不足时静默（不写 held）。
+              if (!_dragging && _dragGatePassed(_netFromDown(event.position))) {
+                _enterDrag();
+              }
             }
-            _queueHeldVeto();
+            _squashHeld();
           },
           onPointerUp: (event) {
-            if (event.pointer == _trackedPointer) _clearTrackedPointer();
-            _queueHeldVeto();
+            _probe(
+              'up p=${event.pointer} tracked=$_trackedPointer '
+              'dragging=$_dragging grab=${_grab.value.toStringAsFixed(2)} '
+              'held=${_moodProp?.value}',
+            );
+            // raw 层进拖拽的序列（pan 未认领就过门槛）也要在 up 时松手
+            if (event.pointer == _trackedPointer) {
+              if (_dragging) _release();
+              _clearTrackedPointer();
+            }
+            _squashHeld();
           },
           onPointerCancel: (event) {
-            if (event.pointer == _trackedPointer) _clearTrackedPointer();
-            _queueHeldVeto();
+            _probe(
+              'cancel p=${event.pointer} tracked=$_trackedPointer '
+              'dragging=$_dragging',
+            );
+            if (event.pointer == _trackedPointer) {
+              if (_dragging) _release();
+              _clearTrackedPointer();
+            }
+            _squashHeld();
           },
           child: GestureDetector(
             key: kDouziPetPanelKey,

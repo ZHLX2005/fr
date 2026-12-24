@@ -16,8 +16,7 @@ final ringEnabledProvider =
 class RingEnabledNotifier extends StateNotifier<bool> {
   RingEnabledNotifier() : super(ConstGlobalRing.defaultEnabled);
 
-  /// 从 SharedPreferences 载入开关，失败回落默认值（圆环照常显示，
-  /// 不影响提交入口的可用性）。
+  /// 从 SharedPreferences 载入开关，失败回落默认值（默认关闭，不常驻悬浮）。
   Future<void> load() async {
     try {
       final prefs = await SharedPreferences.getInstance();

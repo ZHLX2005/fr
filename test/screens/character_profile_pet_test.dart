@@ -277,7 +277,7 @@ void main() {
     // 手指在屏上滚动（来回 ±10px）两条都能走到。r23 把「进拖动态」挪到净位移
     // （落点 → 当前位置）≥24px 之后：这里累计 80px、净位移始终 ≤20px，必须
     // 全程不进拖动态（无柔光/气泡、人物不动、held 不写）；随后小步真实拖拽
-    // （5px×6，净 30px）照常进入。
+    // （9px×6，净 54 ≥ 48 即时线，r24 起净 30 已进不了即时线）照常进入。
     final vm = await _pumpLoadedPage(tester);
     final held = vm.boolean('held');
     expect(held, isNotNull);
@@ -304,11 +304,13 @@ void main() {
     expect(_moodOpacity(tester), 0, reason: '滚动单击松手后同样不得点亮');
     expect(held!.value, isFalse, reason: '松手后 held 应保持 false');
 
-    // --- 小步真实拖拽（5px×6，净 30px ≥ 24）：照常进拖动态 ---
+    // --- 小步真实拖拽（9px×6，净 54 ≥ 48 即时线）：照常进拖动态 ---
+    // r24（#123）起 24-36px 的慢拖不再即时生效（点按保护窗 220ms），但
+    // 一步甩过 48px 的真实拖拽保持即时进入，且跟手、亮气泡、写 held。
     final drag = await tester.startGesture(center);
     await tester.pump();
     for (var i = 0; i < 6; i++) {
-      await drag.moveBy(const Offset(5, 0));
+      await drag.moveBy(const Offset(9, 0));
       await tester.pump(const Duration(milliseconds: 17));
     }
     expect(_petTranslation(tester).dx, greaterThan(5), reason: '真实拖拽应跟手');
@@ -316,7 +318,7 @@ void main() {
     expect(
       _moodOpacity(tester),
       greaterThan(0.9),
-      reason: '净位移过门槛的真实拖拽应照常点亮抓起反馈',
+      reason: '净位移过即时线的真实拖拽应照常点亮抓起反馈',
     );
     expect(held.value, isTrue, reason: '真实拖拽应写 held=true');
     await drag.up();
@@ -324,6 +326,156 @@ void main() {
       await tester.pump(const Duration(milliseconds: 50));
     }
     expect(_moodOpacity(tester), lessThan(0.05), reason: '放下后表情气泡应淡出');
+    expect(held.value, isFalse, reason: '松手应写 held=false');
+  }, skip: !_hasRiveNative());
+
+  testWidgets('douzi pet r24: slide tap stays clean, timed drag enters', (
+    tester,
+  ) async {
+    // 主诉 #123：真机「普通点击」的手指常带 24-36px 滑移，r23 的纯位移
+    // 门槛照样放行（模拟器探针实测 ENTER-DRAG + 嘿咻气泡）。r24 修复：
+    // 净位移 ≥24 需再按满 220ms 点按保护窗才进拖拽；一步 ≥48px 走即时线。
+    // 断言五段：(1) 滑动点按（净位移过 24、按 < 220ms、pan 已认领）经
+    // panStart/panUpdate 两处门槛都拒；(2) 按满保护窗后 panStart 过 24
+    // → 常规 lane 进入；(2b) 同段再验 panUpdate 半路放行；(3) 一步 48px+
+    // 即时 lane；各拖拽松手后回锚、held 复位。
+    final vm = await _pumpLoadedPage(tester);
+    final held = vm.boolean('held');
+    expect(held, isNotNull);
+    final center = tester.getCenter(find.byKey(kDouziPetPanelKey));
+
+    // --- (1) 滑动点按：净位移过 24 但按压 < 220ms → 不得进拖拽 ---
+    // 3 步累计 41px 逼 pan 认领（测试环境 kPanSlop=36），认领瞬间净位移
+    // 28.3 ≥ 24——正是 r23 会误放行的形状，r24 必须全程拒。
+    final slide = await tester.startGesture(center);
+    await tester.pump();
+    await slide.moveBy(const Offset(14, 7)); // net ≈ 15.6
+    await tester.pump(const Duration(milliseconds: 17));
+    await slide.moveBy(const Offset(14, 7)); // net ≈ 31.3（> 24，时窗未满）
+    await tester.pump(const Duration(milliseconds: 17));
+    await slide.moveBy(const Offset(0, -10)); // 累计 41 逼 pan 认领，net ≈ 28.3
+    await tester.pump(const Duration(milliseconds: 17));
+    expect(_moodOpacity(tester), 0, reason: '滑动点按（时窗未满）不得点亮抓起反馈');
+    expect(held!.value, isFalse, reason: '滑动点按不得写 held');
+    expect(_petTranslation(tester), Offset.zero, reason: '滑动点按不得拖动人物');
+    await slide.moveBy(const Offset(4, 2)); // pan 内继续微滑，net ≈ 31
+    await tester.pump(const Duration(milliseconds: 17));
+    expect(_moodOpacity(tester), 0, reason: '滑动点按 panUpdate 门槛同样要拒');
+    expect(_petTranslation(tester), Offset.zero);
+    await slide.moveBy(const Offset(-34, -17)); // 滚回落点附近
+    await tester.pump(const Duration(milliseconds: 17));
+    await slide.up();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(_moodOpacity(tester), 0, reason: '滑动点按松手后同样不得点亮');
+    expect(held.value, isFalse, reason: '滑动点按松手后 held 应保持 false');
+
+    // --- (1b) 滑出一小段后按住不动：保护窗到期由 Timer 补判进拖拽 ---
+    // 「滑过 24 后没有后续 move 事件」不靠事件驱动也能在窗满瞬间入拖
+    // （对齐 r18「按住不动 >250ms 出抓取脸，语义合理」）。
+    final hold = await tester.startGesture(center);
+    await tester.pump();
+    await hold.moveBy(const Offset(14, 7)); // net ≈ 15.6
+    await tester.pump(const Duration(milliseconds: 17));
+    await hold.moveBy(const Offset(14, 7)); // net ≈ 31.3，时窗未满仍拒
+    await tester.pump(const Duration(milliseconds: 17));
+    expect(_moodOpacity(tester), 0, reason: '时窗未满不得点亮');
+    // FakeAsync 推过保护窗（220ms），tapGuard Timer 到期补判：net 仍 ≥ 24
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump(const Duration(milliseconds: 160));
+    expect(
+      _moodOpacity(tester),
+      greaterThan(0.9),
+      reason: '滑出后按住不动，时窗满应由到期补判进入拖拽',
+    );
+    expect(held.value, isTrue, reason: 'tapGuard 进入拖拽应写 held=true');
+    await hold.up();
+    for (var i = 0; i < 40; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(_petTranslation(tester).dx.abs(), lessThan(0.5), reason: '应回锚');
+    expect(held.value, isFalse, reason: '松手应写 held=false');
+
+    // --- (2) 常规 lane：按满 220ms 保护窗 + 净位移过 24 → panStart 进入 ---
+    final timed = await tester.startGesture(center);
+    await tester.pump();
+    // 真实时间走满保护窗（_pressClock 是真时钟，FakeAsync pump 推不动）
+    await tester.runAsync(() async {
+      await Future<void>.delayed(const Duration(milliseconds: 280));
+    });
+    await timed.moveBy(const Offset(12, 6)); // net ≈ 13.4，位移不足
+    await tester.pump(const Duration(milliseconds: 17));
+    expect(_moodOpacity(tester), 0, reason: '位移不足 24 时按得再久也不进拖拽');
+    await timed.moveBy(const Offset(12, 6)); // net ≈ 26.8 ≥ 24，累计未认领
+    await tester.pump(const Duration(milliseconds: 17));
+    await timed.moveBy(const Offset(12, 6)); // 累计 40 逼 pan 认领，net ≈ 40
+    await tester.pump(const Duration(milliseconds: 17));
+    await tester.pump(const Duration(milliseconds: 160));
+    expect(
+      _moodOpacity(tester),
+      greaterThan(0.9),
+      reason: '时窗满 + 净位移过 24 应进拖拽（常规 lane）',
+    );
+    expect(held.value, isTrue, reason: '常规 lane 拖拽应写 held=true');
+    await timed.up();
+    var sawOvershoot = false;
+    for (var i = 0; i < 40; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+      final t = _petTranslation(tester);
+      if (t.dx < -1 || t.dy < -1) sawOvershoot = true;
+    }
+    expect(sawOvershoot, isTrue, reason: '松手应有欠阻尼回弹');
+    expect(_petTranslation(tester).dx.abs(), lessThan(0.5), reason: '应回锚');
+    expect(held.value, isFalse, reason: '松手应写 held=false');
+
+    // --- (2b) 常规 lane 半路放行：panStart 拒后，panUpdate 里过线进入 ---
+    // 来回抖使净位移始终 < 24 逼 panStart 拒，随后一步把净位移带过 24。
+    final mid = await tester.startGesture(center);
+    await tester.pump();
+    await tester.runAsync(() async {
+      await Future<void>.delayed(const Duration(milliseconds: 280));
+    });
+    await mid.moveBy(const Offset(14, 0));
+    await tester.pump(const Duration(milliseconds: 17));
+    await mid.moveBy(const Offset(-14, 0));
+    await tester.pump(const Duration(milliseconds: 17));
+    await mid.moveBy(const Offset(14, 0)); // 累计 42 逼认领，net ≈ 14 → 拒
+    await tester.pump(const Duration(milliseconds: 17));
+    expect(_moodOpacity(tester), 0, reason: '净位移不足，panStart 认领也应拒');
+    await mid.moveBy(const Offset(14, 0)); // net ≈ 28 ≥ 24 且时窗已满
+    await tester.pump(const Duration(milliseconds: 17));
+    await tester.pump(const Duration(milliseconds: 160));
+    expect(
+      _moodOpacity(tester),
+      greaterThan(0.9),
+      reason: 'panUpdate 半路过线应进拖拽（常规 lane）',
+    );
+    expect(held.value, isTrue);
+    await mid.up();
+    for (var i = 0; i < 40; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(_petTranslation(tester).dx.abs(), lessThan(0.5), reason: '应回锚');
+    expect(held.value, isFalse);
+
+    // --- (3) 即时 lane：一步 ≥ 48px，无视时窗立即进拖拽 ---
+    final yank = await tester.startGesture(center);
+    await tester.pump();
+    await yank.moveBy(const Offset(50, 25)); // net ≈ 55.9 ≥ 48
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 160));
+    expect(
+      _moodOpacity(tester),
+      greaterThan(0.9),
+      reason: '一步甩过 48px 的快速拖拽应即时进拖拽（即时 lane）',
+    );
+    expect(held.value, isTrue, reason: '即时 lane 拖拽应写 held=true');
+    await yank.up();
+    for (var i = 0; i < 40; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(_petTranslation(tester).dx.abs(), lessThan(0.5), reason: '应回锚');
     expect(held.value, isFalse, reason: '松手应写 held=false');
   }, skip: !_hasRiveNative());
 
