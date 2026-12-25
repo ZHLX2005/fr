@@ -298,3 +298,13 @@ flutter_launcher_icons:
   image_path: "res/IMG3_android.png"
   adaptive_icon_background: "#FFFFFF"
   adaptive_icon_foreground: "res/IMG3_android.png"
+
+# hooks user_defines（#140 r6）：sqlite3 hook 默认从 GitHub releases 拉预编译
+# sqlite3.dll，本机网络对 github.com 直连超时导致 flutter test 原生资产构建失败。
+# 改用 Windows 系统自带 winsqlite3.dll（dlopen 语义，不打包、不下载）；
+# Android/iOS 走 sqflite 平台实现，不受影响。
+hooks:
+  user_defines:
+    sqlite3:
+      source: system
+      name_windows: winsqlite3

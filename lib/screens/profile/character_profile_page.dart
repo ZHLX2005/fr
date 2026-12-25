@@ -54,10 +54,12 @@ const double kDouziSideRailNavClearance = 46;
 /// 导航换全局组件 AppNavBar.compact（悬浮小玻璃返回钮）。
 ///
 /// #117 加衣柜入口：左侧功能按钮区（#107 布局预留位）挂小玻璃钮。
-/// #124 起自由搭配：点击弹分类衣柜面板（衣服/帽饰/配饰三区），写 VM
-/// number `clothes` / `hat` / `accessory`（rive 侧 Clothes Mix / Hat Mix /
-/// Access Mix 状态机层驱动 + Q 弹 + 星光）；当前 runtime riv 无新属性时
-/// 停用，见 [DouziWardrobe]。
+/// #124 起自由搭配：三槽（衣服/帽饰/配饰）写 VM number `clothes` /
+/// `hat` / `accessory`（rive 侧 Clothes Mix / Hat Mix / Access Mix 状态机
+/// 层驱动 + Q 弹 + 星光）；旧 runtime riv 无新属性时停用，见 [DouziWardrobe]。
+/// #140 r6：衣柜呈现整体转 rive 内托盘——点击入口只写 VM `wardrobeUI`
+/// 切换托盘滑入/滑出，托盘色块由 rive 状态机 Listener 自写三槽，fr 挂
+/// listener 镜像落盘；#124 的模态底栏面板已删（Flutter 侧无衣柜 UI）。
 class CharacterProfilePage extends StatefulWidget {
   const CharacterProfilePage({super.key, this.onViewModel});
 
@@ -119,15 +121,17 @@ class _CharacterProfilePageState extends State<CharacterProfilePage>
     super.dispose();
   }
 
-  /// RiveWidgetBuilder onLoaded（VM 就绪）：接衣柜 + 保持原转发语义。
+  /// RiveWidgetBuilder onLoaded（VM 就绪）：接衣柜 + 接好感度 + 原转发。
   ///
-  /// 衣柜先行（旧 riv 无 outfit 属性 → 停用态，setState 刷新按钮灰置），
-  /// 转发目标不变：测试注入的 [CharacterProfilePage.onViewModel] 优先，
-  /// 否则好感度接线。
+  /// 衣柜先行（旧 riv 无三槽属性 → 停用态，setState 刷新按钮灰置）；
+  /// 好感度接线恒定执行（#140 r6：互动加分依赖 binder 绑定 VM affection，
+  /// 测试注入的 [CharacterProfilePage.onViewModel] 只做额外转发，不再
+  /// 顶替好感度接线）。
   void _onVmReady(rive.ViewModelInstance? vm) {
     _wardrobe.attach(vm);
+    _affectionBinder.attach(vm);
     if (mounted) setState(() {});
-    (widget.onViewModel ?? _affectionBinder.attach)(vm);
+    widget.onViewModel?.call(vm);
   }
 
   @override
@@ -154,6 +158,8 @@ class _CharacterProfilePageState extends State<CharacterProfilePage>
                 child: _DouziPetPanel(
                   fileLoader: _douziLoader,
                   onViewModel: _onVmReady,
+                  // #140 r6：互动好感加分（点击 +1 / 拖拽 +2，封顶 100）
+                  onInteraction: _affectionBinder.addInteraction,
                 ),
               ),
               // 左侧功能按钮栏（#107 左侧功能位，自上而下竖排）。
@@ -186,7 +192,8 @@ class _CharacterProfilePageState extends State<CharacterProfilePage>
 
   /// 衣柜入口钮（左栏第一位）：#107 预留左侧功能位，玻璃圆钮。
   /// 旧 riv 无三槽属性时灰置停用（点击无效不报错），换带三槽属性的新 riv
-  /// 后自动点亮；点击弹自由搭配面板（#124）。
+  /// 后自动点亮；点击切换 rive 内托盘滑入/滑出（#140 r6：写 VM
+  /// `wardrobeUI`，不再弹 Flutter 底部面板）。
   Widget _buildWardrobeButton() {
     return Opacity(
       opacity: _wardrobe.available ? 1.0 : 0.45,
@@ -198,7 +205,7 @@ class _CharacterProfilePageState extends State<CharacterProfilePage>
         iconSize: kDouziSideRailButtonIconSize,
         variant: BaseIconButtonVariant.glass,
         onTap: _wardrobe.available
-            ? () => unawaited(showDouziWardrobeSheet(context, _wardrobe))
+            ? () => setState(_wardrobe.toggleTray)
             : null,
       ),
     );
@@ -302,12 +309,20 @@ class _DouziSideRail extends StatelessWidget {
 /// 已知边界：pan 无重入守卫——弹簧未收敛时再次抓起，会以当前飞行偏移为
 /// 新基准续拖（视觉上偏移可叠加）；实测未复现异常，未做防御。
 class _DouziPetPanel extends StatefulWidget {
-  const _DouziPetPanel({required this.fileLoader, this.onViewModel});
+  const _DouziPetPanel({
+    required this.fileLoader,
+    this.onViewModel,
+    this.onInteraction,
+  });
 
   final rive.FileLoader fileLoader;
 
   /// 文件加载完成（VM 实例就绪）时回调；好感度接线用，可空。
   final void Function(rive.ViewModelInstance? vm)? onViewModel;
+
+  /// #140 r6：互动好感加分回调（点击 dragged:false / 拖拽 dragged:true），
+  /// 返回加分后 VM 值（未接线为 null）。可空。
+  final int? Function({required bool dragged})? onInteraction;
 
   @override
   State<_DouziPetPanel> createState() => _DouziPetPanelState();
@@ -322,10 +337,18 @@ class _DouziPetPanelState extends State<_DouziPetPanel>
     ratio: 0.52,
   );
 
-  /// #113：人物占位缩放（1.0 = 原全屏占位）。宽高同比例减半，居中显示。
+  /// #113：人物占位缩放（1.0 = 原全屏占位）。宽高同比例，居中显示。
   /// 拖动夹紧仍以整块面板 [_panelSize] 为界（人物中心不越出画布），
-  /// 不随缩放收窄——保证缩小后仍可满画布拖动、且中心始终可见不穿帮。
-  static const double kDouziPetScale = 0.5;
+  /// 不随缩放收窄——保证仍可满画布拖动、且中心始终可见不穿帮。
+  ///
+  /// #140 r6 回调全屏占位（0.5 → 1.0）：12-25 起 runtime 画板即全屏
+  /// 9:16（540×960，rive 侧自带好感度条与衣柜托盘的整页布局），`Fit.contain`
+  /// 下 0.5 档把整块画板压进 16% 宽的居中盒——人物仅 62×80dp（画布宽
+  /// 16%），好感度条与托盘同步缩小，即主人本轮「画布太小」的主诉。
+  /// 1.0 档实测（390×844 画布）：人物 123×161dp（宽 31%），左缘 133.5dp
+  /// 不遮左栏（右缘 60dp）与返回钮；好感度条落画布 88.5% 高处、托盘
+  /// 滑入区在右半屏——均为 rive 画板原生布局位。
+  static const double kDouziPetScale = 1.0;
 
   /// 回锚模拟值：1（拖拽位置）→ 0（锚点），过冲时为负值
   late final AnimationController _spring =
@@ -577,6 +600,9 @@ class _DouziPetPanelState extends State<_DouziPetPanel>
     });
     _grab.forward();
     _setMood(true);
+    // #140 r6：一次真实拖拽记一次好感加分（+2）。_enterDrag 幂等，
+    // 每次指针序列至多触发一次。
+    widget.onInteraction?.call(dragged: true);
   }
 
   void _onPanUpdate(DragUpdateDetails details) {
@@ -619,7 +645,15 @@ class _DouziPetPanelState extends State<_DouziPetPanel>
   /// r22（#116）：竞技场占位用空 tap——不为点击做事（点击反馈由 riv 内部
   /// click listener 自触发 Tap trigger），只为让 pan 识别器不再「按下即胜」，
   /// 单击不再进拖动态。见类文档 r22 节。
-  void _onPanelTap() {}
+  ///
+  /// #140 r6：单击在此记一次好感加分（+1）——点按=「互动一下」，rive 侧
+  /// drag.luau 计数在 0.1.11 下失效，fr 侧是好感度唯一增长入口。托盘点按
+  /// （衣柜托盘展开时）不加：托盘区域是选衣交互，不触发本回调（riv 内部
+  /// listener 命中色块时本 tap 识别器仍会触发，但色块写入走 VM 镜像，
+  /// 重复 +1 无副作用边界——语义上点托盘也算互动，保留不排除）。
+  void _onPanelTap() {
+    widget.onInteraction?.call(dragged: false);
+  }
 
   void _release() {
     if (!_dragging) return;

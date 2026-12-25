@@ -1,6 +1,6 @@
-// 小豆子衣柜自由搭配（#124r5：单 outfit 预设 → 三槽任意组合）验证：
-// 入口恒在、旧 riv（无 clothes/hat/accessory 属性）优雅停用不报错；换带
-// 三槽属性的新 riv 后同一测试自动升级为面板选档断言（写 VM + 落盘）。
+// 小豆子衣柜自由搭配验证：入口恒在、旧 riv（无 clothes/hat/accessory 属性）
+// 优雅停用不报错；换带三槽属性的新 riv 后同一测试自动升级为托盘切换断言
+// （#140 r6：按钮写 VM wardrobeUI 切换 rive 内托盘 + VM→盘镜像落盘）。
 // 纯 store 测试（持久化往返 / 越界夹取 / 旧键迁移）不依赖 rive，无 skip 闸门。
 //
 // widget 测试需要 rive_native.dll 才能解码 douzi.riv：
@@ -70,37 +70,28 @@ void main() {
     );
 
     if (clothes == null) {
-      // 12-23 runtime riv（无三槽属性）：停用——点击不报错、不弹面板、
+      // 旧 runtime riv（无三槽属性）：停用——点击不报错、不展开托盘、
       // 页面继续存活（#110/#117 先例：缺属性则链停用）。
       await tester.tap(find.byKey(kDouziWardrobeKey), warnIfMissed: false);
       await tester.pump();
       expect(tester.takeException(), isNull, reason: '停用点击不应抛错');
       expect(find.byType(rive.RiveWidget, skipOffstage: false), findsOneWidget);
     } else {
-      // 新 riv（带三槽属性）：点入口弹面板，点「圣诞毛衣」芯片写 VM。
-      // #131r12 起面板内容滚动包裹（三分类芯片超半屏上限），底部芯片
-      // 点前先 ensureVisible 滚进可视区。
-      expect(clothes.value, 0, reason: '空存储时初始衣服档应为 0（原装裙）');
-      // 不能用 pumpAndSettle：RiveWidget 连续动画永不 settle。
+      // 新 riv（带三槽属性）：点入口 = 切换 rive 内托盘（#140 r6）——
+      // 不弹 Flutter 模态面板，写 VM wardrobeUI=true（托盘滑入）。
+      final wardrobeUI = vm.boolean('wardrobeUI');
+      expect(wardrobeUI, isNotNull, reason: '12-25 riv 应带 wardrobeUI 属性');
+      expect(wardrobeUI!.value, isFalse, reason: '初始托盘应收起');
       await tester.tap(find.byKey(kDouziWardrobeKey));
       await tester.pump(const Duration(milliseconds: 400));
-      expect(find.text('衣柜自由搭配'), findsOneWidget,
-          reason: '点衣柜入口应弹自由搭配面板');
-      await tester.ensureVisible(find.text('圣诞毛衣'));
-      await tester.pump(const Duration(milliseconds: 100));
-      await tester.tap(find.text('圣诞毛衣'));
-      await tester.pump(const Duration(milliseconds: 100));
-      expect(clothes.value, 7, reason: '点圣诞毛衣芯片应写 clothes=7');
-      await tester.ensureVisible(find.text('草帽'));
-      await tester.pump(const Duration(milliseconds: 100));
-      await tester.tap(find.text('草帽'));
-      await tester.pump(const Duration(milliseconds: 100));
-      expect(vm.number('hat')!.value, 5, reason: '点草帽芯片应写 hat=5');
-      await tester.ensureVisible(find.text('围巾'));
-      await tester.pump(const Duration(milliseconds: 100));
-      await tester.tap(find.text('围巾'));
-      await tester.pump(const Duration(milliseconds: 100));
-      expect(vm.number('accessory')!.value, 2, reason: '点围巾芯片应写 accessory=2');
+      expect(wardrobeUI.value, isTrue,
+          reason: '点衣柜入口应写 wardrobeUI=true（rive 托盘滑入）');
+      expect(find.text('衣柜自由搭配'), findsNothing,
+          reason: '#140 r6 起 Flutter 侧不再有模态衣柜面板');
+      // 再点一次收回托盘。
+      await tester.tap(find.byKey(kDouziWardrobeKey));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(wardrobeUI.value, isFalse, reason: '再点入口应收回托盘');
     }
   }, skip: !_hasRiveNative());
 
@@ -148,38 +139,61 @@ void main() {
     }
   }, skip: !_hasRiveNative());
 
-  testWidgets('wardrobe: panel open/close writes VM wardrobeUI (131r12)', (
+  testWidgets('wardrobe: tray toggle writes VM wardrobeUI (140 r6)', (
     tester,
   ) async {
-    // #131r12 最小接线：fr 衣柜面板开/关 → rive 根 VM boolean `wardrobeUI`
-    // （true=rive 内托盘滑入 / false=滑出，#128 语义）。旧 riv 无此属性时
-    // 面板照常开关、写入静默降级（不报错）。
+    // #140 r6：衣柜按钮切换 rive 内托盘——开→wardrobeUI=true（托盘滑入），
+    // 再点→false（滑出）；全程无 Flutter 模态面板。旧 riv 无此属性时
+    // 点击不报错即算通过（静默降级）。
     final vm = await _pumpLoadedPage(tester);
     final wardrobeUI = vm.boolean('wardrobeUI');
 
-    await tester.tap(find.byKey(kDouziWardrobeKey), warnIfMissed: false);
-    await tester.pump(const Duration(milliseconds: 400));
-    expect(find.text('衣柜自由搭配'), findsOneWidget,
-        reason: '点衣柜入口应弹自由搭配面板');
-
     if (wardrobeUI == null) {
-      // 12-23 旧 riv：无 wardrobeUI 属性——面板开关不报错即算通过。
+      // 旧 riv：无 wardrobeUI 属性——按钮点击不报错即算通过。
+      await tester.tap(find.byKey(kDouziWardrobeKey), warnIfMissed: false);
+      await tester.pump();
       expect(tester.takeException(), isNull);
-      await tester.tapAt(const Offset(400, 20));
-      await tester.pump(const Duration(milliseconds: 400));
-      expect(find.text('衣柜自由搭配'), findsNothing,
-          reason: '点 scrim 应关闭面板');
-      expect(tester.takeException(), isNull);
-    } else {
-      expect(wardrobeUI.value, isTrue,
-          reason: '面板打开应写 wardrobeUI=true（rive 托盘滑入）');
-      // 关面板（点 scrim 外区域）→ whenComplete 写 false。
-      await tester.tapAt(const Offset(400, 20));
-      await tester.pump(const Duration(milliseconds: 500));
-      expect(find.text('衣柜自由搭配'), findsNothing, reason: '面板应已关闭');
-      expect(wardrobeUI.value, isFalse,
-          reason: '面板关闭应写 wardrobeUI=false（托盘滑出）');
+      return;
     }
+    expect(wardrobeUI.value, isFalse, reason: '初始托盘应收起');
+
+    // 开
+    await tester.tap(find.byKey(kDouziWardrobeKey));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(wardrobeUI.value, isTrue,
+        reason: '点衣柜入口应写 wardrobeUI=true（rive 托盘滑入）');
+    expect(find.text('衣柜自由搭配'), findsNothing,
+        reason: '模态底栏面板已删，不应出现');
+
+    // 关
+    await tester.tap(find.byKey(kDouziWardrobeKey));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(wardrobeUI.value, isFalse, reason: '再点入口应写 wardrobeUI=false');
+    expect(tester.takeException(), isNull);
+  }, skip: !_hasRiveNative());
+
+  testWidgets('wardrobe: tray pick mirrors VM slots to store (140 r6)', (
+    tester,
+  ) async {
+    // #140 r6：托盘色块点击由 rive 状态机 Listener 自写 VM 三槽（不经过
+    // fr 侧 set 系列落盘）——fr 在 attach 时挂三槽 listener，把 VM 变化
+    // 镜像回 SharedPreferences。这里模拟托盘点击：直接写 VM 三槽（与
+    // rive Listener 写入同路径），断言镜像落盘生效。
+    final vm = await _pumpLoadedPage(tester);
+    // 加载播种已把空存储（全 0）写回盘上，先记基线再改档。
+    expect((await DouziWardrobeStore.load()), const DouziOutfitSelection(),
+        reason: '空存储加载后盘上应为全 0 基线');
+
+    // 直接写 VM（托盘 Listener 的等价路径）
+    vm.number('clothes')!.value = 3;
+    vm.number('hat')!.value = 2;
+    vm.number('accessory')!.value = 1;
+    // listener 回调经状态机 advance 分发（handleCallbacks）——pump 若干帧
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pump(const Duration(milliseconds: 200));
+    final stored = await DouziWardrobeStore.load();
+    expect(stored, const DouziOutfitSelection(clothes: 3, hat: 2, accessory: 1),
+        reason: '托盘改档（VM 写入）应镜像落盘');
   }, skip: !_hasRiveNative());
 
   test('wardrobe store: roundtrip, clamps, guards garbage per slot', () async {

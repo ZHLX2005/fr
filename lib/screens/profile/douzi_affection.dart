@@ -51,6 +51,11 @@ class DouziAffectionStore {
 ///
 /// - `attach`（RiveWidgetBuilder onLoaded）：绑 `number('affection')`，
 ///   异步把当日存量写进 VM（盘 → VM，取 max 防 overseed）；
+/// - `addInteraction`（#140 r6）：fr 侧互动加分——单次点击 +1、拖拽
+///   抓起 +2，写入 VM 并随 `saveToStore` 落盘。rive 侧 drag.luau 在
+///   rive_native 0.1.11 下报 `drag:905 artboard is not a valid method
+///   of Context`（contained error），脚本计数不生效，fr 侧加分是好感度
+///   唯一增长来源；
 /// - `saveToStore`（App paused/inactive/hidden、页面 dispose）：
 ///   同步读 VM 回存（VM → 盘）；
 /// - `resetIfNewDay`（App resumed）：跨天把 VM 归零并盖章当天。
@@ -60,6 +65,13 @@ class DouziAffectionStore {
 class DouziAffectionBinder {
   rive.ViewModelInstanceNumber? _prop;
   bool _disposed = false;
+
+  /// 单次互动加分：点击 +1，拖拽（抓起）+2。
+  static const int _tapGain = 1;
+  static const int _dragGain = 2;
+
+  /// 好感度上限（rive 侧 affection_bar 0..100 满档，#129 满 100 特殊动效）。
+  static const int maxAffection = 100;
 
   /// onLoaded 时接 VM：绑属性并异步播种当日存量。
   void attach(rive.ViewModelInstance? vm) {
@@ -75,6 +87,19 @@ class DouziAffectionBinder {
     if (prop.value < stored) {
       prop.value = stored.toDouble();
     }
+  }
+
+  /// fr 侧互动加分（#140 r6）：按互动类型给 VM `affection` 增加
+  /// [_tapGain]/[_dragGain]，封顶 [maxAffection]；返回加分后的当前值
+  /// （未接线时返回 null）。落盘走节流（立即值由 VM 持有，pause/dispose
+  /// 统一回存），不逐次写 SharedPreferences。
+  int? addInteraction({required bool dragged}) {
+    final prop = _prop;
+    if (_disposed || prop == null) return null;
+    final gain = dragged ? _dragGain : _tapGain;
+    final next = (prop.value.round() + gain).clamp(0, maxAffection);
+    prop.value = next.toDouble();
+    return next;
   }
 
   /// 同步读 VM 回存（生命周期暂停 / 页面收尾时调用）。

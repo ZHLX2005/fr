@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:rive/rive.dart' as rive;
 
@@ -160,23 +159,34 @@ class DouziWardrobeStore {
 /// outfit_pop Q 弹 + 星光），fr 侧只需写 VM number。旧 `outfit` /
 /// tourStart 语义原样保留在 riv 内，fr 不参与。
 ///
-/// 当前 fr runtime `assets/rive/douzi.riv` 已换 12-24 去水印版（#131r12，
-/// 云端 rev 51532703 导出，VM 19 属性齐全）：`number('clothes')` 等全部
-/// 命中、[available] true、衣柜按钮点亮；12-23 旧 riv（无新属性）时取到
-/// null → available false、setClothes 等返回 false，按钮灰置不报错
-/// （照 #110/#117 先例：旧 riv 缺属性则链停用）。
-/// #131r12：补 `wardrobeUI` boolean 最小接线——fr 衣柜面板开/关同步写
-/// rive 根 VM `wardrobeUI`（true=rive 内托盘滑入 / false=滑出，#128 语义），
-/// 见 [DouziWardrobe.setPanelVisible] 与 [showDouziWardrobeSheet]。
+/// 当前 fr runtime `assets/rive/douzi.riv` 已换 12-25 去水印版（#138r14，
+/// VM 19 属性齐全）：`number('clothes')` 等全部命中、[available] true、
+/// 衣柜按钮点亮；旧 riv（无新属性）时取到 null → available false、
+/// setClothes 等返回 false，按钮灰置不报错（照 #110/#117 先例：旧 riv
+/// 缺属性则链停用）。
+///
+/// #140 r6：衣柜呈现全量转 rive 内托盘——fr 不再弹底部模态面板，衣柜
+/// 按钮只切换根 VM boolean `wardrobeUI`（true=托盘滑入 / false=滑出，
+/// rive 内含滑入/滑出动效）。托盘内色块点击由 rive 状态机 Listener 自写
+/// VM 三槽（0.1.11 实测：点帽饰/配饰色块 clothes/hat/accessory 真实变化），
+/// fr 侧通过 [attach] 挂三槽 listener 把 VM 变化镜像回 SharedPreferences
+/// （VM → 盘），换页 / 重启后播种恢复。fr 侧 set 系列保留：程序化改档
+/// （测试 / 未来外部入口）仍走写 VM + 落盘。
 class DouziWardrobe {
   rive.ViewModelInstanceNumber? _clothes;
   rive.ViewModelInstanceNumber? _hat;
   rive.ViewModelInstanceNumber? _accessory;
 
   /// rive 根 VM boolean `wardrobeUI`（#128：true=托盘滑入显示 /
-  /// false=滑出隐藏）；12-23 旧 riv 无此属性时为 null（写入方静默降级）。
+  /// false=滑出隐藏）；旧 riv 无此属性时为 null（写入方静默降级）。
   rive.ViewModelInstanceBoolean? _wardrobeUI;
   bool _disposed = false;
+
+  /// 三槽 VM → 盘镜像 listener（托盘点击不经过 fr，落盘靠这里）。
+  final List<rive.ViewModelInstanceNumber> _mirrored = [];
+
+  /// 托盘当前是否展开（VM `wardrobeUI` 实时值；未接线为 false）。
+  bool get trayVisible => _wardrobeUI?.value ?? false;
 
   /// riv 是否带三槽属性（决定衣柜按钮可用性）。
   bool get available =>
@@ -202,14 +212,34 @@ class DouziWardrobe {
     );
   }
 
-  /// onLoaded 时接 VM：绑三槽属性与 wardrobeUI 开关，并异步播种已存选择
-  /// （盘 → VM）。
+  /// onLoaded 时接 VM：绑三槽属性与 wardrobeUI 开关，异步播种已存选择
+  /// （盘 → VM），并给三槽挂 VM → 盘镜像 listener（托盘内点击自写 VM，
+  /// 落盘靠 listener 同步）。
   void attach(rive.ViewModelInstance? vm) {
     _clothes = vm?.number('clothes');
     _hat = vm?.number('hat');
     _accessory = vm?.number('accessory');
     _wardrobeUI = vm?.boolean('wardrobeUI');
+    _mirrorSlots();
     unawaited(_seed());
+  }
+
+  /// 给三槽挂 listener：VM 值变化（托盘点击）→ 异步落盘镜像。
+  void _mirrorSlots() {
+    final clothes = _clothes;
+    final hat = _hat;
+    final accessory = _accessory;
+    if (clothes == null || hat == null || accessory == null) return;
+    for (final prop in [clothes, hat, accessory]) {
+      prop.addListener((_) => _persistMirror());
+      _mirrored.add(prop);
+    }
+  }
+
+  /// 把当前三槽 VM 值写回 SharedPreferences（托盘点击镜像落盘）。
+  void _persistMirror() {
+    if (_disposed) return;
+    unawaited(DouziWardrobeStore.save(selection));
   }
 
   Future<void> _seed() async {
@@ -245,23 +275,24 @@ class DouziWardrobe {
     return true;
   }
 
-  /// 写 rive 根 VM boolean `wardrobeUI`（#128 语义：true=托盘滑入显示 /
-  /// false=滑出隐藏）。旧 riv 无此属性时为 no-op（静默降级）。
-  ///
-  /// #131r12 最小接线：fr 衣柜面板开/关 → VM `wardrobeUI`，让 rive 内
-  /// 托盘随 fr 面板同步显隐（滑动动效在 riv 内）。
-  void setPanelVisible(bool visible) {
+  /// 切换 rive 内托盘显隐（#140 r6：衣柜唯一入口）——写根 VM boolean
+  /// `wardrobeUI`（true=托盘滑入 / false=滑出，滑行动效在 riv 内）。
+  /// 返回切换后的显隐值；旧 riv 无此属性时 no-op 返回 false（静默降级）。
+  bool toggleTray() {
     final prop = _wardrobeUI;
-    if (_disposed || prop == null) return;
-    if (prop.value != visible) {
-      prop.value = visible;
-    }
+    if (_disposed || prop == null) return false;
+    prop.value = !prop.value;
+    return prop.value;
   }
 
-  /// 收尾：解除绑定（此后不再触碰 VM）。选择在每次 set 时即时落盘，
-  /// 无需 dispose 时回存。
+  /// 收尾：解除绑定（此后不再触碰 VM）。选择落盘由三槽镜像 listener
+  /// （托盘点击）与 set 系列（程序化改档）即时完成，dispose 无需回存。
   void dispose() {
     _disposed = true;
+    for (final prop in _mirrored) {
+      prop.clearListeners();
+    }
+    _mirrored.clear();
     _clothes = null;
     _hat = null;
     _accessory = null;
@@ -269,120 +300,7 @@ class DouziWardrobe {
   }
 }
 
-/// 各槽位的中文名（面板呈现用）。
-const List<String> kDouziClothesLabels = [
-  '原装裙',
-  '蓝裙',
-  '蓬蓬裙',
-  'T恤短裤',
-  '连帽衫',
-  '背带裤',
-  '海军领裙',
-  '圣诞毛衣',
-];
-const List<String> kDouziHatLabels = [
-  '无',
-  '猫耳',
-  '贝雷',
-  '圣诞帽',
-  '麋鹿角',
-  '草帽',
-  '蝴蝶结',
-];
-const List<String> kDouziAccessoryLabels = ['无', '墨镜', '围巾'];
-
-/// 衣柜自由搭配面板（#124）：模态底栏，三分类区各自一组选择芯片。
-///
-/// 点芯片即写 VM 并落盘（Q 弹在 riv 内）；当前档高亮。旧 riv（无新属性）
-/// 不会走到这里——入口按钮已按 [DouziWardrobe.available] 停用。
-/// #131r12：面板开/关同步写 VM `wardrobeUI`（rive 内托盘滑入/滑出，
-/// 见 [DouziWardrobe.setPanelVisible]）；三分类芯片总高超出面板半屏上限
-/// （800×600 测试面 Column 溢出 39px、底部芯片点不到），改为滚动内容
-/// 包裹——矮屏下溢出变可滚动，其余布局语义不变。
-Future<void> showDouziWardrobeSheet(
-  BuildContext context,
-  DouziWardrobe wardrobe,
-) {
-  wardrobe.setPanelVisible(true);
-  return showModalBottomSheet<void>(
-    context: context,
-    showDragHandle: true,
-    builder: (sheetContext) {
-      return StatefulBuilder(
-        builder: (sheetContext, setSheetState) {
-          final selection = wardrobe.selection;
-          Widget section(
-            String title,
-            List<String> labels,
-            int current,
-            ValueChanged<int> onPicked,
-          ) {
-            return Padding(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(title, style: Theme.of(sheetContext).textTheme.titleSmall),
-                  const SizedBox(height: 4),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 4,
-                    children: [
-                      for (var i = 0; i < labels.length; i++)
-                        ChoiceChip(
-                          label: Text(labels[i]),
-                          selected: current == i,
-                          onSelected: (_) {
-                            onPicked(i);
-                            setSheetState(() {});
-                          },
-                        ),
-                    ],
-                  ),
-                ],
-              ),
-            );
-          }
-
-          return SafeArea(
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                Padding(
-                  padding: const EdgeInsets.only(left: 16, bottom: 4),
-                  child: Text(
-                    '衣柜自由搭配',
-                    style: Theme.of(sheetContext).textTheme.titleMedium,
-                  ),
-                ),
-                section(
-                  '衣服',
-                  kDouziClothesLabels,
-                  selection.clothes,
-                  wardrobe.setClothes,
-                ),
-                section(
-                  '帽饰',
-                  kDouziHatLabels,
-                  selection.hat,
-                  wardrobe.setHat,
-                ),
-                section(
-                  '配饰',
-                  kDouziAccessoryLabels,
-                  selection.accessory,
-                  wardrobe.setAccessory,
-                ),
-                const SizedBox(height: 8),
-              ],
-              ),
-            ),
-          );
-        },
-      );
-    },
-  ).whenComplete(() => wardrobe.setPanelVisible(false));
-}
+// #140 r6：#124 的模态底栏衣柜面板（showDouziWardrobeSheet + 三分类
+// ChoiceChip + 槽位中文名表）已随「衣柜转 rive 内托盘」整体删除——托盘
+// 内色块点击由 rive 状态机 Listener 自写 VM 三槽，fr 只保留按钮切换
+// `wardrobeUI` 与 VM → 盘镜像落盘，Flutter 侧不再有任何衣柜 UI。
