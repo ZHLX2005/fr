@@ -11,11 +11,11 @@ import 'nav_catalog.dart';
 const _kCapacityKey = 'nav_bar_capacity';
 const _kPinsKey = 'nav_pin_ids';
 
-/// 出厂默认：个人 · 实验室浏览壳（fr 33 起 Time 核心容器退役，其模块
-/// 时钟/日历/节拍器/番茄钟/课程表以 Lab demo 身份独立钉选）。
+/// 出厂默认：实验室浏览壳（fr 143 起 profile 容器退役——banner / 原生功能
+/// 测试迁为 Lab demo；#140 彩蛋链经设置页页头进入）。
 const kDefaultNavPins = <String>[
-  'core-profile',
   'core-lab',
+  'core-games',
 ];
 
 List<String> sanitizePinIds(List<String> raw) {

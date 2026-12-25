@@ -20,7 +20,7 @@ class TextLinkMessageWidgetStrategy
 const String _mock = '''欢迎使用 Link Text！这是一条支持内部跳转的纯文本消息。
 
 试试点击这些链接:
-- 打开 [个人中心](fr://lab/core/profile)
+- 打开 [轮播图 Banner](fr://lab/demo/banner)
 - 跳转 [课表](fr://lab/core/timetable)
 - 回到 [AI 助手](fr://lab/core/home)
 - 试用 [时钟](fr://lab/demo/clock)

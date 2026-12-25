@@ -19,7 +19,7 @@ import '../../core/ui/brand/fr_wordmark.dart';
 import '../../core/ui/brand/pea_pod_palette.dart';
 import '../../core/ui/global/nav/main.dart';
 import '../theme/theme_page.dart';
-import '../profile/easter_egg_menu_page.dart';
+import '../easter_egg/easter_egg_menu_page.dart';
 import 'const_settings.dart';
 import 'pin_editor_sheet.dart';
 import 'pinned_grid.dart';

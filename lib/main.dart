@@ -281,8 +281,8 @@ class MyApp extends ConsumerWidget {
         onGenerateRoute: (settings) {
           // Task 8: 删 /lab 特殊分支 — fr://lab 走 frRouter 统一处理。
           //
-          // ★ web 端入口收敛：不渲染主页三 Tab 容器（Profile / Time 心流 /
-          //   AI 助手）及底部导航，任意 URL 都直接落到游戏中心 —— 游戏中心
+          // ★ web 端入口收敛：不渲染主壳（MainScreen 快捷底栏 + 钉选页），
+          //   任意 URL 都直接落到游戏中心 —— 游戏中心
           //   就是 web 端的全部界面。kIsWeb 是编译期常量，原生 AOT 构建会把
           //   该分支摇树剔除，GameCenterPage 不会进原生包的执行路径。
           // ★ 首帧直接就是 MainScreen。

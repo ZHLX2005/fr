@@ -23,12 +23,12 @@ void main() {
       addTearDown(container.dispose);
       final notifier = container.read(navPinsProvider.notifier);
 
-      await notifier.setPins(['core-profile', 'core-games', 'core-lab']);
+      await notifier.setPins(['core-theme', 'core-games', 'core-lab']);
       expect(container.read(navPinsProvider).pinIds.length, 3);
 
       await notifier.removePin('core-games');
       final next = container.read(navPinsProvider).pinIds;
-      expect(next, ['core-profile', 'core-lab']);
+      expect(next, ['core-theme', 'core-lab']);
       expect(next.contains('core-games'), isFalse);
     });
 
@@ -37,11 +37,11 @@ void main() {
       addTearDown(container.dispose);
       final notifier = container.read(navPinsProvider.notifier);
 
-      await notifier.setPins(['core-profile', 'core-games', 'core-lab']);
+      await notifier.setPins(['core-theme', 'core-games', 'core-lab']);
       await notifier.removePin('nonexistent-id');
       expect(
         container.read(navPinsProvider).pinIds,
-        ['core-profile', 'core-games', 'core-lab'],
+        ['core-theme', 'core-games', 'core-lab'],
       );
     });
 
@@ -50,9 +50,9 @@ void main() {
       addTearDown(container.dispose);
       final notifier = container.read(navPinsProvider.notifier);
 
-      await notifier.setPins(['core-profile']);
-      await notifier.removePin('core-profile');
-      expect(container.read(navPinsProvider).pinIds, ['core-profile']);
+      await notifier.setPins(['core-theme']);
+      await notifier.removePin('core-theme');
+      expect(container.read(navPinsProvider).pinIds, ['core-theme']);
     });
   });
 }

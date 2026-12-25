@@ -58,9 +58,9 @@ void main() {
       ),
     );
     await container.read(navPinsProvider.notifier).setPins([
-      'core-profile',
       'core-games',
       'core-lab',
+      'core-theme',
     ]);
     await tester.pumpAndSettle();
 

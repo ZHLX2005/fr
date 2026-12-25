@@ -15,7 +15,6 @@ import '../../screens/lab/demo_detail_page.dart';
 import '../game_center/game_meta.dart';
 import '../../screens/game_center/game_center_container.dart';
 import '../../screens/lab/lab_container.dart';
-import '../../screens/profile/profile_container.dart';
 import '../../screens/theme/theme_page.dart';
 import 'nav_builder_registry.dart';
 import 'nav_entry.dart';
@@ -62,14 +61,6 @@ List<NavEntry> buildNavCatalog() {
       group: NavGroup.core,
       subtitle: '封面浏览壳',
       builder: (_) => const GameCenterPage(),
-    ),
-    NavEntry(
-      id: 'core-profile',
-      title: '个人',
-      icon: Icons.person_outline_rounded,
-      group: NavGroup.core,
-      subtitle: 'Banner / 彩蛋（可选钉选）',
-      builder: (_) => const ProfilePage(),
     ),
     NavEntry(
       id: kSettingsNavId,

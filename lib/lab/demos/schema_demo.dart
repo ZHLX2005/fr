@@ -91,7 +91,7 @@ class _SchemaDemoPageState extends State<_SchemaDemoPage> {
   ///
   /// 三类路由：
   /// - 静态：fr://lab、fr://timetable、fr://notion/image-host、fr://notion/create-page
-  /// - 核心页：fr://lab/core/{profile|home|focus|timetable}
+  /// - 核心页：fr://lab/core/{home|focus|timetable}
   /// - Demo：fr://lab/demo/{slug}（从 demoRegistry 动态生成，title 显示 + slug 跳转）
   Widget _buildRouteOverview(
     BuildContext context,
@@ -110,7 +110,7 @@ class _SchemaDemoPageState extends State<_SchemaDemoPage> {
                 Text('可访问路由总览', style: theme.textTheme.titleMedium),
                 Spacer(),
                 Text(
-                  '${demos.length + 8} 条',
+                  '${demos.length + 7} 条',
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: theme.colorScheme.outline,
                   ),
@@ -152,7 +152,7 @@ class _SchemaDemoPageState extends State<_SchemaDemoPage> {
             Wrap(
               spacing: 8,
               runSpacing: 8,
-              children: ['profile', 'home', 'focus', 'timetable']
+              children: ['home', 'focus', 'timetable']
                   .map((k) {
                     final url = 'fr://lab/core/$k';
                     return ActionChip(

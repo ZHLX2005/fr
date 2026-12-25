@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:xiaodouzi_fr/screens/profile/profile_container.dart';
+import 'package:xiaodouzi_fr/lab/demos/banner_demo/banner_demo.dart';
 
 void main() {
   setUp(() {

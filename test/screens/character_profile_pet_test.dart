@@ -12,7 +12,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:rive/rive.dart' as rive;
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:xiaodouzi_fr/screens/profile/character_profile_page.dart';
+import 'package:xiaodouzi_fr/screens/easter_egg/character_profile_page.dart';
 
 bool _hasRiveNative() {
   if (Platform.isWindows) {

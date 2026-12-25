@@ -27,11 +27,14 @@ void main() {
       expect(handler, isNot(isA<LabIndexHandler>()));
     });
 
-    test('fr://lab/core/profile → LabCoreHandler（不是 LabIndexHandler）', () async {
+    test('fr://lab/core/profile → LabCoreHandler（fr 143 profile 容器退役，不再映射页面）', () async {
       final match = await frRouter.resolve('fr://lab/core/profile');
       expect(match, isNotNull);
       expect(match!.authority, 'lab/core/profile');
       expect(match.path, 'core/profile');
+      // URL 前缀仍命中 LabCoreHandler（不是 LabIndexHandler），但 pageKey
+      // 'profile' 已从 handler 的页面映射里退役（#143：profile 容器删除，
+      // banner / 原生功能测试迁为 fr://lab/demo/{banner|native-test}）。
       final handler = frRouter.findHandler(match.authority);
       expect(handler, isA<LabCoreHandler>());
       expect(handler, isNot(isA<LabIndexHandler>()));

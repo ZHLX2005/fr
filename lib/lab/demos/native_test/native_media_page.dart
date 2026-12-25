@@ -1,12 +1,12 @@
 import 'dart:io';
-import '../../../core/theme/context/colors.dart';
+import '../../../../core/theme/context/colors.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:just_audio/just_audio.dart';
-import '../../../services/media_service.dart';
-import '../../../services/audio_recording_service.dart';
-import '../../../core/ui/global/button/main.dart';
-import '../../../core/ui/global/zen/main.dart';
+import '../../../../services/media_service.dart';
+import '../../../../services/audio_recording_service.dart';
+import '../../../../core/ui/global/button/main.dart';
+import '../../../../core/ui/global/zen/main.dart';
 
 /// 原生媒体功能测试页面
 /// 用于在Web和移动端验证摄像头、图库、麦克风等原生功能

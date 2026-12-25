@@ -10,8 +10,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:xiaodouzi_fr/core/nav/nav_pins_notifier.dart';
-import 'package:xiaodouzi_fr/screens/profile/character_profile_page.dart';
-import 'package:xiaodouzi_fr/screens/profile/easter_egg_menu_page.dart';
+import 'package:xiaodouzi_fr/screens/easter_egg/character_profile_page.dart';
+import 'package:xiaodouzi_fr/screens/easter_egg/easter_egg_menu_page.dart';
 import 'package:xiaodouzi_fr/screens/settings/app_settings_page.dart';
 import 'package:xiaodouzi_fr/screens/settings/const_settings.dart';
 
@@ -26,9 +26,9 @@ Future<void> _pumpSettings(
     ),
   );
   await container.read(navPinsProvider.notifier).setPins([
-    'core-profile',
     'core-games',
     'core-lab',
+    'core-theme',
   ]);
   await tester.pumpAndSettle();
 }

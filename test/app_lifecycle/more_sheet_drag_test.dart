@@ -27,24 +27,24 @@ void main() {
         'core-games',
         'core-lab',
         'core-ai',
-        'core-profile',
+        'core-settings',
         'core-theme',
       ]);
       final pins0 = container.read(navPinsProvider);
       expect(pins0.visibleIds, ['core-games', 'core-lab', 'core-ai']);
-      expect(pins0.overflowIds, ['core-profile', 'core-theme']);
+      expect(pins0.overflowIds, ['core-settings', 'core-theme']);
 
       // 模拟更多弹窗 onReorder：保留 visible、重排 overflow
       await container.read(navPinsProvider.notifier).setPins([
         ...pins0.visibleIds,
         'core-theme',
-        'core-profile',
+        'core-settings',
       ]);
 
       final pins1 = container.read(navPinsProvider);
       expect(pins1.visibleIds, ['core-games', 'core-lab', 'core-ai'],
           reason: 'visible 段顺序保留不被乱动');
-      expect(pins1.overflowIds, ['core-theme', 'core-profile'],
+      expect(pins1.overflowIds, ['core-theme', 'core-settings'],
           reason: 'overflow 段新顺序生效');
     });
 

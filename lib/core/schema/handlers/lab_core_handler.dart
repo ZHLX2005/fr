@@ -2,18 +2,19 @@ import 'package:flutter/material.dart';
 
 import 'package:xiaodouzi_fr/core/focus/focus_timer_page.dart';
 import 'package:xiaodouzi_fr/core/timetable/presentation/timetable_page.dart';
-import '../../../screens/profile/profile_container.dart';
 import '../../../screens/ai/ai_container.dart';
 import '../fr_route_handler.dart';
 
 /// fr://lab/core/{pageKey} → 核心页直连
 ///
 /// Router 阶段：authority 'lab/core/...' 前缀匹配到 'lab/core'。
-/// Handler 从 authority 尾段切 pageKey：authority='lab/core/profile' → pageKey='profile'。
+/// Handler 从 authority 尾段切 pageKey：authority='lab/core/home' → pageKey='home'。
 ///
-/// pageKey: profile | home | focus | timetable
+/// pageKey: home | focus | timetable
 /// （fr 33：Time 核心容器退役；focus 直达番茄钟计时页，timetable 直达课表，
-/// 两者在 Lab 里另有 demo 入口 fr://lab/demo/{focus|timetable}。）
+/// 两者在 Lab 里另有 demo 入口 fr://lab/demo/{focus|timetable}。
+/// fr 143：profile 容器退役，fr://lab/core/profile 不再解析；banner /
+/// 原生功能测试已迁为 Lab demo，走 fr://lab/demo/{banner|native-test}。）
 class LabCoreHandler extends FrRouteHandler {
   static const _prefix = 'lab/core/';
 
@@ -27,7 +28,6 @@ class LabCoreHandler extends FrRouteHandler {
     }
     final pageKey = auth.substring(_prefix.length);
     final Widget? page = switch (pageKey) {
-      'profile' => const ProfilePage(),
       'home' => const HomePage(),
       'focus' => const FocusTimerPage(),
       'timetable' => const TimetablePage(),

@@ -61,6 +61,8 @@ import 'demos/mnws/mnws_demo.dart' show registerMnWsDemo;
 import 'demos/auth_login_demo.dart';
 import 'demos/ai_gallery_demo.dart';
 import 'demos/notification_pull/notification_pull_demo.dart';
+import 'demos/banner_demo/banner_demo.dart' show registerBannerDemo;
+import 'demos/native_test/native_test_demo.dart' show registerNativeTestDemo;
 
 // 注册所有 Demo 页面
 void registerAllDemos() {
@@ -123,6 +125,8 @@ void registerAllDemos() {
   registerMnWsDemo();
   registerAiGalleryDemo();
   registerNotificationPullDemo();
+  registerBannerDemo();
+  registerNativeTestDemo();
 }
 
 // 初始化 Lab 模块

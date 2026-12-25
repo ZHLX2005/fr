@@ -20,8 +20,8 @@ void main() {
       ),
     );
     await container.read(navPinsProvider.notifier).setPins([
-      'core-profile',
       'core-games',
+      'core-theme',
       'core-lab',
     ]);
     await tester.pumpAndSettle();
@@ -44,7 +44,7 @@ void main() {
     addTearDown(container.dispose);
 
     expect(tester.takeException(), isNull);
-    expect(find.text('个人'), findsOneWidget);
+    expect(find.text('游戏中心'), findsOneWidget);
     expect(find.text('游戏中心'), findsOneWidget);
     expect(find.text('实验室'), findsOneWidget);
   });
@@ -76,8 +76,8 @@ void main() {
     final container = await pump(tester);
     addTearDown(container.dispose);
     expect(container.read(navPinsProvider).pinIds, [
-      'core-profile',
       'core-games',
+      'core-theme',
       'core-lab',
     ]);
 
@@ -105,7 +105,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(container.read(navPinsProvider).pinIds, [
-      'core-profile',
+      'core-theme',
       'core-lab',
     ]);
     // 松手后垃圾桶收回
