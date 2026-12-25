@@ -26,11 +26,11 @@ const int kDgBatchPoints = 200;
 /// 待发送 stroke 队列最大长度（超出丢最旧，保实时、防 OOM）。
 const int kDgMaxPendingStrokes = 8;
 
-/// 单回合秒数（Lua `ROUND_SECONDS` 镜像）。
-const int kDgRoundSeconds = 60;
+/// 单回合秒数（Lua `ROUND_SECONDS` 镜像）。#142 r4：60 → 90（作画时间太短）。
+const int kDgRoundSeconds = 90;
 
-/// 回合结束（揭晓）停留秒数（Lua `TURN_END_SECONDS` 镜像）。
-const int kDgTurnEndSeconds = 5;
+/// 回合结束（揭晓）停留秒数（Lua `TURN_END_SECONDS` 镜像）。#142 r4：5 → 8。
+const int kDgTurnEndSeconds = 8;
 
 /// 总回合数（Lua `TOTAL_ROUNDS` 镜像）。
 const int kDgTotalRounds = 3;
@@ -64,3 +64,11 @@ const double kDgHeaderHeight = 44.0;
 
 /// 底部操作区（笔刷 + 猜词输入 + 动作）最小高度。
 const double kDgFooterHeight = 92.0;
+
+// ── Rive 倒计时条素材 ──
+
+/// #142 r4：回合倒计时进度条 .riv（独立画板，与小豆子无关）。
+/// 数据契约：VM number `progress` 0..100（100 = 满条）。
+/// q 弹：收尾 cubic(过冲 1.35) 落位 + progress ≤ 20 切 Urgent 弹性抖动。
+const String kDgCountdownRivAsset =
+    'assets/rive/draw_guess/countdown-bar.riv';

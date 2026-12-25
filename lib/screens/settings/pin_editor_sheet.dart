@@ -54,8 +54,11 @@ class _PinEditorSheetState extends ConsumerState<_PinEditorSheet> {
     final pins = ref.watch(navPinsProvider);
     final groups = _filter == null ? NavGroup.values : [_filter!];
 
-    // 浮卡骨架（圆角 / 把手 / 标题行 / 高度封顶 / 键盘避让）由全局组件承担。
+    // 浮卡骨架（圆角 / 把手 / 标题行 / 高度封顶）由全局组件承担。
+    // 键盘几何解耦：面板高度不随键盘压缩，键盘弹出时直接盖住下半部分
+    // （面板层级低于键盘置底），搜索框唤醒键盘时顶边与头部纹丝不动。
     return BaseSheetScaffold(
+      ignoreKeyboardGeometry: true,
       title: '管理钉选',
       trailing: Text(
         '已钉 ${pins.pinIds.length}',

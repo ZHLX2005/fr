@@ -5,6 +5,15 @@
 //
 // 坐标约定：服务端存归一化 0..1；渲染时乘回画布像素尺寸。换设备/换屏宽自然适配。
 // 笔迹缓冲由宿主页面 State 持有（本组件无静态可变状态）。
+//
+// #142 r4 卡顿修复（参考 drawguess CanvasController：高频指针事件只重画
+// 笔迹层，绝不触发整页 rebuild）：
+//   - RepaintBoundary 把画板从页面级重绘里隔离出来；
+//   - 乐观笔迹走 ValueNotifier<List<double>>，onPanMove 只 notify 画板，
+//     宿主 setState 不再被每个指针移动调用；
+//   - 权威笔迹用 List.identity 相等性短路（服务端快照里 paths 引用未变
+//     时不重画）；
+//   - 单点（点击/起点=终点）画成圆点，与 drawguess「lone tap → dot」一致。
 
 import 'package:flutter/material.dart';
 
@@ -28,7 +37,7 @@ class DgBoard extends StatelessWidget {
   final List<DgStroke> strokes;
 
   /// 本地正在画的乐观笔迹（画手独有；像素坐标，尚未上报）。
-  final List<double>? liveStroke;
+  final ValueNotifier<List<double>?>? liveStroke;
 
   /// 是否允许作画（画手 + drawing 子阶段）。
   final bool canDraw;
@@ -51,43 +60,53 @@ class DgBoard extends StatelessWidget {
   Widget build(BuildContext context) {
     return AspectRatio(
       aspectRatio: 4 / 3,
-          child: Stack(
-            children: [
-              Positioned.fill(
-                child: CustomPaint(
-                  painter: _DgPainter(
-                    strokes: strokes,
-                    liveStroke: liveStroke,
-                    background:
-                        backgroundColor ?? Theme.of(context).colorScheme.surface,
-                  ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(8),
+        child: Stack(
+          children: [
+            // RepaintBoundary：指针高频重画只落在这层，页面其余部分不跟着重绘；
+            // painter 的 repaint 挂 liveStroke 通知器 —— 指针移动只触发画板层重画。
+            RepaintBoundary(
+              child: CustomPaint(
+                painter: _DgPainter(
+                  repaint: liveStroke,
+                  strokes: strokes,
+                  liveStroke: liveStroke,
+                  background:
+                      backgroundColor ?? Theme.of(context).colorScheme.surface,
                 ),
               ),
-              if (canDraw)
-                Positioned.fill(
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onPanStart: (d) => onPanStart(d.localPosition),
-                    onPanUpdate: (d) => onPanMove(d.localPosition),
-                    onPanEnd: (_) => onPanEnd(),
-                    onPanCancel: onPanCancel,
-                  ),
+            ),
+            if (canDraw)
+              Positioned.fill(
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onPanStart: (d) => onPanStart(d.localPosition),
+                  onPanUpdate: (d) => onPanMove(d.localPosition),
+                  onPanEnd: (_) => onPanEnd(),
+                  onPanCancel: onPanCancel,
                 ),
-            ],
-          ),
-        );
+              ),
+          ],
+        ),
+      ),
+    );
   }
 }
 
 class _DgPainter extends CustomPainter {
   _DgPainter({
+    this.repaint,
     required this.strokes,
     this.liveStroke,
     required this.background,
-  });
+  }) : super(repaint: repaint);
+
+  /// 乐观笔迹通知器：值变化只触发本层 repaint，不走 setState。
+  final ValueNotifier<List<double>?>? repaint;
 
   final List<DgStroke> strokes;
-  final List<double>? liveStroke;
+  final ValueNotifier<List<double>?>? liveStroke;
   final Color background;
 
   @override
@@ -97,9 +116,19 @@ class _DgPainter extends CustomPainter {
     for (final s in strokes) {
       _paintStroke(canvas, size, s.points, s.color, s.width);
     }
-    final live = liveStroke;
-    if (live != null && live.length >= 4) {
-      _paintStroke(canvas, size, live, 0xFF000000, 4.0);
+    final live = liveStroke?.value;
+    if (live != null && live.length >= 2) {
+      // 单点/tap → 圆点（零长度线段在部分后端画不出来）
+      if (live.length == 2) {
+        final dot = Paint()..color = const Color(0xFF000000);
+        canvas.drawCircle(
+          Offset(live[0] * size.width, live[1] * size.height),
+          2.0,
+          dot,
+        );
+      } else {
+        _paintStroke(canvas, size, live, 0xFF000000, 4.0);
+      }
     }
   }
 
@@ -126,18 +155,21 @@ class _DgPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _DgPainter old) =>
-      old.background != background ||
-      !identical(old.liveStroke, liveStroke) ||
-      old.strokes.length != strokes.length ||
-      _strokesChanged(old.strokes, strokes);
+  bool shouldRepaint(covariant _DgPainter old) {
+    if (old.background != background) return true;
+    if (!identical(old.liveStroke, liveStroke)) return true;
+    // liveStroke.value 的变化走 CustomPaint.repaint（listenable），不进这里
+    return _strokesChanged(old.strokes, strokes);
+  }
 
   static bool _strokesChanged(List<DgStroke> a, List<DgStroke> b) {
+    if (identical(a, b)) return false;
     if (a.isEmpty && b.isEmpty) return false;
     if (a.length != b.length) return true;
     for (var i = 0; i < a.length; i++) {
-      if (a[i].points.length != b[i].points.length ||
-          a[i].color != b[i].color) {
+      if (!identical(a[i], b[i]) &&
+          (a[i].points.length != b[i].points.length ||
+              a[i].color != b[i].color)) {
         return true;
       }
     }

@@ -11,6 +11,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:rive/rive.dart' as rive;
 import '../../../core/ui/game/action/main.dart';
 import '../../../core/ui/game/ready_room/main.dart';
 import '../../../core/ui/game/relay/main.dart';
@@ -45,6 +46,10 @@ class _OnlineDrawGuessPageState extends State<OnlineDrawGuessPage> {
   late final DgRoom _room;
 
   // ── 画手本地缓冲（乐观渲染 + 凑批上报） ──
+  // #142 r4：乐观笔迹改走 ValueNotifier —— 指针移动只重画画板层
+  // （RepaintBoundary + repaint listenable），不再整页 setState。
+  final ValueNotifier<List<double>?> _livePointsN =
+      ValueNotifier<List<double>?>(null);
   List<double> _livePoints = [];
   int _pendingCount = 0;
 
@@ -52,9 +57,20 @@ class _OnlineDrawGuessPageState extends State<OnlineDrawGuessPage> {
   final _guessCtrl = TextEditingController();
   bool _sending = false;
 
+  // ── 表情（chess.com 式气泡）：最近一条 emote + 展示计时器 ──
+  DgEmoteEvent? _bubble;
+  Timer? _bubbleTimer;
+
   // ── 回合本地倒计时（显示用；推进决策权威在服务端 deadline 校验） ──
   Timer? _tick;
   int _remaining = 0;
+
+  /// Rive 倒计时条（assets/rive/draw_guess/countdown-bar.riv）。
+  /// 加载失败/不可用时回退 Flutter 画的 LinearProgressIndicator。
+  rive.FileLoader? _countdownLoader;
+  rive.ViewModelInstanceNumber? _riveProgress;
+  bool _riveBindAttempted = false;
+  int _riveWritten = -1;
 
   /// 超时 action 已发标志（防重发风暴；新回合/RESET 重置）。
   bool _timeoutSent = false;
@@ -69,20 +85,99 @@ class _OnlineDrawGuessPageState extends State<OnlineDrawGuessPage> {
     _snap = widget.handle.latest;
     _sub = widget.handle.snapshots.listen(_onSnapshot);
     _tick = Timer.periodic(const Duration(seconds: 1), (_) => _onTick());
+    _loadCountdownRiv();
+    // #142 r4 重进修复：session reattach 拿到的 latest 可能是断线前的旧帧，
+    // 立即 HTTP 全量快照对齐（Relay-v3 重连语义 = 全量 snapshot 重放）。
+    _room.handle.fetchSnapshot().catchError((Object _) => _room.handle.latest!);
   }
 
   @override
   void dispose() {
     _tick?.cancel();
+    _bubbleTimer?.cancel();
     _sub?.cancel();
     _guessCtrl.dispose();
+    _livePointsN.dispose();
+    _countdownLoader?.dispose();
     super.dispose();
+  }
+
+  // ── Rive 倒计时条 ──
+
+  Future<void> _loadCountdownRiv() async {
+    try {
+      final file = await rive.File.asset(
+        kDgCountdownRivAsset,
+        riveFactory: rive.Factory.flutter,
+      );
+      if (file == null || !mounted) return;
+      final loader = rive.FileLoader.fromFile(
+        file,
+        riveFactory: rive.Factory.flutter,
+      );
+      if (!mounted) {
+        loader.dispose();
+        return;
+      }
+      setState(() => _countdownLoader = loader);
+    } catch (_) {
+      // 资源缺失/损坏 → 保留 Flutter 回退进度条
+      if (mounted) setState(() => _countdownLoader = null);
+    }
+  }
+
+  void _bindRive(rive.RiveLoaded state) {
+    if (_riveBindAttempted) return;
+    _riveBindAttempted = true;
+    try {
+      final vmi = state.viewModelInstance;
+      _riveProgress = vmi?.number('progress');
+      final p0 = _rivePercent;
+      _riveWritten = p0;
+      _riveProgress?.value = p0.toDouble();
+    } catch (_) {
+      _riveProgress = null;
+    }
+  }
+
+  int get _rivePercent {
+    final phase = DgRoom.turnPhase(_snap);
+    if (phase == 'drawing') {
+      final dl = DgRoom.deadline(_snap);
+      if (dl != null) {
+        final total = kDgRoundSeconds;
+        final rem = dl - DateTime.now().millisecondsSinceEpoch ~/ 1000;
+        return (rem * 100 ~/ total).clamp(0, 100);
+      }
+    } else if (phase == 'turn_end') {
+      final dl = DgRoom.turnEndDeadline(_snap);
+      if (dl != null) {
+        final rem = dl - DateTime.now().millisecondsSinceEpoch ~/ 1000;
+        return (rem * 100 ~/ kDgTurnEndSeconds).clamp(0, 100);
+      }
+    }
+    return 100;
+  }
+
+  /// 把剩余百分比写进 Rive VM；失败静默（有 Flutter 回退）。
+  void _pushRiveProgress() {
+    final p = _riveProgress;
+    if (p == null) return;
+    final v = _rivePercent;
+    if (v == _riveWritten) return;
+    _riveWritten = v;
+    p.value = v.toDouble();
   }
 
   // ── 快照处理 ──
 
   void _onSnapshot(Snapshot s) {
     if (!mounted) return;
+    // #142 r4 重进修复：HTTP 心跳/重连拉回的快照若出现「终局→进行中」倒退
+    // （服务端快照端点异常重放 on_init），拒绝应用，避免被踢回大厅。
+    if (RoomHandle.isStateRegression(_snap?.state, s.state)) {
+      return;
+    }
     final prevTurnKey = _turnKey(_snap);
     setState(() => _snap = s);
     // 画手：权威笔迹已包含自己刚上报的 stroke → 清本地缓冲
@@ -90,12 +185,14 @@ class _OnlineDrawGuessPageState extends State<OnlineDrawGuessPage> {
       final serverLen = dgStrokesFromSnapshot(s).length;
       if (serverLen >= _pendingCount) {
         _livePoints = [];
+        _livePointsN.value = null;
         _pendingCount = 0;
       }
     }
     // 换回合（round_no 或 drawer 变化）→ 清画板缓冲与超时/推进标志
     if (_turnKey(s) != prevTurnKey) {
       _livePoints = [];
+      _livePointsN.value = null;
       _pendingCount = 0;
       _timeoutSent = false;
       _nextSent = false;
@@ -104,6 +201,23 @@ class _OnlineDrawGuessPageState extends State<OnlineDrawGuessPage> {
       _timeoutSent = false;
       _nextSent = false;
     }
+    // 表情气泡：新 seq → 顶出展示 2.5s
+    final emotes = dgEmotesFromSnapshot(s);
+    if (emotes.isNotEmpty) {
+      final latest = emotes.last;
+      if (_bubble == null || latest.seq != _bubble!.seq) {
+        _showBubble(latest);
+      }
+    }
+  }
+
+  void _showBubble(DgEmoteEvent e) {
+    _bubble = e;
+    _bubbleTimer?.cancel();
+    _bubbleTimer = Timer(const Duration(milliseconds: 2500), () {
+      if (mounted) setState(() => _bubble = null);
+    });
+    setState(() {});
   }
 
   String _turnKey(Snapshot? s) =>
@@ -113,13 +227,18 @@ class _OnlineDrawGuessPageState extends State<OnlineDrawGuessPage> {
 
   void _onTick() {
     final s = _snap;
-    if (s == null || s.state != 'playing') return;
+    if (s == null || s.state != 'playing') {
+      return;
+    }
     final phase = DgRoom.turnPhase(s);
     if (phase == 'drawing') {
       final dl = DgRoom.deadline(s);
       if (dl != null) {
         final rem = dl - DateTime.now().millisecondsSinceEpoch ~/ 1000;
-        if (rem != _remaining) setState(() => _remaining = rem < 0 ? 0 : rem);
+        if (rem != _remaining) {
+          setState(() => _remaining = rem < 0 ? 0 : rem);
+          _pushRiveProgress();
+        }
         // 本地到点 → 由任一客户端（含画手）发 ROUND_TIMEOUT；服务端校验 deadline
         if (rem <= 0 && !_timeoutSent) {
           _timeoutSent = true;
@@ -130,7 +249,10 @@ class _OnlineDrawGuessPageState extends State<OnlineDrawGuessPage> {
       final dl = DgRoom.turnEndDeadline(s);
       if (dl != null) {
         final rem = dl - DateTime.now().millisecondsSinceEpoch ~/ 1000;
-        if (rem != _remaining) setState(() => _remaining = rem < 0 ? 0 : rem);
+        if (rem != _remaining) {
+          setState(() => _remaining = rem < 0 ? 0 : rem);
+          _pushRiveProgress();
+        }
         if (rem <= 0 && !_nextSent) {
           _nextSent = true;
           _room.nextTurn().catchError((Object _) {});
@@ -140,10 +262,11 @@ class _OnlineDrawGuessPageState extends State<OnlineDrawGuessPage> {
   }
 
   // ── 画板手势（页面 State 持有缓冲；200 点一批上报） ──
+  // 指针移动只更新 _livePointsN（画板层 repaint），不 setState。
 
   void _onPanStart(Offset pos) {
     _livePoints = [pos.dx, pos.dy];
-    setState(() {});
+    _livePointsN.value = _livePoints;
   }
 
   void _onPanMove(Offset pos) {
@@ -152,7 +275,7 @@ class _OnlineDrawGuessPageState extends State<OnlineDrawGuessPage> {
     if (_livePoints.length >= kDgBatchPoints * 2) {
       _flushStroke();
     } else {
-      setState(() {});
+      _livePointsN.value = _livePoints;
     }
   }
 
@@ -160,14 +283,14 @@ class _OnlineDrawGuessPageState extends State<OnlineDrawGuessPage> {
 
   void _onPanCancel() {
     _livePoints = [];
-    setState(() {});
+    _livePointsN.value = null;
   }
 
   void _flushStroke({bool finalFlush = false}) {
     if (_livePoints.length < 4) {
       if (finalFlush) {
         _livePoints = [];
-        setState(() {});
+        _livePointsN.value = null;
       }
       return;
     }
@@ -180,7 +303,7 @@ class _OnlineDrawGuessPageState extends State<OnlineDrawGuessPage> {
     );
     _pendingCount += 1;
     _livePoints = [];
-    if (finalFlush) setState(() {});
+    _livePointsN.value = null;
     final stroke = DgStroke(
       color: _selectedColor,
       width: kDgDefaultWidth,
@@ -209,12 +332,41 @@ class _OnlineDrawGuessPageState extends State<OnlineDrawGuessPage> {
     try {
       await _room.guess(text);
       _guessCtrl.clear();
+      // #142 r4 提交即反馈：不等下一帧广播，本地立刻回显自己的猜测
+      //（服务端确认后权威 feed 会覆盖；被节流拒绝时这条本地回显帮助
+      // 用户理解「已提交」而不是界面无反应）。
+      _localEchoGuess(text);
     } catch (_) {
       if (mounted) {
         AppNotification.show(context, '发送失败', type: AppNotificationType.error);
       }
     } finally {
       if (mounted) setState(() => _sending = false);
+    }
+  }
+
+  void _localEchoGuess(String text) {
+    _localEchoSeq += 1;
+    _localEchoes[text] = _localEchoSeq;
+    if (mounted) setState(() {});
+    Timer(const Duration(seconds: 4), () {
+      _localEchoes.remove(text);
+      if (mounted) setState(() {});
+    });
+  }
+
+  int _localEchoSeq = 0;
+  final Map<String, int> _localEchoes = {};
+
+  // ── 表情 ──
+
+  Future<void> _sendEmote(int id) async {
+    try {
+      await _room.emote(id);
+    } catch (_) {
+      if (mounted) {
+        AppNotification.show(context, '表情发送失败', type: AppNotificationType.error);
+      }
     }
   }
 
@@ -279,12 +431,116 @@ class _OnlineDrawGuessPageState extends State<OnlineDrawGuessPage> {
 
   // ── 对局中 ──
 
+  /// 回合倒计时进度条：Rive countdown-bar.riv 优先（q 弹收尾/紧急抖动），
+  /// 加载失败回退 Flutter LinearProgressIndicator。
+  Widget _buildCountdownBar(BoardThemeData theme) {
+    final loader = _countdownLoader;
+    if (loader != null) {
+      return SizedBox(
+        height: 24,
+        child: rive.RiveWidgetBuilder(
+          fileLoader: loader,
+          dataBind: rive.DataBind.auto(),
+          builder: (context, state) {
+            if (state is rive.RiveLoaded) {
+              WidgetsBinding.instance.addPostFrameCallback(
+                (_) => _bindRive(state),
+              );
+              return rive.RiveWidget(
+                controller: state.controller,
+                fit: rive.Fit.contain,
+              );
+            }
+            return _flutterCountdownBar(theme);
+          },
+        ),
+      );
+    }
+    return _flutterCountdownBar(theme);
+  }
+
+  Widget _flutterCountdownBar(BoardThemeData theme) {
+    final phase = DgRoom.turnPhase(_snap);
+    final inDrawing = phase == 'drawing';
+    final total = inDrawing ? kDgRoundSeconds : kDgTurnEndSeconds;
+    final frac = (_remaining / total).clamp(0.0, 1.0);
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(6),
+        child: LinearProgressIndicator(
+          value: frac,
+          minHeight: 8,
+          backgroundColor: theme.panelBorder,
+          valueColor: AlwaysStoppedAnimation(
+            _remaining <= 10 && inDrawing ? theme.piecePlayerA : theme.btnText,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildEmoteRow(BoardThemeData theme) {
+    return SizedBox(
+      height: 34,
+      child: ListView.builder(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        itemCount: kDgEmotes.length,
+        itemBuilder: (context, i) {
+          final e = kDgEmotes[i];
+          final isPhrase = e.length > 2; // emoji 单/双字符 vs 中文短语
+          return Padding(
+            padding: const EdgeInsets.only(right: 6),
+            child: ActionChip(
+              visualDensity: VisualDensity.compact,
+              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              label: Text(
+                e,
+                style: TextStyle(
+                  fontSize: isPhrase ? 11 : 16,
+                  color: theme.btnText,
+                ),
+              ),
+              onPressed: () => _sendEmote(i + 1),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  /// 表情气泡：画板上方浮层（chess.com 式；2.5s 自动消失）。
+  Widget _buildBubble() {
+    final b = _bubble;
+    if (b == null) return const SizedBox.shrink();
+    return Positioned(
+      top: 0,
+      right: 8,
+      child: AnimatedOpacity(
+        opacity: 1,
+        duration: const Duration(milliseconds: 150),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          decoration: BoxDecoration(
+            color: Colors.black.withValues(alpha: 0.75),
+            borderRadius: BorderRadius.circular(16),
+          ),
+          child: Text(
+            '${b.alias ?? '玩家'}：${b.text}',
+            style: const TextStyle(fontSize: 15, color: Colors.white),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildPlaying() {
     final theme = BoardTheme.of(context);
     final strokes = dgStrokesFromSnapshot(_snap);
     final feed = dgFeedFromSnapshot(_snap);
     final canDraw = _canDraw;
-    final live = canDraw && _livePoints.length >= 4 ? _livePoints : null;
+    final live = canDraw && _livePoints.length >= 2 ? _livePointsN : null;
     final drawerAlias =
         DgRoom.players(_snap)[DgRoom.drawerId(_snap)] ?? '???';
     final roundNo = DgRoom.roundNo(_snap) ?? 1;
@@ -339,6 +595,8 @@ class _OnlineDrawGuessPageState extends State<OnlineDrawGuessPage> {
                 ],
               ),
             ),
+            // #142 r5 回合计时可视化：Rive 倒计时进度条（q 弹）
+            _buildCountdownBar(theme),
             // 状态行
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -366,7 +624,7 @@ class _OnlineDrawGuessPageState extends State<OnlineDrawGuessPage> {
               ),
             ),
             const SizedBox(height: 6),
-            // 画板
+            // 画板 + 表情气泡浮层
             Center(
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -374,18 +632,25 @@ class _OnlineDrawGuessPageState extends State<OnlineDrawGuessPage> {
                   final w = constraints.maxWidth;
                   final h = w * 3 / 4;
                   _boardSize = Size(w, h);
-                  return DgBoard(
-                    strokes: strokes,
-                    liveStroke: live,
-                    canDraw: canDraw,
-                    onPanStart: _onPanStart,
-                    onPanMove: _onPanMove,
-                    onPanEnd: _onPanEnd,
-                    onPanCancel: _onPanCancel,
+                  return Stack(
+                    children: [
+                      DgBoard(
+                        strokes: strokes,
+                        liveStroke: live,
+                        canDraw: canDraw,
+                        onPanStart: _onPanStart,
+                        onPanMove: _onPanMove,
+                        onPanEnd: _onPanEnd,
+                        onPanCancel: _onPanCancel,
+                      ),
+                      _buildBubble(),
+                    ],
                   );
                 }),
               ),
             ),
+            // 表情/快捷语行（chess.com 式对话机制；画手猜题都用）
+            _buildEmoteRow(theme),
             // 画手工具行（调色板 + 清空/撤销）
             if (canDraw)
               Padding(
@@ -436,7 +701,13 @@ class _OnlineDrawGuessPageState extends State<OnlineDrawGuessPage> {
                 ),
               ),
             // feed
-            Expanded(child: _FeedList(feed: feed, myId: _room.deviceId)),
+            Expanded(
+              child: _FeedList(
+                feed: feed,
+                myId: _room.deviceId,
+                localEchoes: _localEchoes,
+              ),
+            ),
             // 底部：猜词输入 / 揭晓等待 + 连接条 + 退出
             Container(
               constraints: const BoxConstraints(minHeight: kDgFooterHeight),
@@ -624,15 +895,41 @@ class _OnlineDrawGuessPageState extends State<OnlineDrawGuessPage> {
 // ══════════════════════════════════════════════════════════════
 
 class _FeedList extends StatelessWidget {
-  const _FeedList({required this.feed, required this.myId});
+  const _FeedList({
+    required this.feed,
+    required this.myId,
+    this.localEchoes = const {},
+  });
 
   final List<DgFeedEvent> feed;
   final String myId;
 
+  /// #142 r4 提交即反馈：自己刚发出、权威 feed 尚未确认的猜测
+  /// （text → 本地 seq）。服务器快照到达后按 seq 去重。
+  final Map<String, int> localEchoes;
+
   @override
   Widget build(BuildContext context) {
     final theme = BoardTheme.of(context);
-    if (feed.isEmpty) {
+    // 本地回显：把尚未出现在权威 feed 里的自己的猜测补在末尾
+    final echoed = <DgFeedEvent>[];
+    final serverMine = feed
+        .where((e) => e.kind == DgFeedKind.chat && e.from == myId)
+        .map((e) => e.text)
+        .toSet();
+    for (final entry in localEchoes.entries) {
+      if (!serverMine.contains(entry.key)) {
+        echoed.add(DgFeedEvent(
+          kind: DgFeedKind.chat,
+          seq: -entry.value, // 负 seq = 本地，权威 feed 一到即被顶替
+          from: myId,
+          alias: '我',
+          text: entry.key,
+        ));
+      }
+    }
+    final merged = [...echoed.reversed, ...feed];
+    if (merged.isEmpty) {
       return Center(
         child: Text(
           '猜对的人会出现在这里',
@@ -643,10 +940,10 @@ class _FeedList extends StatelessWidget {
     return ListView.builder(
       reverse: true,
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-      itemCount: feed.length,
+      itemCount: merged.length,
       itemBuilder: (context, i) {
         // reverse 视图：索引 0 = 最新
-        final e = feed[feed.length - 1 - i];
+        final e = merged[merged.length - 1 - i];
         final isMine = e.from == myId;
         final name = e.alias ?? (isMine ? '我' : (e.from ?? ''));
         final subtitle = switch (e.kind) {
