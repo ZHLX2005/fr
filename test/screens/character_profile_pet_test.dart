@@ -510,4 +510,40 @@ void main() {
       expect(asleep!.value, isTrue, reason: '静止 42s 后应写 asleep=true');
     }
   }, skip: !_hasRiveNative());
+
+  testWidgets('douzi pet 140r6: interactions grow affection (capped 100)', (
+    tester,
+  ) async {
+    // #140 r6：好感度系统接入——rive 侧 drag.luau 计数在 0.1.11 下失效
+    // （drag:905 contained error），fr 侧互动加分是好感度唯一增长入口：
+    // 单击 +1、真实拖拽 +2，封顶 100；增长写进 VM `affection` 并随
+    // pause/dispose 落盘（虚节点收尾即触发 dispose → 落盘）。
+    final vm = await _pumpLoadedPage(tester);
+    final affection = vm.number('affection');
+    expect(affection, isNotNull, reason: '12-25 riv 应带 affection 属性');
+    final center = tester.getCenter(find.byKey(kDouziPetPanelKey));
+
+    final base = affection!.value.round();
+    expect(base, 0, reason: '空存储加载后好感应为 0');
+
+    // --- 单击 +1 ---
+    await tester.tap(find.byKey(kDouziPetPanelKey), warnIfMissed: false);
+    await tester.pump();
+    expect(affection.value.round(), base + 1, reason: '单击应好感 +1');
+
+    // --- 真实拖拽 +2 ---
+    final drag = await tester.startGesture(center);
+    await tester.pump();
+    await drag.moveBy(const Offset(50, 25)); // 一步过即时线
+    await tester.pump();
+    await drag.up();
+    await tester.pump();
+    expect(affection.value.round(), base + 3, reason: '拖拽应好感 +2（累计 +3）');
+
+    // --- 封顶 100：直接打满再互动 ---
+    affection.value = 100;
+    await tester.tap(find.byKey(kDouziPetPanelKey), warnIfMissed: false);
+    await tester.pump();
+    expect(affection.value.round(), 100, reason: '好感封顶 100 不再增长');
+  }, skip: !_hasRiveNative());
 }

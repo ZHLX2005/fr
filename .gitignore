@@ -99,3 +99,4 @@ pubspec_overrides.yaml
 # golden 测试失败产物（failures diff 图）与 flutter 工具瞬态
 **/failures/
 .flutter_tool_state
+windows/bin/
