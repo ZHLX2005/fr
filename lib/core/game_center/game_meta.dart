@@ -236,6 +236,14 @@ const Map<String, GameMeta> kGameMeta = {
     mode: '联机双人',
     pattern: GameArtPattern.grid,
   ),
+  'draw-guess-lua': GameMeta(
+    categories: {GameCategory.multiplayer, GameCategory.party},
+    icon: Icons.brush_rounded,
+    // 主题豁免：画板米白 + 画笔橙（与棋游灰板/牌桌绿区分）
+    gradient: [Color(0xFFB45309), Color(0xFFFBBF24)],
+    mode: '联机多人',
+    pattern: GameArtPattern.dots,
+  ),
 
   // ── 本地 ────────────────────────────────────────────────────
   // 围追堵截本地版：本地双人对战，归「棋游」，不进「联机」。

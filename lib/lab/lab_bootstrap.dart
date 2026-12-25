@@ -45,6 +45,7 @@ import 'demos/surround_game_lua_demo.dart' show registerSurroundGameLuaDemo;
 import 'demos/gomoku_lua_demo.dart';
 import 'demos/jungle_chess_lua_demo.dart';
 import 'demos/cowrite_lua_demo.dart';
+import 'demos/draw_guess_lua_demo.dart' show registerDrawGuessLuaDemo;
 import 'demos/go_lua_demo.dart';
 import 'demos/tetris_lua_demo.dart';
 import 'demos/coup_lua_demo.dart';
@@ -108,6 +109,7 @@ void registerAllDemos() {
   registerGoLuaDemo();
   registerJungleChessLuaDemo();
   registerCoWriteLuaDemo();
+  registerDrawGuessLuaDemo();
   registerTetrisLuaDemo();
   registerCoupLuaDemo();
   registerDdzLuaDemo();

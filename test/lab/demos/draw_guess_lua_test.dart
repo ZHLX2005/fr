@@ -1,0 +1,201 @@
+// test/lab/demos/draw_guess_lua_test.dart
+//
+// #137 r3 — 你画我猜（联机）单测：引擎解析层 + Lua 脚本契约（字符串级断言）。
+// 脚本的运行时行为由 .tool/137/lua_check（gopher-lua 冒烟）覆盖。
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:xiaodouzi_fr/lab/lab_bootstrap.dart';
+import 'package:xiaodouzi_fr/lab/lab_container.dart';
+import 'package:xiaodouzi_fr/lab/demos/draw_guess_lua_demo.dart'
+    show kDrawGuessLuaSlug;
+import 'package:xiaodouzi_fr/lab/demos/draw_guess_lua/draw_guess_engine.dart';
+import 'package:xiaodouzi_fr/core/game_center/game_meta.dart';
+
+Snapshot _snap(Map<String, dynamic> ctx) => Snapshot(
+      roomCode: 'TEST01',
+      scriptHash: 'h',
+      context: ctx,
+      state: 'playing',
+      version: 1,
+      createdAt: DateTime(2026, 12, 25),
+      updatedAt: DateTime(2026, 12, 25),
+      history: const [],
+    );
+
+void main() {
+  group('DgStroke', () {
+    test('normalizePoints 落 0..1 且 3 位小数', () {
+      final pts = DgStroke.normalizePoints(
+        [0, 0, 400, 300, 800, 600],
+        width: 800,
+        height: 600,
+      );
+      expect(pts, [0.0, 0.0, 0.5, 0.5, 1.0, 1.0]);
+    });
+
+    test('normalizePoints 越界裁剪', () {
+      final pts = DgStroke.normalizePoints(
+        [-10, -10, 900, 700],
+        width: 800,
+        height: 600,
+      );
+      expect(pts[0], 0.0);
+      expect(pts[1], 0.0);
+      expect(pts[2], 1.0);
+      expect(pts[3], 1.0);
+    });
+
+    test('零尺寸画布安全返回空', () {
+      expect(DgStroke.normalizePoints([1, 2, 3, 4], width: 0, height: 0), isEmpty);
+    });
+
+    test('toJson / fromJson 往返', () {
+      final s = DgStroke(color: 0xFF123456, width: 4.5, points: [0.1, 0.2, 0.3]);
+      final j = s.toJson();
+      final back = DgStroke.fromJson(j);
+      expect(back.color, s.color);
+      expect(back.width, s.width);
+      expect(back.points, s.points);
+    });
+  });
+
+  group('snapshot 解析', () {
+    test('dgStrokesFromSnapshot 解析 paths[]', () {
+      final s = _snap({
+        'paths': [
+          {'color': 255, 'width': 4, 'points': [0.1, 0.1, 0.2, 0.2]},
+          {'color': 0xFF00FF00, 'width': 2, 'points': [0.5, 0.5]},
+        ],
+      });
+      final strokes = dgStrokesFromSnapshot(s);
+      expect(strokes, hasLength(2));
+      expect(strokes[0].color, 255);
+      expect(strokes[1].points, [0.5, 0.5]);
+    });
+
+    test('dgStrokesFromSnapshot 空/非法 context 安全返回空', () {
+      expect(dgStrokesFromSnapshot(null), isEmpty);
+      expect(dgStrokesFromSnapshot(_snap({})), isEmpty);
+      expect(dgStrokesFromSnapshot(_snap({'paths': 'bad'})), isEmpty);
+      expect(
+        dgStrokesFromSnapshot(_snap({'paths': ['bad', 42]})),
+        isEmpty,
+      );
+    });
+
+    test('dgFeedFromSnapshot 解析 guessFeed', () {
+      final s = _snap({
+        'guessFeed': [
+          {'kind': 'chat', 'from': 'A', 'alias': 'Alice', 'text': '是猫吗', 'seq': 1},
+          {'kind': 'close', 'from': 'A', 'alias': 'Alice', 'seq': 2},
+          {'kind': 'correct', 'from': 'B', 'alias': 'Bob', 'text': '120', 'seq': 3},
+          {'kind': 'system', 'text': '时间到！', 'seq': 4},
+          {'kind': 'whatever', 'seq': 5},
+        ],
+      });
+      final feed = dgFeedFromSnapshot(s);
+      expect(feed, hasLength(5));
+      expect(feed[0].kind, DgFeedKind.chat);
+      expect(feed[1].kind, DgFeedKind.close);
+      expect(feed[1].text, isNull);
+      expect(feed[2].kind, DgFeedKind.correct);
+      expect(feed[2].text, '120');
+      expect(feed[3].kind, DgFeedKind.system);
+      expect(feed[4].kind, DgFeedKind.chat); // 未知 kind 兜底
+      expect(feed.map((e) => e.seq).toList(), [1, 2, 3, 4, 5]);
+    });
+  });
+
+  group('DgRoom 权威读取', () {
+    test('drawerId / word / mask / scores / deadlines', () {
+      final s = _snap({
+        'drawer_id': 'B',
+        'word': '苹果',
+        'mask': '＿ ＿',
+        'scores': {'A': 120, 'B': 50},
+        'deadline': 1766630400,
+        'turn_end_deadline': 1766630410,
+        'round_no': 2,
+        'total_rounds': 3,
+      });
+      expect(DgRoom.drawerId(s), 'B');
+      expect(DgRoom.word(s), '苹果');
+      expect(DgRoom.mask(s), '＿ ＿');
+      expect(DgRoom.scores(s)['A'], 120);
+      expect(DgRoom.scores(s)['B'], 50);
+      expect(DgRoom.deadline(s), 1766630400);
+      expect(DgRoom.turnEndDeadline(s), 1766630410);
+      expect(DgRoom.roundNo(s), 2);
+      expect(DgRoom.totalRounds(s), 3);
+      expect(DgRoom.amDrawer(s, 'B'), isTrue);
+      expect(DgRoom.amDrawer(s, 'A'), isFalse);
+      expect(DgRoom.turnPhase(s), isNull);
+    });
+
+    test('null 快照全兜底不抛', () {
+      expect(DgRoom.drawerId(null), isNull);
+      expect(DgRoom.scores(null), isEmpty);
+      expect(DgRoom.players(null), isEmpty);
+      expect(DgRoom.amDrawer(null, 'A'), isFalse);
+    });
+  });
+
+  group('Lua 脚本契约（字符串级）', () {
+    test('kDrawGuessScript 顶层全局 + definition 一致', () {
+      final script = kDrawGuessScript;
+      // 元函数三件套 + 全部 action handler 顶层全局定义
+      for (final name in [
+        'on_init', 'on_join', 'on_leave',
+        'on_action_ACK', 'on_action_START', 'on_action_DRAW',
+        'on_action_CLEAR', 'on_action_UNDO', 'on_action_GUESS',
+        'on_action_ROUND_TIMEOUT', 'on_action_NEXT_TURN', 'on_action_RESET',
+      ]) {
+        expect(script, contains('$name = function'),
+            reason: 'handler 必须顶层全局定义（Ca04 §2）');
+        expect(script, contains('"$name"'), reason: 'definition.functions 必须登记');
+      }
+    });
+
+    test('词表不进 action 参数、掩码/揭晓在服务端', () {
+      final script = kDrawGuessScript;
+      // 词由服务端 pick_word 摇号，客户端无上传词的 action
+      expect(script, contains('function pick_word'));
+      expect(script, contains('ISC'));
+      // deadline 校验（回合计时）
+      expect(script, contains('c.deadline'));
+      expect(script, contains('os.time()'));
+      // feed 环封顶
+      expect(script, contains('FEED_CAP'));
+    });
+
+    test('词表数量与常量镜像', () {
+      // Lua ROUND_SECONDS = 60 / TURN_END 5 / 3 轮（客户端常量镜像）
+      expect(kDgRoundSeconds, 60);
+      expect(kDgTurnEndSeconds, 5);
+      expect(kDgTotalRounds, 3);
+      expect(kDrawGuessScript, contains('local ROUND_SECONDS   = 60'));
+      expect(kDrawGuessScript, contains('local TURN_END_SECONDS = 5'));
+      expect(kDrawGuessScript, contains('local TOTAL_ROUNDS    = 3'));
+    });
+  });
+
+  group('demo 注册', () {
+    setUpAll(() {
+      // bootstrapLab 幂等注册
+      bootstrapLab();
+    });
+
+    test('slug 注册且 ASCII、GameMeta 已登记', () {
+      final demo = demoRegistry.getBySlug(kDrawGuessLuaSlug);
+      expect(demo, isNotNull);
+      expect(demo!.slug, 'draw-guess-lua');
+      expect(demo.slug.codeUnits.every((c) => c < 128), isTrue);
+      expect(demo.type, DemoType.game);
+      // kGameMeta 已登记（漏登记 = 游戏中心灰兜底）
+      final meta = kGameMeta['draw-guess-lua'];
+      expect(meta, isNotNull);
+      expect(meta!.categories.contains('multiplayer'), isTrue);
+      expect(meta.mode, '联机多人');
+    });
+  });
+}
