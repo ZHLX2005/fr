@@ -169,13 +169,46 @@ void main() {
     });
 
     test('词表数量与常量镜像', () {
-      // Lua ROUND_SECONDS = 60 / TURN_END 5 / 3 轮（客户端常量镜像）
-      expect(kDgRoundSeconds, 60);
-      expect(kDgTurnEndSeconds, 5);
+      // Lua ROUND_SECONDS = 90 / TURN_END 8 / 3 轮（客户端常量镜像，#142 r4 加长）
+      expect(kDgRoundSeconds, 90);
+      expect(kDgTurnEndSeconds, 8);
       expect(kDgTotalRounds, 3);
-      expect(kDrawGuessScript, contains('local ROUND_SECONDS   = 60'));
-      expect(kDrawGuessScript, contains('local TURN_END_SECONDS = 5'));
+      expect(kDrawGuessScript, contains('local ROUND_SECONDS   = 90'));
+      expect(kDrawGuessScript, contains('local TURN_END_SECONDS = 8'));
       expect(kDrawGuessScript, contains('local TOTAL_ROUNDS    = 3'));
+    });
+
+    test('#142 r4 EMOTE：白名单 id 1..32、环封顶、权限 any', () {
+      final script = kDrawGuessScript;
+      expect(script, contains('on_action_EMOTE = function'));
+      expect(script, contains('EMOTE         = "any"'));
+      expect(script, contains('EMOTE_CAP'));
+      expect(script, contains('EMOTE_THROTTLE_MS'));
+      // 语料 id 白名单（服务端只收整数，不收自由文本）
+      expect(script, contains('id < 1 or id > 32'));
+      // 客户端语料下标 + 1 与白名单 1..32 对应
+      expect(kDgEmotes.length, lessThanOrEqualTo(32));
+      expect(kDgEmotes, everyElement(isNotEmpty));
+      // definition 登记
+      expect(script, contains('"on_action_EMOTE"'));
+    });
+
+    test('#142 r4 DgEmoteEvent 解析 + 语料映射', () {
+      final s = _snap({
+        'emoteFeed': [
+          {'from': 'A', 'alias': 'Alice', 'emote': 3, 'seq': 1},
+          {'from': 'B', 'emote': 99, 'seq': 2}, // 越界 → '?' 兜底
+          'bad',
+        ],
+      });
+      final emotes = dgEmotesFromSnapshot(s);
+      expect(emotes, hasLength(2));
+      expect(emotes[0].emote, 3);
+      expect(emotes[0].text, kDgEmotes[2]);
+      expect(emotes[0].alias, 'Alice');
+      expect(emotes[1].text, '?');
+      expect(dgEmotesFromSnapshot(null), isEmpty);
+      expect(dgEmotesFromSnapshot(_snap({})), isEmpty);
     });
   });
 

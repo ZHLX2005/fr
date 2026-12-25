@@ -49,8 +49,8 @@ const String kDrawGuessScript = r'''
 -- 你画我猜 · 服务端权威 Lua
 -- ════════════════════════════════════════════════════
 
-local ROUND_SECONDS   = 60
-local TURN_END_SECONDS = 5
+local ROUND_SECONDS   = 90
+local TURN_END_SECONDS = 8
 local MIN_PLAYERS     = 2
 local TOTAL_ROUNDS    = 3
 local MAX_STROKES     = 240
@@ -59,6 +59,9 @@ local MAX_TOTAL_POINTS  = 10000
 -- ★ #text 是字节长度：中文每字 3 字节，60 字节 ≈ 20 个汉字
 local MAX_GUESS_LEN   = 60
 local FEED_CAP        = 20
+-- 表情/快捷语（chess.com 式气泡）：环缓冲上限 + 节流毫秒
+local EMOTE_CAP       = 10
+local EMOTE_THROTTLE_MS = 800
 
 -- 中文词表（ISC 许可，源自 coursexmcupublic/guess-draw-game words.json）
 local WORDS = {
@@ -214,6 +217,29 @@ function guess_rate_limited(c, p, now)
   return false
 end
 
+-- ── 表情/快捷语 feed（环 10；服务端只转发白名单语料，不存自由文本）──
+-- #142 r4 对话机制：kind="emote"，text=语料 id（客户端渲染为表情气泡）。
+function push_emote(c, from, emoteId)
+  c.emoteFeed = c.emoteFeed or {}
+  c.emoteSeq = (c.emoteSeq or 0) + 1
+  table.insert(c.emoteFeed, {
+    from = from,
+    alias = (from and c.players[from]) or nil,
+    emote = emoteId,
+    seq = c.emoteSeq,
+    ts = os.time() * 1000,
+  })
+  if #c.emoteFeed > EMOTE_CAP then table.remove(c.emoteFeed, 1) end
+end
+
+function emote_rate_limited(c, p, now)
+  c.lastEmoteAt = c.lastEmoteAt or {}
+  local last = c.lastEmoteAt[p.device_id] or 0
+  if now - last < EMOTE_THROTTLE_MS then return true end
+  c.lastEmoteAt[p.device_id] = now
+  return false
+end
+
 -- ── 回合推进 ──
 function guessers_left(c)
   local n = 0
@@ -260,6 +286,8 @@ function start_rounds(c)
   c.used_words = {}
   c.guessFeed = {}
   c.guessSeq = 0
+  c.emoteFeed = {}
+  c.emoteSeq = 0
   c.round_no = 1
   c.total_rounds = TOTAL_ROUNDS
   state = "playing"
@@ -307,6 +335,7 @@ on_init = function(c, p)
     CLEAR         = "drawer",
     UNDO          = "drawer",
     GUESS         = "guesser",
+    EMOTE         = "any",
     ROUND_TIMEOUT = "any",
     NEXT_TURN     = "any",
     RESET         = "host",
@@ -314,6 +343,9 @@ on_init = function(c, p)
   c.guessFeed = {}
   c.guessSeq = 0
   c.lastGuessAt = {}
+  c.emoteFeed = {}
+  c.emoteSeq = 0
+  c.lastEmoteAt = {}
   state = "lobby"
   return c
 end
@@ -440,6 +472,20 @@ on_action_UNDO = function(c, p)
   return c
 end
 
+on_action_EMOTE = function(c, p)
+  if not role_check(c, p, "EMOTE") then return c end
+  if c.players[p.device_id] == nil then return c end
+  -- 白名单：语料 id 必须是客户端约定的整数（1..N），不收自由文本
+  local id = p.emote
+  if type(id) ~= "number" then return c end
+  id = math.floor(id)
+  if id < 1 or id > 32 then return c end
+  local now = p.ts or (os.time() * 1000)
+  if emote_rate_limited(c, p, now) then return c end
+  push_emote(c, p.device_id, id)
+  return c
+end
+
 on_action_GUESS = function(c, p)
   if not role_check(c, p, "GUESS") then return c end
   if state ~= "playing" or c.turn_phase ~= "drawing" then return c end
@@ -497,6 +543,8 @@ on_action_RESET = function(c, p)
   c.used_words = {}
   c.guessFeed = {}
   c.guessSeq = 0
+  c.emoteFeed = {}
+  c.emoteSeq = 0
   c.paths = {}
   c.total_points = 0
   c.turn_phase = nil
@@ -508,7 +556,7 @@ return {
   definition = { functions = {
     "on_init", "on_join", "on_leave",
     "on_action_ACK", "on_action_START", "on_action_DRAW",
-    "on_action_CLEAR", "on_action_UNDO", "on_action_GUESS",
+    "on_action_CLEAR", "on_action_UNDO", "on_action_EMOTE", "on_action_GUESS",
     "on_action_ROUND_TIMEOUT", "on_action_NEXT_TURN", "on_action_RESET",
   }},
   on_init = on_init,
@@ -519,6 +567,7 @@ return {
   on_action_DRAW = on_action_DRAW,
   on_action_CLEAR = on_action_CLEAR,
   on_action_UNDO = on_action_UNDO,
+  on_action_EMOTE = on_action_EMOTE,
   on_action_GUESS = on_action_GUESS,
   on_action_ROUND_TIMEOUT = on_action_ROUND_TIMEOUT,
   on_action_NEXT_TURN = on_action_NEXT_TURN,
