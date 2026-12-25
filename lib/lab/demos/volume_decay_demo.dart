@@ -14,6 +14,9 @@ class VolumeDecayDemo extends DemoPage {
   String get slug => 'volume-decay';
 
   @override
+  String get iconAsset => '05-volume-fade';
+
+  @override
   String get description => '控制全局媒体音量衰减，类似音量君';
 
   @override

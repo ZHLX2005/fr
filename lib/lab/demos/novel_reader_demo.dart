@@ -12,6 +12,9 @@ class NovelReaderDemo extends DemoPage {
   String get slug => 'novel-reader';
 
   @override
+  String get iconAsset => '25-novel-reader';
+
+  @override
   String get description => NovelReaderConstants.description;
 
   @override

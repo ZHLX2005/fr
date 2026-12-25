@@ -25,6 +25,9 @@ class StorageAnalyzeDemo extends DemoPage {
   String get slug => 'storage-analyze';
 
   @override
+  String get iconAsset => '10-storage-analysis';
+
+  @override
   String get description => '管理应用本地存储 · 清理缓存 · 浏览 SQLite 表数据';
 
   @override

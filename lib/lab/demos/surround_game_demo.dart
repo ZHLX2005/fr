@@ -11,6 +11,9 @@ class SurroundGameDemo extends DemoPage {
   String get slug => 'surround-game';
 
   @override
+  String get iconAsset => '44-blockade';
+
+  @override
   String get description => '本地双人对战';
 
   @override

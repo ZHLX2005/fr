@@ -24,6 +24,9 @@ class SandglassRiveDemo extends DemoPage {
   String get slug => 'sandglass-rive';
 
   @override
+  String get iconAsset => '56-sandglass';
+
+  @override
   String get description => 'Rive 全屏流沙倒计时 · 传感器方向 + 模长驱动';
 
   @override

@@ -32,6 +32,7 @@ class GoLuaDemo extends DemoPage {
   GoLuaDemo();
   @override String get title => '围棋（联机）';
   @override String get slug => kGoLuaSlug;
+  @override String get iconAsset => '39-go';
   @override String get description => 'Go 互联网双人对战 · Lua 服务端权威棋谱';
   @override bool get preferFullScreen => true;
   @override DemoType get type => DemoType.game;

@@ -14,6 +14,9 @@ class ReactionTestDemo extends DemoPage {
   String get slug => 'reaction-test';
 
   @override
+  String get iconAsset => '34-reaction-test';
+
+  @override
   String get description => '等待颜色变绿立即点击，测量反应速度';
 
   /// 这一页自己带 AppBar（标题 + 重置记录），外壳再给一条就是两条标题 +

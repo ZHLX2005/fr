@@ -56,6 +56,8 @@ class ChessOnlineDemo extends DemoPage {
   @override
   String get slug => kChessOnlineSlug;
   @override
+  String get iconAsset => '40-chess';
+  @override
   String get description => 'Chess 互联网双人对战 · v3 Lua 服务端权威';
   @override
   bool get preferFullScreen => true;

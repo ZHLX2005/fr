@@ -41,6 +41,7 @@ class TeamCardLuaDemo extends DemoPage {
   TeamCardLuaDemo();
   @override String get title => '团建卡牌（联机）';
   @override String get slug => kTeamCardLuaSlug;
+  @override String get iconAsset => '46-team-cards';
   @override String get description => '谁是卧底/狼人杀 · Lua 服务端权威 + 三区大厅';
   @override bool get preferFullScreen => true;
   @override DemoType get type => DemoType.game;

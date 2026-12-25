@@ -35,6 +35,8 @@ class CoupLuaDemo extends DemoPage {
   @override
   String get slug => kCoupLuaSlug;
   @override
+  String get iconAsset => '43-coup';
+  @override
   String get description => 'Coup 互联网多人对抗 · Lua 服务端权威 + 角色卡 + 质疑/阻断';
   @override
   bool get preferFullScreen => true;

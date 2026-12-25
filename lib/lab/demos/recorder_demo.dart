@@ -23,6 +23,9 @@ class RecorderDemo extends DemoPage {
   String get slug => 'recorder';
 
   @override
+  String get iconAsset => '04-recorder';
+
+  @override
   String get description => '一键录音并保存到本地(v1 仅落盘到 app 沙盒)';
 
   /// RecorderDemoPage 已有自己的 AppBar,不再要 Lab 默认 wrapper。

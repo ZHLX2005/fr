@@ -11,6 +11,9 @@ class JungleChessDemo extends DemoPage {
   String get slug => 'jungle-chess';
 
   @override
+  String get iconAsset => '41-animal-chess';
+
+  @override
   String get description => '本地双人斗兽棋';
 
   @override

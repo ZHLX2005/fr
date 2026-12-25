@@ -16,6 +16,8 @@ class _FakeDemo extends DemoPage {
   @override
   String get slug => 'fake-scope';
   @override
+  String get iconAsset => '01-clock';
+  @override
   Widget buildPage(BuildContext context) => const SizedBox.shrink();
 }
 
@@ -27,6 +29,8 @@ class _PageScopeDemo extends DemoPage {
   String get description => '验证 host 契约防腐蚀';
   @override
   String get slug => 'page-only-slug';
+  @override
+  String get iconAsset => '01-clock';
   @override
   Widget buildPage(BuildContext context) => const SizedBox.shrink();
 }

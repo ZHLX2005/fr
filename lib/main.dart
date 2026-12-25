@@ -13,6 +13,7 @@ import 'core/nav/nav_pins_notifier.dart';
 import 'services/ai_chat/ai_chat_provider.dart';
 import 'services/ai_chat/agent_chat_provider.dart';
 import 'lab/lab_bootstrap.dart';
+import 'lab/lab_container.dart' show allDemoIconAssets;
 import 'core/focus/providers/focus_provider.dart';
 import 'core/timetable/timetable.dart';
 import 'core/schema/schema.dart';
@@ -112,7 +113,7 @@ void main() async {
   registerAllFrRoutes();
   // 预热 Lab SVG 图标：48 个 svg 一次性 rootBundle.loadString，
   // 让用户首次打开 Lab / Demo 详情时不卡在 IO 上。看板图标闪烁问题。
-  unawaited(LabDemoIcon.prewarm(allLabIconAssetBaseNames));
+  unawaited(LabDemoIcon.prewarm(allDemoIconAssets));
   // ★ 注册桌面 widget MethodChannel（必须在 runApp 之前,handler 在 widget 树之外也可调用）
   const channel = MethodChannel(_kWidgetChannel);
   channel.setMethodCallHandler(_handleRootMethodCall);
@@ -237,7 +238,7 @@ class MyApp extends ConsumerWidget {
         final ctx = rootNavigatorKey.currentContext;
         if (ctx == null) return;
         unawaited(
-          LabDemoIcon.prewarmForContext(ctx, allLabIconAssetBaseNames),
+          LabDemoIcon.prewarmForContext(ctx, allDemoIconAssets),
         );
       });
     }

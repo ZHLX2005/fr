@@ -21,6 +21,9 @@ class SessionHostDemo extends DemoPage {
   String get slug => 'session-host';
 
   @override
+  String get iconAsset => '57-session-host';
+
+  @override
   String get description =>
       '调试：查看 DemoSessionHost 活动会话（detached 时长/状态类型），可手动 drop';
 

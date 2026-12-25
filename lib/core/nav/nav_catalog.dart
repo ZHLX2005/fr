@@ -17,7 +17,6 @@ import '../../screens/game_center/game_center_container.dart';
 import '../../screens/lab/lab_container.dart';
 import '../../screens/profile/profile_container.dart';
 import '../../screens/theme/theme_page.dart';
-import '../ui/lab/icons/main.dart';
 import 'nav_builder_registry.dart';
 import 'nav_entry.dart';
 
@@ -117,8 +116,6 @@ List<NavEntry> buildNavCatalog() {
     final demo = e.value;
     if (!seenDemos.add(demo)) continue;
     final group = demo.type == DemoType.game ? NavGroup.game : NavGroup.lab;
-    // demo 专属 SVG（Lab 图标集）；未登记的保持 null 走 Material icon
-    final kind = labIconForDemoSlug(demo.slug);
     entries.add(
       NavEntry(
         id: demoNavId(demo.slug),
@@ -126,7 +123,8 @@ List<NavEntry> buildNavCatalog() {
         icon: resolveDemoNavIcon(demo),
         group: group,
         subtitle: demo.description,
-        labIconAsset: kind.isFallback ? null : kind.assetBaseName,
+        // demo 专属 SVG 由 DemoPage.iconAsset 必选接口声明（不再查集中表）
+        labIconAsset: demo.iconAsset,
         builder: (_) => DemoDetailPage(demo: demo),
       ),
     );

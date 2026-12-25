@@ -11,6 +11,9 @@ class GalleryDemo extends DemoPage {
   String get slug => 'gallery';
 
   @override
+  String get iconAsset => '11-gallery-manage';
+
+  @override
   String get description => '系统图片管理与相册分组';
 
   @override

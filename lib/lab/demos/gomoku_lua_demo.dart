@@ -45,6 +45,7 @@ class GomokuLuaDemo extends DemoPage {
   GomokuLuaDemo();
   @override String get title => '五子棋（联机）';
   @override String get slug => kGomokuLuaSlug;
+  @override String get iconAsset => '38-gomoku';
   @override String get description => 'Gomoku 互联网双人对战 · Lua 服务端权威棋谱';
   @override bool get preferFullScreen => true;
   // 归属游戏中心（联机 · 棋游），不再出现在 Lab 列表

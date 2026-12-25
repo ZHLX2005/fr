@@ -23,6 +23,9 @@ class WebBookmarkDemo extends DemoPage {
   String get slug => 'web-bookmark';
 
   @override
+  String get iconAsset => '24-web-bookmarks';
+
+  @override
   String get description => 'Bookmark folders with drag-drop';
 
   @override

@@ -18,6 +18,9 @@ class RemoteTypeDemo extends DemoPage {
   String get slug => kRemoteTypeDemoSlug;
 
   @override
+  String get iconAsset => '26-remote-input';
+
+  @override
   String get description => '手机语音/打字 → 电脑焦点输入框实时对齐（含删除）· 端到端加密';
 
   @override

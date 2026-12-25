@@ -567,8 +567,8 @@ class _PanelEmptyFavorites extends StatelessWidget {
   }
 }
 
-/// 收藏格子的图标：优先 demo 专属 SVG（随主题着色），
-/// 未登记的走通用星标（与空态视觉语言一致）。
+/// 收藏格子的图标：直接渲染 demo 必选接口 [DemoPage.iconAsset] 声明的专属 SVG
+/// （随主题着色）。
 class _FavoriteIcon extends StatelessWidget {
   const _FavoriteIcon({required this.demo});
 
@@ -576,16 +576,8 @@ class _FavoriteIcon extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final kind = labIconForDemoSlug(demo.slug);
-    if (kind.isFallback) {
-      return Icon(
-        Icons.star_rounded,
-        color: Theme.of(context).colorScheme.primary,
-        size: kLabFavoriteIconSize,
-      );
-    }
     return LabDemoIcon(
-      assetBaseName: kind.assetBaseName,
+      assetBaseName: demo.iconAsset,
       size: kLabFavoriteIconSize,
       semanticsLabel: demo.title,
     );

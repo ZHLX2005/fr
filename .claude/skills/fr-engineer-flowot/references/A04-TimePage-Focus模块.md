@@ -40,9 +40,9 @@ Time 核心容器（core-time / FocusHomePage）已退役
 
 | 约束 | 说明 |
 |---|---|
-| 时间类 demo 与普通 demo 平级 | 没有专属过滤/专属元数据表；展示信息全在各 demo 类的 `title` / `description` / `navIcon` |
+| 时间类 demo 与普通 demo 平级 | 没有专属过滤/专属元数据表；展示信息全在各 demo 类的 `title` / `description` / `iconAsset`（专属 SVG） / `navIcon`（可选 Material 兜底） |
 | 番茄钟 / 课表走 `preferFullScreen = true` | demo 自管全屏布局，不套 demo 壳的 AppBar |
-| 无专属 SVG | 图标集 53 张已用尽，`focus` / `timetable` 走 Material 兜底图标（`navIcon` override），并登记在 `test/lab/lab_icon_test.dart` 的 `noIconSlug` 白名单 |
+| 专属 SVG 图标（必须） | `DemoPage.iconAsset` 是抽象接口，每个 demo 必须实现：`focus` → `55-pomodoro`、`timetable` → `54-timetable`；`test/lab/lab_icon_test.dart` 强制「所有已注册 demo 声明合法 `iconAsset`，与 `assets/lab-demo-icons/*.svg` 双向一一对应、无重复、无孤儿」 |
 | 深链双入口 | `fr://lab/demo/<slug>`（demo 壳）与 `fr://lab/core/focus` / `fr://lab/core/timetable`（直达业务页）都通 |
 
 ### 路由入口
@@ -67,7 +67,7 @@ Time 核心容器（core-time / FocusHomePage）已退役
 
 ### 把业务页提为独立 demo（fr 33 的做法）
 
-1. 在 `lib/lab/demos/<name>_demo.dart` 建 DemoPage 子类：`title`（中文）、`slug`（纯 ASCII）、`description`、`preferFullScreen`（全屏业务页填 true）、`navIcon`（无专属 SVG 时给 Material 兜底）、`buildPage` 返回业务页；
+1. 在 `lib/lab/demos/<name>_demo.dart` 建 DemoPage 子类：`title`（中文）、`slug`（纯 ASCII）、`description`、`preferFullScreen`（全屏业务页填 true）、`iconAsset`（必须：`assets/lab-demo-icons/` 下专属 SVG 的 basename，不带 `.svg`；没有就先按双色设计稿补一张）、`navIcon`（可选 Material 兜底）、`buildPage` 返回业务页；
 2. `lib/lab/lab_bootstrap.dart` 里 `import` + `registerXxxDemo()`；
 3. 若该业务页原先是某个核心容器的内部项 → **删掉容器内的入口**（否则两处入口并存，用户两边都点一遍体验割裂），并同步删除容器文件、nav 目录条目、默认钉选里的旧 id；
 4. 业务页本身**留在 `lib/core/<域>/`**（`lib/core/focus/`、`lib/core/timetable/`），demo 只是薄壳——demo 不搬业务代码；

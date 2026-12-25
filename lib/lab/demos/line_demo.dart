@@ -18,6 +18,9 @@ class LineDemo extends DemoPage {
   String get slug => 'line';
 
   @override
+  String get iconAsset => '32-line';
+
+  @override
   String get description => '线';
 
   @override

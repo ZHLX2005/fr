@@ -25,6 +25,17 @@ abstract class DemoPage {
   /// 示例：`'clock'`、`'rive-demo'`、`'notion-image-host'`。
   String get slug;
 
+  /// 专属 SVG 图标资产 basename（对应 `assets/lab-demo-icons/{iconAsset}.svg`，
+  /// 不含 `.svg` 后缀；小写字母/数字/连字符）。
+  ///
+  /// **必须实现**（abstract，无默认值）：新增 demo 必须自带一张专属 SVG ——
+  /// 和 [slug]/[title] 一样 co-located 在本 demo 文件里声明，不再有
+  /// 「未登记 → 通用占位图标」的兜底通道（旧 `labIconForDemoSlug(slug)` 集中表已退役）。
+  ///
+  /// 图形沿用设计稿的双色锚点：主轮廓 `#2B3445` + 强调点 `#5B7CFA`，
+  /// viewBox 32×32（由 [LabDemoIcon] 按当前主题色替换，见 core/ui/lab/icons）。
+  String get iconAsset;
+
   Widget buildPage(BuildContext context);
 
   /// 为 true 时，_DemoDetailPage 不显示 AppBar，demo 自行管理全屏布局
@@ -34,9 +45,11 @@ abstract class DemoPage {
   /// 游戏类 demo 需 override 为 [DemoType.game] 以接入游戏中心。
   DemoType get type => DemoType.util;
 
-  /// 快捷导航 / 底栏图标。null 时由 nav 目录回退：
-  /// 游戏 → GameMeta.icon；其它 → DemoType 默认 icon。
-  /// 与 [slug] 一样 co-located：需要独特图标时在本 demo 文件 override。
+  /// 快捷导航 / 底栏的 Material 图标（兜底位）。
+  ///
+  /// 导航优先渲染 [iconAsset] 的专属 SVG；仅在 SVG 加载失败时回退到这里
+  /// （null → 游戏取 `GameMeta.icon`，其它按 [type] 给默认 icon）。
+  /// 正常新 demo 只需实现 [iconAsset]，不必 override 本项。
   IconData? get navIcon => null;
 
   /// 运行时归属（默认 page）。决定核心运行态（连接 / 房间 / 长计时）随谁生灭：
@@ -84,12 +97,20 @@ class DemoRegistry {
   final Map<String, DemoPage> _bySlug = {};
   final Map<String, DemoPage> _byTitle = {};
 
+  /// [DemoPage.iconAsset] 合法形态：小写字母/数字/连字符（不带 `.svg` 后缀）。
+  static final RegExp _kIconAssetPattern = RegExp(r'^[a-z0-9]+(-[a-z0-9]+)*$');
+
   /// 注册 demo。
   ///
   /// [key] 不传则用 [DemoPage.slug]（ASCII，推荐）。
   /// 传入 [key] 可覆盖（如特殊别名 / 兼容历史 slug）。
   void register(DemoPage demo, {String? key}) {
     final slug = key ?? demo.slug;
+    assert(
+      _kIconAssetPattern.hasMatch(demo.iconAsset),
+      '${demo.runtimeType}.iconAsset 必须是小写 SVG basename（如 "01-clock"，不带 .svg），'
+      '实际为 "${demo.iconAsset}"',
+    );
     _bySlug[slug] = demo;
     _byTitle[demo.title] = demo;
   }
@@ -98,6 +119,10 @@ class DemoRegistry {
   List<MapEntry<String, DemoPage>> getAll() {
     return _bySlug.entries.toList();
   }
+
+  /// 已注册 demo 的全部专属 SVG 图标 basename（去重、排序）——启动预热用。
+  List<String> get allIconAssets =>
+      _bySlug.values.map((d) => d.iconAsset).toSet().toList()..sort();
 
   /// 按 slug 或 title 查（兼容老调用方）。
   ///
@@ -116,6 +141,10 @@ class DemoRegistry {
 
 /// 全局 Demo 注册表 - 在 main.dart 初始化时注册
 final demoRegistry = DemoRegistry();
+
+/// 已注册 demo 的专属 SVG 图标 basename 全集（去重排序）——启动预热用：
+/// `LabDemoIcon.prewarm(allDemoIconAssets)`（须在 bootstrapLab 之后调用）。
+List<String> get allDemoIconAssets => demoRegistry.allIconAssets;
 
 /// 路由名称常量
 class LabRoutes {

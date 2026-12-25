@@ -14,7 +14,6 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
-import '../../../core/ui/lab/icons/main.dart';
 import '../lab/demo_cover_image.dart';
 import '../../../core/game_center/game_meta.dart';
 
@@ -228,9 +227,8 @@ class _ArtPatternPainter extends CustomPainter {
       oldDelegate.pattern != pattern;
 }
 
-/// 封面中心图标：有 LabDemoIcon（SVG，跟随主题色）时优先；否则走 fallback 的 Material icon。
-/// Game center 封面默认走旧 `meta.icon`；用户可以在 [kGameMeta] 里给具体 slug 加
-/// `labIconKind: LabIconKind.asset('...')` 启用 SVG。
+/// 封面中心图标：程序化封面固定用 [GameMeta.icon]（Material 图标，压在专属渐变上）。
+/// demo 的专属 SVG 只服务于 Lab 卡片 / 导航（`DemoPage.iconAsset`），不参与封面。
 class _CenterIcon extends StatelessWidget {
   const _CenterIcon({
     required this.meta,
@@ -243,14 +241,10 @@ class _CenterIcon extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final labKind = meta.labIconKind;
-    if (labKind == null || labKind.isFallback) {
-      return Icon(
-        meta.icon,
-        size: size,
-        color: scheme.surface.withValues(alpha: 0.92),
-      );
-    }
-    return LabDemoIcon(assetBaseName: labKind.assetBaseName, size: size);
+    return Icon(
+      meta.icon,
+      size: size,
+      color: scheme.surface.withValues(alpha: 0.92),
+    );
   }
 }

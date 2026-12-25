@@ -42,6 +42,9 @@ class XiangqiLuaDemo extends DemoPage {
   String get slug => kXiangqiLuaSlug;
 
   @override
+  String get iconAsset => '49-xiangqi';
+
+  @override
   String get description =>
       'Xiangqi 9×10 · Lua 服务端权威棋谱 · SVG 手绘棋子 · 聊天/认输/悔棋/求和';
 

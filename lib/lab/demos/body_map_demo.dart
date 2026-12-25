@@ -11,6 +11,9 @@ class BodyMapDemo extends DemoPage {
   String get slug => 'body-map';
 
   @override
+  String get iconAsset => '16-body-record';
+
+  @override
   String get description => '色块人体图 + 点击热区 + 感受记录';
 
   @override

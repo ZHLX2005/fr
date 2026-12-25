@@ -137,6 +137,9 @@ class RiveDemo extends DemoPage {
   String get slug => 'rive-demo';
 
   @override
+  String get iconAsset => '28-rive-demo';
+
+  @override
   String get description =>
       'Rive 摆钟 / 数据绑定 / 实验室 三合一演示';
 

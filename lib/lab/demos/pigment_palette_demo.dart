@@ -12,6 +12,9 @@ class PigmentPaletteDemo extends DemoPage {
   String get slug => 'pigment-palette';
 
   @override
+  String get iconAsset => '12-palette';
+
+  @override
   String get description => 'Flutter 只负责控制区，悬浮窗、取色和调色画板由 Kotlin 原生服务实现。';
 
   @override

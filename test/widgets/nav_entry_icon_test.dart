@@ -1,7 +1,7 @@
 // NavEntryIcon 渲染分流 + LabDemoIcon 换色正确性：
 //
 // 1. colorizeLabSvg：#2B3445 → ink、#5B7CFA → accent，原色值不残留
-// 2. NavEntryIcon：labIconAsset 非 null 渲染 SvgPicture，null 走 Icon
+// 2. NavEntryIcon：labIconAsset 非 null 绘制矢量图标（CustomPaint），null 走 Icon
 // 3. 单色压制：accentColor == inkColor 时强调点与轮廓同色
 //
 // 注意 test/ 被 gitignore 拦新增，收录需 git add -f。
@@ -139,9 +139,13 @@ void main() {
         tester,
         const LabDemoIcon(assetBaseName: '01-clock', size: 32),
       );
-      expect(find.byType(SvgPicture), findsOneWidget,
-          reason: '加载成功后必须出现 SvgPicture；若此断言失败且日志报 '
+      // 36771288 起 LabDemoIcon 改为 CustomPaint 同步绘制已解析的 Picture
+      // （不再走 SvgPicture 的异步 placeholder 路径）。
+      expect(find.byType(CustomPaint), findsWidgets,
+          reason: '加载成功后必须出现 CustomPaint 绘制矢量图形；若此断言失败且日志报 '
               'Unable to load asset，检查 pubspec assets 声明');
+      expect(find.byIcon(Icons.widgets_outlined), findsNothing,
+          reason: '资产加载成功不应回落到兜底 Material 图标');
       expect(tester.takeException(), isNull);
     });
 
@@ -160,12 +164,13 @@ void main() {
         tester,
         const LabDemoIcon(assetBaseName: '02-calendar-todo', size: 32),
       );
-      expect(find.byType(SvgPicture), findsOneWidget);
+      expect(find.byIcon(Icons.widgets_outlined), findsNothing);
+      expect(find.byType(CustomPaint), findsWidgets);
     });
   });
 
   group('NavEntryIcon 渲染分流', () {
-    testWidgets('labIconAsset 非 null → SvgPicture（SVG）', (tester) async {
+    testWidgets('labIconAsset 非 null → 矢量图标（CustomPaint）', (tester) async {
       debugResetLabDemoIconCache();
       await tester.runAsync(() async {
         await tester.pumpWidget(
@@ -176,7 +181,7 @@ void main() {
         await Future<void>.delayed(const Duration(milliseconds: 100));
       });
       await tester.pumpAndSettle();
-      expect(find.byType(SvgPicture), findsOneWidget);
+      expect(find.byType(CustomPaint), findsWidgets);
       expect(find.byType(Icon), findsNothing);
     });
 

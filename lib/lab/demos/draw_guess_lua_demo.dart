@@ -36,6 +36,9 @@ class DrawGuessLuaDemo extends DemoPage {
   String get slug => kDrawGuessLuaSlug;
 
   @override
+  String get iconAsset => '59-draw-guess';
+
+  @override
   String get description =>
       '多人联网你画我猜 · 画手轮换 · UI 级词保密 · Lua 服务端权威';
 

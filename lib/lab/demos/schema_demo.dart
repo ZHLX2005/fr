@@ -12,6 +12,9 @@ class SchemaDemo extends DemoPage {
   String get slug => 'schema';
 
   @override
+  String get iconAsset => '20-schema-link';
+
+  @override
   String get description => '内部链接协议，支持文本内嵌可跳转链接';
 
   @override

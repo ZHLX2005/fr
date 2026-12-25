@@ -2,12 +2,15 @@
 //
 // 设计要点：
 //
+// 0. 哪个 demo 用哪张 SVG 由 [DemoPage.iconAsset]（必须实现的接口）单独声明，
+//    本文件只做「按 basename 渲染」通用组件；不再维护 slug→asset 集中表。
+//
 // 1. SVG 资产原始硬编码为「主色 #2B3445 + 强调色 #5B7CFA」。这里在加载后
 //    字符串替换这两个色值到当前主题的 `colors.text` 与 `colors.accent`，
 //    再喂给 [SvgPicture.string] 渲染——完成「随主题色切换」的要求。
 //
 // 2. SVG 字符串加载后缓存在静态 map（含 Future），同一资产多次构建只触发
-//    一次 `rootBundle.loadString`，48 个 demo 卡片网格不会重复 IO。
+//    一次 `rootBundle.loadString`，全量 demo 卡片网格不会重复 IO。
 //
 // 3. `[LabDemoIcon.prewarm]` 提供显式预热入口，`main.dart` 启动时调用一次，
 //    让用户进入 Lab 前 SVGs 都已就绪——开 Lab 看不到图标从无到有的闪烁。
@@ -42,7 +45,7 @@ class LabDemoIcon extends StatefulWidget {
   });
 
   /// 不含后缀的 SVG 名（与 `assets/lab-demo-icons/{assetBaseName}.svg` 对齐）。
-  /// 例如 `'01-clock'`、`'42-reversi'`。
+  /// 例如 `'01-clock'`、`'42-reversi'`；通常直接传 [DemoPage.iconAsset]。
   final String assetBaseName;
 
   /// 渲染尺寸。null = 让父 LayoutBuilder 决定。SVG viewBox 32×32 时直接用 width/height。
@@ -401,106 +404,3 @@ int debugReadySvgCount() => _readySvg.length;
 /// 测试钩子：当前已缓存的 [PictureInfo] 数。
 @visibleForTesting
 int debugPictureCacheCount() => _pictureCache.length;
-
-// ── LabIconKind / slug→asset 查表 ──
-
-class LabIconKind {
-  const LabIconKind._(this._value);
-  final String _value;
-
-  /// 未登记 / 没有专属 SVG 的 demo，由调用方决定兜底。
-  static const LabIconKind fallback = LabIconKind._('');
-
-  /// SVG basename；空串 = fallback。
-  String get assetBaseName => _value;
-
-  @override
-  String toString() => _value.isEmpty ? '__fallback__' : _value;
-
-  /// 是否未登记。
-  bool get isFallback => _value.isEmpty;
-}
-
-/// 把 demo slug 映射到 SVG basename（不含 `.svg` 后缀）。
-///
-/// 返回 [LabIconKind.fallback] 时调用方按各自约定兜底（demo card 用通用图标）。
-LabIconKind labIconForDemoSlug(String demoSlug) {
-  final mapped = _slugToAsset[demoSlug];
-  if (mapped == null) return LabIconKind.fallback;
-  return LabIconKind._(mapped);
-}
-
-/// 当前 demo 用到的全部 SVG basename（不重复），用 [LabDemoIcon.prewarm] 一次性预热。
-List<String> get allLabIconAssetBaseNames =>
-    _slugToAsset.values.toSet().toList()..sort();
-
-const Map<String, String> _slugToAsset = {
-  // ── 效率 · 系统 ─────────────────────────────────────────
-  'clock': '01-clock',
-  'calendar': '02-calendar-todo',
-  'torch': '03-flashlight',
-  'recorder': '04-recorder',
-  'volume-decay': '05-volume-fade',
-  'metronome': '06-metronome',
-  'sensor': '07-sensor',
-  'network': '08-network',
-  'message_net': '09-message-net',
-  'storage-analyze': '10-storage-analysis',
-  'gallery': '11-gallery-manage',
-  'pigment-palette': '12-palette',
-  'overlay': '13-floating-capture',
-  'word-drag': '14-word-drag',
-  'price-compare': '15-price-calc',
-  'body-map': '16-body-record',
-  'bottom-bar': '17-bottom-nav',
-  'block-editor': '18-block-editor',
-  'api-test': '19-api-test',
-  'schema': '20-schema-link',
-  'kvcli-todo': '21-kv-list',
-  'notion-image-host': '22-notion-image-host',
-  'github': '23-github',
-  'web-bookmark': '24-web-bookmarks',
-  'novel-reader': '25-novel-reader',
-  'remotetype': '26-remote-input',
-  'relation-calc': '27-relation-calc',
-  'rive-demo': '28-rive-demo',
-  'crash-log': '29-crash-log',
-  'double-time': '30-double-time',
-  'auth-login': '31-auth-login',
-  'line': '32-line',
-
-  // ── 协作 ─────────────────────────────────────────────────
-  'cowrite-lua': '33-collab-note',
-  'reaction-test': '34-reaction-test',
-
-  // ── 游戏 ─────────────────────────────────────────────────
-  'game-2048': '35-2048',
-  'tetris-lua': '36-tetris',
-  'snake': '37-snake',
-  'gomoku-lua': '38-gomoku',
-  'go-lua': '39-go',
-  'chess-online': '40-chess',
-  'jungle-chess': '41-animal-chess',
-  'reversi-lua': '42-reversi',
-  'coup-lua': '43-coup',
-  'surround-game': '44-blockade',
-  'sudoku-lua': '45-sudoku',
-  'team-card-lua': '46-team-cards',
-  'jungle-chess-lua': '47-animal-chess-online',
-  'surround-game-lua': '48-blockade-online',
-  'draughts-lua': '50-draughts',
-  'xiangqi-lua': '49-xiangqi',
-  'notification-pull': '51-notification-pull',
-
-  // ── 后增 demo（设计稿 48 张之外补绘的 52/53）────────────────
-  'ai-gallery': '52-ai-gallery',
-  'mn-ws': '53-mn-ws',
-
-  // ── 后增 demo（fr #38 补绘的 54/55）──────────────────────────
-  'timetable': '54-timetable',
-  'focus': '55-pomodoro',
-};
-
-/// 测试与 lint 用：覆盖率提示。所有 48 个 asset 都应至少被一个 demo slug 引用。
-@visibleForTesting
-Map<String, String> debugLabIconMapping() => Map.unmodifiable(_slugToAsset);

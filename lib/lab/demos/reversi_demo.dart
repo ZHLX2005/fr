@@ -33,6 +33,8 @@ class ReversiLuaDemo extends DemoPage {
   @override
   String get slug => kReversiLuaSlug;
   @override
+  String get iconAsset => '42-reversi';
+  @override
   String get description => '棋游+联机 · Othello 互联网双人对战 · Lua 服务端权威棋谱';
   @override
   bool get preferFullScreen => true;
@@ -110,6 +112,8 @@ class ReversiDemo extends DemoPage {
   String get title => '黑白翻转棋';
   @override
   String get slug => 'reversi';
+  @override
+  String get iconAsset => '42-reversi';
   @override
   String get description => '经典 Othello（已迁移到 Lua 版）';
   @override

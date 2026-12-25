@@ -72,6 +72,8 @@ class ClockDemo extends DemoPage {
   @override
   String get slug => 'clock';
   @override
+  String get iconAsset => '01-clock';
+  @override
   String get description => '时钟 · 编排 · 节拍';
   @override
   bool get preferFullScreen => true;

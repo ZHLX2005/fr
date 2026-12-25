@@ -22,6 +22,9 @@ class MetronomeDemo extends DemoPage {
   String get slug => 'metronome';
 
   @override
+  String get iconAsset => '06-metronome';
+
+  @override
   String get description => '专业节拍器，支持滚轮调速和多种节拍模式';
 
   @override

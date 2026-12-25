@@ -18,6 +18,9 @@ class MessageNetDemo extends DemoPage {
   String get slug => 'message_net';
 
   @override
+  String get iconAsset => '09-message-net';
+
+  @override
   String get description => '局域网 / 跨网络消息通讯（LAN + Relay）';
 
   @override

@@ -42,6 +42,9 @@ class CoWriteLuaDemo extends DemoPage {
   String get slug => kCoWriteLuaSlug;
 
   @override
+  String get iconAsset => '33-collab-note';
+
+  @override
   String get description => '双人协作笔记本 · Lua 服务端权威 · 首行广播 + 自动对齐视图';
 
   @override

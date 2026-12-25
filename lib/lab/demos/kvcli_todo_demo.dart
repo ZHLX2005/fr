@@ -53,6 +53,9 @@ class KvcliTodoDemo extends DemoPage {
   String get slug => 'kvcli-todo';
 
   @override
+  String get iconAsset => '21-kv-list';
+
+  @override
   String get description => '调后端 /api/v1/kv 模拟 kvcli todo';
 
   @override

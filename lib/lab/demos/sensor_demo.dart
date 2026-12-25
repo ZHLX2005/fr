@@ -13,6 +13,9 @@ class SensorDemo extends DemoPage {
   String get slug => 'sensor';
 
   @override
+  String get iconAsset => '07-sensor';
+
+  @override
   String get description => '陀螺仪/加速度计/磁力计实时数值可视化';
 
   @override

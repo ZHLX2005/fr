@@ -29,6 +29,9 @@ class AuthLoginDemo extends DemoPage {
   @override
   String get slug => 'auth-login';
 
+  @override
+  String get iconAsset => '31-auth-login';
+
   /// 三个面板各自是完整的交互界面（含自己的 AppBar 需求与相机预览），
   /// 外层 DemoDetailPage 的包装条在这里是多余的。
   @override

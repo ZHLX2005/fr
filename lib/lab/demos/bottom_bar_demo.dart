@@ -10,6 +10,9 @@ class BottomBarDemo extends DemoPage {
   String get slug => 'bottom-bar';
 
   @override
+  String get iconAsset => '17-bottom-nav';
+
+  @override
   String get description => 'XiaoDouZi 底部导航栏交互演示';
 
   @override

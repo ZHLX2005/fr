@@ -37,6 +37,9 @@ class NotionImageHostDemo extends DemoPage {
   String get slug => 'notion-image-host';
 
   @override
+  String get iconAsset => '22-notion-image-host';
+
+  @override
   String get description => 'Notion 数据库作为图片托管';
 
   @override

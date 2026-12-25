@@ -22,6 +22,9 @@ class MnWsDemo extends DemoPage {
   String get slug => 'mn-ws';
 
   @override
+  String get iconAsset => '53-mn-ws';
+
+  @override
   String get description => '统一登录后按电脑分组看应用 · 点进去用原生界面调它';
 
   @override

@@ -15,6 +15,9 @@ class FocusDemo extends DemoPage {
   String get slug => 'focus';
 
   @override
+  String get iconAsset => '55-pomodoro';
+
+  @override
   String get description => '专注计时 · 心流空间 · 每日统计';
 
   @override

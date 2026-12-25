@@ -36,6 +36,7 @@ class SurroundGameLuaDemo extends DemoPage {
   SurroundGameLuaDemo();
   @override String get title => '围追堵截（联机）';
   @override String get slug => kSurroundGameLuaSlug;
+  @override String get iconAsset => '48-blockade-online';
   @override String get description => 'Quoridor 互联网双人对战 · Lua 服务端权威棋谱';
   @override bool get preferFullScreen => true;
   // 归属游戏中心（联机 · 棋游），不再出现在 Lab 列表

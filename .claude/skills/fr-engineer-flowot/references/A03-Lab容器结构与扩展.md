@@ -26,7 +26,7 @@ description: FR Lab registry、DemoPage、收藏面板和游戏中心的真实�
 ## 2. 新增 Lab Demo 工作流
 
 1. 确认它确实属于 Lab Demo，而不是已有独立页面或 core 业务模块；先查 `lab_bootstrap.dart` 是否已有相近实现。
-2. 在 `lib/lab/demos/` 实现 `DemoPage` 子类，明确 title、description、canonical ASCII `slug`、`DemoType` 和需要的 scope。
+2. 在 `lib/lab/demos/` 实现 `DemoPage` 子类，明确 title、description、canonical ASCII `slug`、`DemoType`、`iconAsset` 和需要的 scope。`iconAsset` 是**必须实现**的抽象接口：填 `assets/lab-demo-icons/<name>.svg` 的 basename（不带 `.svg`，小写字母/数字/连字符）；每个 demo 必须有自己的专属双色 SVG（`#2B3445` 主轮廓 + `#5B7CFA` 强调，viewBox 32×32），没有就先补图——不再有「未登记 → 通用占位图标」的兜底，也无需改任何集中映射表。
 3. 在 `lib/lab/lab_bootstrap.dart` 注册一次；如要兼容旧 deep link，按 [[A06-Demo-Slug别名]] 注册旧 key 到同一实例。
 4. 外部/多入口导航遵循 [[A01-fr路由注册与防腐蚀]]；新游戏另执行 [[A05-游戏中心扩展]] 的 catalog 和发布步骤。
 5. 按 [[A00-FR模块开发路由]] 动线收尾对目录职责、布局、测试、analyze/codegen 和交付进行验证。
@@ -60,6 +60,7 @@ Demo 默认单文件，不以目录树整洁为由先拆文件。超过约 400 �
 | 症状 | 先查 | 修复与验证 |
 |---|---|---|
 | Demo 不出现在 Lab | bootstrap 注册、slug/type/scope 和 Lab filter | 补齐唯一注册和 metadata；运行相应 registry/slug test，再 analyze |
+| Demo 卡片/导航图标空白、用错或相互重复 | `DemoPage.iconAsset` 与 `assets/lab-demo-icons/*.svg` 是否一一对应 | 补 `iconAsset` 覆盖或新增专属 SVG（禁止复用同图）；跑 `test/lab/lab_icon_test.dart`（契约/可解析/无孤儿双向校验） |
 | 一个 demo 在 Lab/游戏中心重复 | `demoRegistry.getAll()` 的 alias 条目是否指向同一个实例、UI 是否按实例去重 | UI 用实例身份去重，registry 保留 alias 路由；测试主 key 和 alias resolve 同一对象 |
 | 拖动期间整页掉帧 | `setState` 调用范围、ValueListenable 订阅树、阴影/blur 重绘 | 缩小重建范围并 profile；不得仅凭视觉猜测优化效果 |
 | 面板在中途卡住 | `onPointerCancel` / scroll end / state machine reset | 补相应输入路径的 cleanup 和 widget/controller test |

@@ -21,6 +21,9 @@ class TorchDemo extends DemoPage {
   String get slug => 'torch';
 
   @override
+  String get iconAsset => '03-flashlight';
+
+  @override
   String get description => '手电筒和屏幕亮度调节，支持护眼颜色';
 
   @override

@@ -22,6 +22,9 @@ class NotificationPullDemo extends DemoPage {
   String get slug => 'notification-pull';
 
   @override
+  String get iconAsset => '51-notification-pull';
+
+  @override
   String get description => '网易云通知卡 · 连续下拉展开动效复刻';
 
   @override

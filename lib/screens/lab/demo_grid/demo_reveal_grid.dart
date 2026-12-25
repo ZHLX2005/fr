@@ -82,7 +82,7 @@ class _DemoScrollRevealGridState extends State<DemoScrollRevealGrid>
               controller: _controller,
               child: DemoCard(
                 title: demo.title,
-                demoSlug: widget.demos[index].key,
+                iconAsset: demo.iconAsset,
                 onTap: () => widget.onDemoTap(demo),
               ),
             );

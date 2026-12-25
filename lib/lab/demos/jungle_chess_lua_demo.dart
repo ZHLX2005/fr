@@ -44,6 +44,9 @@ class JungleChessLuaDemo extends DemoPage {
   String get slug => kJungleChessLuaSlug;
 
   @override
+  String get iconAsset => '47-animal-chess-online';
+
+  @override
   String get description => '斗兽棋互联网双人对战 · Lua 服务端权威棋谱 · 棋盘对称翻转';
 
   @override

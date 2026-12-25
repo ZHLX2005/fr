@@ -55,10 +55,7 @@ class DemoDetailPage extends StatelessWidget {
   }
 
   void _showDemoDesc(BuildContext context) {
-    final kind = labIconForDemoSlug(demo.slug);
-    final Widget leading = kind.isFallback
-        ? const Icon(Icons.widgets)
-        : LabDemoIcon(assetBaseName: kind.assetBaseName, size: 24);
+    final Widget leading = LabDemoIcon(assetBaseName: demo.iconAsset, size: 24);
     showDialog(
       context: context,
       builder: (context) => AlertDialog(

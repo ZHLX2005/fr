@@ -11,6 +11,9 @@ class CrashLogDemo extends DemoPage {
   String get slug => 'crash-log';
 
   @override
+  String get iconAsset => '29-crash-log';
+
+  @override
   String get description => '查看App崩溃日志';
 
   @override

@@ -16,6 +16,9 @@ class CalendarDemo extends DemoPage {
   String get slug => 'calendar';
 
   @override
+  String get iconAsset => '02-calendar-todo';
+
+  @override
   String get description => '月/周/日视图 · 拖拽折叠 · SQLite 任务';
 
   @override

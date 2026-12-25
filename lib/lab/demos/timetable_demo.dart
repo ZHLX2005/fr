@@ -15,6 +15,9 @@ class TimetableDemo extends DemoPage {
   String get slug => 'timetable';
 
   @override
+  String get iconAsset => '54-timetable';
+
+  @override
   String get description => '循环周课表 · 多空间 · 追剧模式 · 桌面小组件';
 
   @override

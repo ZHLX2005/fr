@@ -31,6 +31,9 @@ class AiGalleryDemo extends DemoPage {
   String get slug => 'ai-gallery';
 
   @override
+  String get iconAsset => '52-ai-gallery';
+
+  @override
   String get description => '最新 X 张图片按提示词自动分析 · AI JSON 驱动详情';
 
   @override

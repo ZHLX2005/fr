@@ -14,15 +14,14 @@ class DemoCard extends StatefulWidget {
   final String title;
   final VoidCallback onTap;
 
-  /// Lab demo 的 slug，由调用方传给 [LabDemoIcon] 查表换 SVG；
-  /// 为空时用通用备选（LabIconKind.fallback）。
-  final String demoSlug;
+  /// 该 demo 的专属 SVG 图标 basename（来自 [DemoPage.iconAsset]，必选接口）。
+  final String iconAsset;
 
   const DemoCard({
     super.key,
     required this.title,
     required this.onTap,
-    required this.demoSlug,
+    required this.iconAsset,
   });
 
   @override
@@ -170,17 +169,8 @@ class _DemoCardState extends State<DemoCard> {
         size: kLabCardIconSize,
       );
     }
-    final kind = labIconForDemoSlug(widget.demoSlug);
-    if (kind.isFallback) {
-      // 暂无专属 SVG 时保留原通用占位 icon（便于发现遗漏）
-      return Icon(
-        Icons.widgets,
-        color: theme.colorScheme.primary,
-        size: kLabCardIconSize,
-      );
-    }
     return LabDemoIcon(
-      assetBaseName: kind.assetBaseName,
+      assetBaseName: widget.iconAsset,
       semanticsLabel: widget.title,
       size: kLabCardIconSize,
     );

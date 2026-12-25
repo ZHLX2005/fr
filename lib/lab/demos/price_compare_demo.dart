@@ -22,6 +22,9 @@ class PriceCompareDemo extends DemoPage {
   String get slug => 'price-compare';
 
   @override
+  String get iconAsset => '15-price-calc';
+
+  @override
   String get description => '资源+金额快速算单价，多主题持久化';
 
   @override

@@ -36,6 +36,8 @@ class DdzLuaDemo extends DemoPage {
   @override
   String get slug => kDdzLuaSlug;
   @override
+  String get iconAsset => '58-doudizhu';
+  @override
   String get description => '标准三人斗地主 · Lua 服务端权威 + 叫分 + 牌型判定 + 卡牌皮肤';
   @override
   bool get preferFullScreen => true;

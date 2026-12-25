@@ -33,6 +33,8 @@ class SudokuLuaDemo extends DemoPage {
   @override
   String get slug => kSudokuLuaSlug;
   @override
+  String get iconAsset => '45-sudoku';
+  @override
   String get description => 'Sudoku 互联网双人对战 · v3 Lua 服务端权威 · 同题竞速';
   @override
   bool get preferFullScreen => true;

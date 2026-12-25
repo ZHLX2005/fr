@@ -18,10 +18,12 @@ class ApiTestDemo extends DemoPage {
   @override
   String get title => 'APK 下载';
 
-  /// slug 保持 `api-test`：导航钉选、图标表（`core/ui/lab/icons` 的
-  /// `'api-test': '19-api-test'`）都按它认，改名等于让已钉的入口失效。
+  /// slug 保持 `api-test`：导航钉选按它认，改名等于让已钉的入口失效。
   @override
   String get slug => kApkDownloadDemoSlug;
+
+  @override
+  String get iconAsset => '19-api-test';
 
   @override
   String get description => '检查并下载 FR 最新版 APK（内部下载 / 浏览器下载 / 自动更新）';

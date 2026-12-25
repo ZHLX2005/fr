@@ -7,6 +7,12 @@
 
 ---
 
+## 2026-12-25
+
+### Lab（lab）
+
+- **feat** **SVG 图标升级为 `DemoPage` 必须实现的接口（任务 #41）**：`DemoPage` 新增抽象 getter `iconAsset`（专属 SVG basename，不带 `.svg`）——不实现就编译不过，强制每个新 demo 自带图标；删除 `core/ui/lab/icons/main.dart` 里的集中 `slug→asset` 映射表（`LabIconKind` / `labIconForDemoSlug` / `allLabIconAssetBaseNames` / `debugLabIconMapping`），`DemoRegistry.register` 以 assert 校验 `iconAsset` 格式，并新增由注册表派生的 `allDemoIconAssets` 供启动预热。全部 60 个 `DemoPage` 子类逐个声明 `iconAsset`（含变基合并进来的新 demo 你画我猜）；为 4 个缺图 demo 新设计专属双色 SVG（沿用 `#2B3445` 主轮廓 + `#5B7CFA` 强调、viewBox 32×32、2.4 圆头描边）：「沙漏倒计时（sandglass-rive）」→ `56-sandglass`、「会话管理（session-host）」→ `57-session-host`、「斗地主（doudizhu-lua）」→ `58-doudizhu`、「你画我猜（联机）（draw-guess-lua）」→ `59-draw-guess`（画架+蓝色涂鸦线），其余 55 个沿用原图（`focus` → `55-pomodoro`、`timetable` → `54-timetable` 等）；全仓 59 张 SVG 与 59 个已注册 demo 一一对应。调用方统一改读实例属性：`DemoCard` 入参 `demoSlug` → `iconAsset`、`nav_catalog` 的 `labIconAsset: demo.iconAsset`、详情页 / 收藏面板 / 启动预热走 `demo.iconAsset` / `allDemoIconAssets`；顺手删除 `GameMeta.labIconKind` 死字段及游戏中心 `_CenterIcon` 的 SVG 分支（从未被赋值）。`test/lab/lab_icon_test.dart` 重写为端到端强契约：全部已注册 demo 的 `iconAsset` 合法且互不重复、每个 SVG 可加载可被矢量管线解析且含主题色锚点、注册表与 `assets/lab-demo-icons/*.svg` 双向一一对应（无孤儿）；同步修掉 `test/widgets/nav_entry_icon_test.dart` 自 36771288 改 `CustomPaint` 同步绘制后残留的 `SvgPicture` 断言（既有红测试）；更新 A03 / A04 / A09 / Eb01 相关文档。验证：`flutter analyze` 改动相关 9 个目标仅剩 2 条既有 info（`lab_panel_content.dart:155/157` `deprecated_member_use`，非本次引入）；相关 10 个测试文件 77 条全过（`lab_icon_test` 4、`nav_entry_icon_test` 11，加 `demo_slug_test` / `demo_session_host_test` / `nav_catalog_dedupe_test` / `game_center_catalog_sync_test` / `game_center_catalog_test` / `game_center_header_test` / `lab_icon_flash_test` / `draw_guess_lua_test`）；4 张新 SVG 均经 `vg.loadPicture` 渲染 PNG 肉眼自检通过。
+
 ## 2026-12-24
 
 ### 远程输入（remotetype）

@@ -37,6 +37,9 @@ class DraughtsLuaDemo extends DemoPage {
   String get slug => kDraughtsLuaSlug;
 
   @override
+  String get iconAsset => '50-draughts';
+
+  @override
   String get description =>
       'International Draughts 10×10 · Lua 服务端权威棋谱 · 强制吃子 + flying king';
 

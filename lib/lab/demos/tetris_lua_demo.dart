@@ -36,6 +36,8 @@ class TetrisLuaDemo extends DemoPage {
   @override
   String get slug => kTetrisLuaSlug;
   @override
+  String get iconAsset => '36-tetris';
+  @override
   String get description => 'Tetris 互联网双人对战 · 共享序列 + 实时比拼';
   @override
   bool get preferFullScreen => true;

@@ -17,6 +17,9 @@ class NetworkDemo extends DemoPage {
   String get slug => 'network';
 
   @override
+  String get iconAsset => '08-network';
+
+  @override
   String get description => '网络环境/HTTP/WebSocket/蓝牙 BLE 综合调试';
 
   @override

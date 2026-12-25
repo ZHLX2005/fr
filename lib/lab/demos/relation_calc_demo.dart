@@ -25,6 +25,9 @@ class RelationCalcDemo extends DemoPage {
   String get slug => RelationCalcConsts.demoSlug;
 
   @override
+  String get iconAsset => '27-relation-calc';
+
+  @override
   String get description => RelationCalcConsts.demoDescription;
 
   @override

@@ -1,17 +1,32 @@
-// lab demo 图标表 — 端到端验证
+// lab demo 图标契约 — 端到端验证
+//
+// 强契约（任务 #41）：
+//   DemoPage.iconAsset 是**必须实现**的抽象接口 —— 新增 demo 必须自带一张专属 SVG，
+//   不再有「未登记 slug → 通用占位图标」的兜底通道（旧 labIconForDemoSlug 集中表已退役）。
 //
 // 防回归：
-// 1. 所有 demo slug 都能在 icon 表中查到 SVG（== 不要再显示通用占位图标）
-// 2. 所有 48 个 SVG 文件都至少被一个 demo slug 引用
-// 3. SVG 文件真实可加载（rootBundle），且含主题色替换锚点（#2B3445 / #5B7CFA）
+// 1. 所有已注册 demo 都声明合法 iconAsset（basename，不带 .svg），且互不重复
+// 2. 每张资产真实可加载、可被矢量解析，且含主题色替换锚点（#2B3445 / #5B7CFA）
+// 3. 双向一致：每个 demo 的 iconAsset 都有资产文件；每张资产都有 demo 引用（无孤儿）
 //
-// 与 demo_slug_test.dart 互相验证：这边是「slug → svg」，那边是「slug → demo」。
+// 与 demo_slug_test.dart 互相验证：这边是「demo → svg」，那边是「slug ↔ demo」。
 
 import 'package:flutter/services.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:xiaodouzi_fr/lab/lab_bootstrap.dart';
 import 'package:xiaodouzi_fr/lab/lab_container.dart';
-import 'package:xiaodouzi_fr/core/ui/lab/icons/main.dart';
+
+const String _kIconDir = 'assets/lab-demo-icons/';
+
+/// 已注册 demo（按实例去重——别名条目 value 指向同一实例）。
+List<DemoPage> _uniqueDemos() {
+  final seen = <DemoPage>{};
+  return [
+    for (final e in demoRegistry.getAll())
+      if (seen.add(e.value)) e.value,
+  ];
+}
 
 void main() {
   setUpAll(() {
@@ -20,54 +35,46 @@ void main() {
     bootstrapLab();
   });
 
-  group('Lab 图标 slug → SVG 映射', () {
-    test('主 slug 集合都有专属 SVG（即不返回 fallback）', () {
-      // 例外清单：设计稿（assets/lab-demo-icons/index.html）共 48 个图标，
-      // 但 lab 后增了几款 demo，本批注册时无对应图标 —— 留 fallback 显示通用图标。
-      // 这是有意为之的「已登记但无专属 SVG」白名单，避免每次 demo 增加都强制塞图标。
-      // （52/53 补绘后 ai-gallery、mn-ws 已转正；54/55 补绘后 timetable、focus 亦转正。）
-      const noIconSlug = {
-        'session-host', // 后增的会话托管 demo，2026-10-13 时未列入图标集
-      };
-      final mainSlugs = <String>{};
-      for (final entry in demoRegistry.getAll()) {
-        if (!mainSlugs.contains(entry.value.slug)) {
-          mainSlugs.add(entry.value.slug);
-        }
-      }
-      for (final slug in mainSlugs) {
-        if (noIconSlug.contains(slug)) continue;
-        final kind = labIconForDemoSlug(slug);
+  group('DemoPage.iconAsset 强契约', () {
+    test('每个已注册 demo 都声明合法 iconAsset（小写 basename，不带 .svg）', () {
+      final valid = RegExp(r'^[a-z0-9]+(-[a-z0-9]+)*$');
+      final demos = _uniqueDemos();
+      expect(demos.length, greaterThanOrEqualTo(58));
+      for (final demo in demos) {
         expect(
-          kind.isFallback,
-          isFalse,
-          reason:
-              '$slug 走通用 fallback，缺少 SVG 映射；'
-              '若确实无专属 SVG，请加到 _noIconSlug 白名单（设计集 48 张之外的后增 demo）',
+          valid.hasMatch(demo.iconAsset),
+          isTrue,
+          reason: '${demo.runtimeType}（${demo.slug}）的 iconAsset="${demo.iconAsset}" '
+              '不是合法 SVG basename（小写字母/数字/连字符，不带 .svg）',
         );
       }
     });
 
-    test('allLabIconAssetBaseNames 至少覆盖 48 个 SVG（与设计稿一致）', () {
-      // 项目内 48 个 svg 文件（assets/lab-demo-icons/*.svg）
-      // 这里只验证 SVG basename 集合非空且去重；不做纯文件名比对避免硬编码漂移。
-      final bases = allLabIconAssetBaseNames;
+    test('iconAsset 与资产一一对应：每个 demo 都有专属图标，不重复', () {
+      final byAsset = <String, String>{};
+      for (final demo in _uniqueDemos()) {
+        final prev = byAsset[demo.iconAsset];
+        expect(
+          prev,
+          isNull,
+          reason: '${demo.slug} 与 $prev 共用图标 ${demo.iconAsset}；'
+              '每个 demo 必须有自己的专属 SVG',
+        );
+        byAsset[demo.iconAsset] = demo.slug;
+      }
+      // allDemoIconAssets 是「去重排序」视图：无重复时长度等于 demo 的图标数。
       expect(
-        bases.length,
-        greaterThanOrEqualTo(48),
-        reason:
-            '当前表里有 ${bases.length} 个 SVG，少于设计稿 48 个；'
-            '说明漏登记。',
+        demoRegistry.allIconAssets.length,
+        byAsset.length,
+        reason: 'allDemoIconAssets 应与已注册 demo 的 iconAsset 集合一致（去重后）',
       );
-      expect(bases.toSet().length, bases.length, reason: '重复登记');
     });
 
-    test('全部 SVG 真实可加载，主色锚点逐个齐全，强调色锚点覆盖集合', () async {
+    test('全部 SVG 真实可加载、可矢量解析，主色锚点逐个齐全，强调色锚点覆盖集合', () async {
       var accentCount = 0;
-      for (final base in allLabIconAssetBaseNames) {
-        final svg = await rootBundle.loadString(
-          'assets/lab-demo-icons/$base.svg',
-        );
+      final bases = demoRegistry.allIconAssets;
+      for (final base in bases) {
+        final svg = await rootBundle.loadString('$_kIconDir$base.svg');
         expect(svg, contains('<svg'), reason: '$base.svg 不是合法 SVG');
         // 主题色化的 ink 替换依赖此锚点；丢失会导致图标不随主题明暗变色。
         final hasInk = svg.contains('#2B3445') || svg.contains('#2b3445');
@@ -77,13 +84,48 @@ void main() {
         if (svg.contains('#5B7CFA') || svg.contains('#5b7cfa')) {
           accentCount++;
         }
+        // 真的喂给矢量管线解析一遍：坏路径 / 坏 transform 在这里就暴露，不等真机白图。
+        final info = await vg.loadPicture(SvgStringLoader(svg), null);
+        expect(
+          info.size.width,
+          greaterThan(0),
+          reason: '$base.svg 解析后尺寸为空',
+        );
+        info.picture.dispose();
       }
       expect(
+        bases.length,
+        greaterThanOrEqualTo(58),
+        reason: '当前表里有 ${bases.length} 个 SVG，少于预期；说明漏登记。',
+      );
+      expect(bases.toSet().length, bases.length, reason: '重复登记');
+      expect(
         accentCount,
-        greaterThan(allLabIconAssetBaseNames.length * 2 ~/ 3),
-        reason:
-            '含强调色锚点 #5B7CFA 的 SVG 只有 $accentCount 个，'
-            '远低于设计稿双色图标的占比——可能色值被改动，强调色不再随主题切换',
+        greaterThan(bases.length * 2 ~/ 3),
+        reason: '含强调色锚点 #5B7CFA 的 SVG 只有 $accentCount 个，'
+            '远低于双色图标占比——可能色值被改动，强调色不再随主题切换',
+      );
+    });
+
+    test('无孤儿资产：assets/lab-demo-icons 下每张 SVG 都有 demo 引用', () async {
+      final manifest = await AssetManifest.loadFromAssetBundle(rootBundle);
+      final files = manifest
+          .listAssets()
+          .where((k) => k.startsWith(_kIconDir) && k.endsWith('.svg'))
+          .map((k) => k.substring(_kIconDir.length, k.length - 4))
+          .toSet();
+      final used = demoRegistry.allIconAssets.toSet();
+      expect(files, isNotEmpty);
+      expect(
+        files.difference(used),
+        isEmpty,
+        reason: '这些 SVG 没有任何 demo 的 iconAsset 引用（孤儿资产）：'
+            '${files.difference(used)}',
+      );
+      expect(
+        used.difference(files),
+        isEmpty,
+        reason: '这些 iconAsset 找不到对应 SVG 文件：${used.difference(files)}',
       );
     });
   });

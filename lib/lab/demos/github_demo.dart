@@ -14,6 +14,9 @@ class GithubDemo extends DemoPage {
   String get slug => 'github';
 
   @override
+  String get iconAsset => '23-github';
+
+  @override
   String get description => 'GitHub Issues 和 Actions';
 
   @override

@@ -15,6 +15,9 @@ class SnakeGameDemo extends DemoPage {
   String get slug => 'snake';
 
   @override
+  String get iconAsset => '37-snake';
+
+  @override
   String get description => '经典贪吃蛇游戏';
 
   @override

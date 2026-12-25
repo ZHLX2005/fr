@@ -11,6 +11,9 @@ class OverlayDemo extends DemoPage {
   String get slug => 'overlay';
 
   @override
+  String get iconAsset => '13-floating-capture';
+
+  @override
   String get description => 'Android悬浮窗权限与截屏功能演示';
 
   @override
