@@ -21,6 +21,32 @@ const Key kDouziPetMoodKey = Key('douzi-pet-mood');
 /// 衣柜按钮 key（widget 测试 / 探针用）。
 const Key kDouziWardrobeKey = Key('douzi-wardrobe');
 
+/// fr 侧功能按钮（桌宠页左侧竖排栏）统一尺寸规格（#133 第 5 轮）。
+///
+/// 布局参考稿 `yuanbao_html_20261222`（手机画布 390×844 上限）：左侧布局区
+/// 占宽 18%（≈70dp）、自 top 15% 起高 60%，功能钮在左侧区自上而下排。
+/// 人物占位 0.5×0.5 居中（#113 [kDouziPetScale]），静止左缘在 W/4（390→97.5dp）。
+/// 取值理由：
+/// - 边长 48dp：Material 触摸目标最小规格（Android 48dp、iOS 44pt，取更严的
+///   48 覆盖两端）；48 + 左留白 12 = 60 < 70，整颗钮落在 18% 左侧区内、
+///   不越入人物占位区（60 < 97.5，静止不遮挡人物）。
+/// - 图标 24dp：边长的 1/2，视觉居中、留白充足（BaseIconButton 默认规格）。
+/// - 圆角 24dp（全圆）：glass 变体 `BorderRadius.circular(999)` 渲染即全圆，
+///   半径恒等于边长/2 = [kDouziSideRailButtonSize]/2，无需单独常量。
+/// - 间距 12dp：Material 相邻触摸目标建议 ≥8dp 间隔，取 12 更透气、更防误触。
+/// - 左留白 12dp：贴左侧区左缘，与参考稿 left 区内边距观感一致。
+/// - 顶 15%：参考稿左侧区 top=15% 画布高；实际取 max(15% 高, 安全区+导航
+///   下沿 [kDouziSideRailNavClearance])，矮屏下保证首颗钮不压左上角返回钮。
+const double kDouziSideRailButtonSize = 48;
+const double kDouziSideRailButtonIconSize = 24;
+const double kDouziSideRailGap = 12;
+const double kDouziSideRailLeftInset = 12;
+const double kDouziSideRailTopFraction = 0.15;
+
+/// 左侧栏顶的导航让位（逻辑像素）：6（compact 导航 pad top）+ 32（返回钮高）
+/// + 8（返回钮与首颗功能钮间距），保证矮屏下竖排栏不与左上返回钮重叠。
+const double kDouziSideRailNavClearance = 46;
+
 /// 彩蛋页：整页只放小豆子人物 rive。
 ///
 /// #107 起删减重排：文字 / 标题 / 六边形雷达图 / 故事阅读器 / 双页翻页
@@ -112,55 +138,95 @@ class _CharacterProfilePageState extends State<CharacterProfilePage>
         colorScheme.primary.withValues(alpha: 0.05),
         colorScheme.surface,
       ),
-      body: Stack(
-        children: [
-          // 唯一内容：全屏人物 rive（拖动回弹 / 抓起表情 / VM held 原样保留）
-          Positioned.fill(
-            child: _DouziPetPanel(
-              fileLoader: _douziLoader,
-              onViewModel: _onVmReady,
-            ),
-          ),
-          // 衣柜入口：左侧功能按钮区（#107 布局左右侧功能位）。
-          // 旧 riv 无新属性时灰置停用（点击无效不报错），
-          // 换带三槽属性的新 riv 后自动点亮；点击弹自由搭配面板。
-          Align(
-            alignment: const Alignment(-1.0, 0.1),
-            child: Padding(
-              padding: const EdgeInsets.only(left: 12),
-              child: Opacity(
-                opacity: _wardrobe.available ? 1.0 : 0.45,
-                child: BaseIconButton(
-                  key: kDouziWardrobeKey,
-                  icon: Icons.checkroom_rounded,
-                  tooltip: '衣柜',
-                  size: kCompactNavControlSize,
-                  iconSize: kCompactNavControlIconSize,
-                  variant: BaseIconButtonVariant.glass,
-                  onTap: _wardrobe.available
-                      ? () => unawaited(showDouziWardrobeSheet(
-                            context,
-                            _wardrobe,
-                          ))
+      body: LayoutBuilder(
+        builder: (context, constraints) {
+          // #133 第 5 轮：功能钮统一贴左、自上而下竖排。栏顶 = max(15% 高,
+          // 安全区+导航让位)，矮屏下不与左上返回钮重叠。
+          final safeTop = MediaQuery.of(context).padding.top;
+          final railTop = math.max(
+            constraints.maxHeight * kDouziSideRailTopFraction,
+            safeTop + kDouziSideRailNavClearance,
+          );
+          return Stack(
+            children: [
+              // 唯一内容：全屏人物 rive（拖动回弹 / 抓起表情 / VM held 原样保留）
+              Positioned.fill(
+                child: _DouziPetPanel(
+                  fileLoader: _douziLoader,
+                  onViewModel: _onVmReady,
+                ),
+              ),
+              // 左侧功能按钮栏（#107 左侧功能位，自上而下竖排）。
+              // 旧 riv 无新属性时灰置停用（点击无效不报错）。
+              Positioned(
+                left: kDouziSideRailLeftInset,
+                top: railTop,
+                child: _DouziSideRail(
+                  children: [_buildWardrobeButton()],
+                ),
+              ),
+              // 全局导航：compact 无 title 版（小玻璃返回钮悬浮在内容上）。
+              // compact 组件本身无 navCanPop 闸门，按 A10 由调用方条件传 onBack。
+              Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                child: AppNavBar.compact(
+                  onBack: context.navCanPop
+                      ? () => Navigator.maybePop(context)
                       : null,
                 ),
               ),
-            ),
-          ),
-          // 全局导航：compact 无 title 版（小玻璃返回钮悬浮在内容上）。
-          // compact 组件本身无 navCanPop 闸门，按 A10 由调用方条件传 onBack。
-          Positioned(
-            top: 0,
-            left: 0,
-            right: 0,
-            child: AppNavBar.compact(
-              onBack: context.navCanPop
-                  ? () => Navigator.maybePop(context)
-                  : null,
-            ),
-          ),
-        ],
+            ],
+          );
+        },
       ),
+    );
+  }
+
+  /// 衣柜入口钮（左栏第一位）：#107 预留左侧功能位，玻璃圆钮。
+  /// 旧 riv 无三槽属性时灰置停用（点击无效不报错），换带三槽属性的新 riv
+  /// 后自动点亮；点击弹自由搭配面板（#124）。
+  Widget _buildWardrobeButton() {
+    return Opacity(
+      opacity: _wardrobe.available ? 1.0 : 0.45,
+      child: BaseIconButton(
+        key: kDouziWardrobeKey,
+        icon: Icons.checkroom_rounded,
+        tooltip: '衣柜',
+        size: kDouziSideRailButtonSize,
+        iconSize: kDouziSideRailButtonIconSize,
+        variant: BaseIconButtonVariant.glass,
+        onTap: _wardrobe.available
+            ? () => unawaited(showDouziWardrobeSheet(context, _wardrobe))
+            : null,
+      ),
+    );
+  }
+}
+
+/// fr 侧功能按钮左栏：左侧自上而下竖排（#133 第 5 轮）。
+///
+/// 尺寸 / 间距参数见顶部 `kDouziSideRail*` 常量。栏高随内容（mainAxisSize.min），
+/// 整栏由 [CharacterProfilePage] 用 `Positioned` 贴到左上（顶 [kDouziSideRailTopFraction]
+/// 画布高、左留白 [kDouziSideRailLeftInset]），与参考稿「左侧区」对齐。
+class _DouziSideRail extends StatelessWidget {
+  const _DouziSideRail({required this.children});
+
+  /// 竖排的按钮（自上而下）；调用方保证顺序。
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        for (var i = 0; i < children.length; i++) ...[
+          if (i > 0) const SizedBox(height: kDouziSideRailGap),
+          children[i],
+        ],
+      ],
     );
   }
 }

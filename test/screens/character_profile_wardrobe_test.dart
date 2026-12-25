@@ -104,6 +104,25 @@ void main() {
     }
   }, skip: !_hasRiveNative());
 
+  testWidgets('wardrobe: entry sits in left rail at 48dp touch target (133 r5)', (
+    tester,
+  ) async {
+    // #133 第 5 轮：功能钮统一贴左、自上而下竖排；边长 48dp（Material 触摸
+    // 目标下限）、左留白 12dp、栏顶 = max(15% 画布高, 安全区+导航让位)。
+    // 测试面 800×600 无状态栏，栏顶 = 600*0.15 = 90，左缘 12。
+    await _pumpLoadedPage(tester);
+    final railButton = find.byKey(kDouziWardrobeKey);
+
+    expect(tester.getSize(railButton), const Size(48, 48),
+        reason: '衣柜钮边长应为 48dp（Material 触摸目标下限）');
+    final topLeft = tester.getTopLeft(railButton);
+    expect(topLeft.dx, 12, reason: '左栏应贴左留白 12dp');
+    expect(topLeft.dy, greaterThanOrEqualTo(46),
+        reason: '栏顶应让开左上角返回钮（安全区+导航）');
+    expect(topLeft.dy, lessThan(200),
+        reason: '栏顶应在左侧区上部（~15% 画布高）');
+  }, skip: !_hasRiveNative());
+
   testWidgets('wardrobe: stored slots seed VM on load (new riv only)', (
     tester,
   ) async {
