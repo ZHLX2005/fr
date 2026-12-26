@@ -11,7 +11,8 @@
 // #153 对话系统：与国际象棋完全一致 —— 画板左上角 BoardChatOverlay 浮层
 // （💬 入口 + 最新一条预览 + composer 双 tab 表情/记录 + 文字输入），
 // emoji 走 EMOJI action（EmojiBundle.forGame('draw-guess-lua')，KV 小豆子
-// 表情包），文字走 CHAT action；旧 #142 自定义 EMOTE 气泡/chips 退役。
+// 表情包；#154 起线上为 v3 —— 12 张原生 216px 像素块、全套无墨镜），
+// 文字走 CHAT action；旧 #142 自定义 EMOTE 气泡/chips 退役。
 
 import 'dart:async';
 
