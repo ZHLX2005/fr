@@ -20,16 +20,17 @@
 //   - `host_id`    : 房主 device_id
 //   - `drawer_id`  : 本轮画手（服务端按 `order` 轮换；客户端不得自己猜谁是画手）
 //   - `scores`     : { device_id → int } 权威计分
-//   - `word`       : 本轮题面（明文在 context 里 —— 词保密为 **UI 级**）
+//   - `word`       : 本轮题面（drawing 期间由服务端按 device 裁剪；turn_end 全员可见）
 //   - `mask`       : 非画手看到的掩码（逐字符揭示；画手客户端直接看 word）
 //   - `turn_phase` : "drawing" | "turn_end"（playing 内部子阶段）
 //
-// ## 词保密（UI 级，本轮口径）
+// ## 词保密（UI 级 + 服务端声明式裁剪）
 //
-//   明文词保存在 `c.word`，随全量 snapshot 广播给所有人。客户端只对画手渲染该字段，
-//   非画手界面仅渲染 `c.mask`；技术玩家读 raw WS 仍可见明文 —— 真规避需后端
-//   per-device snapshot 裁剪（见 .tool/135/REPORT.md §2.4 方案 C，本轮不做）。
-//   词由 Lua 服务端抽取，绝不由客户端作为 action 参数上传，故 history.params 不泄词。
+//   明文词保存在 `c.word`。begin_turn 通过 `private_fields` / `private_viewers`
+//   向 Relay-v3 声明只有当前画手可见；end_turn 揭晓时清空声明，全员可见。
+//   客户端 `_headerWordText` 只做 UI 级判断（画手渲染 word，猜手渲染 mask），
+//   两层防线互不替代。词由 Lua 服务端抽取，绝不由客户端作为 action 参数上传，
+//   故 history.params 不泄词。
 //
 // ## 封顶（参考 Skribbl config + drawguess 归一化）
 //
@@ -257,6 +258,9 @@ function end_turn(c)
   c.turn_end_deadline = os.time() + TURN_END_SECONDS
   c.revealed = #c.word_chars
   c.mask = c.word
+  -- 揭晓：撤销 per-device 裁剪声明，turn_end 全员可见 word
+  c.private_fields = nil
+  c.private_viewers = nil
   push_feed(c, "system", nil, "题面揭晓：" .. c.word)
 end
 
@@ -266,6 +270,10 @@ function begin_turn(c)
   local drawer = c.order[((c.round_no - 1) % count) + 1]
   c.drawer_id = drawer
   c.word = pick_word(c)
+  -- drawing 期间仅画手可见明文 word；服务端按声明裁剪 WS / HTTP snapshot
+  c.private_fields = { "word" }
+  c.private_viewers = {}
+  c.private_viewers[c.drawer_id] = true
   build_mask(c)
   c.paths = {}
   c.total_points = 0

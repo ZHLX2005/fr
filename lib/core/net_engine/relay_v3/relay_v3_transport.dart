@@ -741,8 +741,15 @@ class RelayV3Transport {
   /// 拉当前 snapshot（HTTP GET，断线重连后 reconcile 用）
   ///
   /// 后端返回 GoFrame envelope: {code, message, data: {snapshot}}.
+  ///
+  /// 带 `device_id` query：服务端声明式 per-device 裁剪据此判断可见性
+  /// （缺失时 fail-closed，按不可见裁剪）。
   Future<Snapshot> fetchSnapshot(String code) async {
-    final resp = await _http.get(_u('/api/v3/relay/rooms/$code/snapshot'));
+    final resp = await _http.get(
+      _u('/api/v3/relay/rooms/$code/snapshot').replace(queryParameters: {
+        'device_id': deviceId,
+      }),
+    );
     if (resp.statusCode != 200) {
       throw RelayV3Exception(resp.statusCode, resp.body);
     }

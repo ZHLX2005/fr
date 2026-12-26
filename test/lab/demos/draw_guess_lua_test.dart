@@ -136,9 +136,18 @@ void main() {
 
     test('null 快照全兜底不抛', () {
       expect(DgRoom.drawerId(null), isNull);
+      expect(DgRoom.word(null), isNull);
       expect(DgRoom.scores(null), isEmpty);
       expect(DgRoom.players(null), isEmpty);
       expect(DgRoom.amDrawer(null, 'A'), isFalse);
+    });
+
+    test('word 被服务端裁剪为 null 时安全', () {
+      final s = _snap({'drawer_id': 'B', 'word': null, 'mask': '＿ ＿'});
+      expect(DgRoom.word(s), isNull);
+      expect(DgRoom.mask(s), '＿ ＿');
+      expect(DgRoom.amDrawer(s, 'B'), isTrue);
+      expect(DgRoom.amDrawer(s, 'A'), isFalse);
     });
   });
 
@@ -178,6 +187,25 @@ void main() {
       expect(kDrawGuessScript, contains('local ROUND_SECONDS   = 90'));
       expect(kDrawGuessScript, contains('local TURN_END_SECONDS = 8'));
       expect(kDrawGuessScript, contains('local TOTAL_ROUNDS    = 3'));
+    });
+
+    test('draw_guess 声明 private_fields/private_viewers，end_turn 清空', () {
+      final script = kDrawGuessScript;
+      final begin = script.substring(
+        script.indexOf('function begin_turn(c)'),
+        script.indexOf('function start_rounds(c)'),
+      );
+      expect(begin, contains('c.private_fields = { "word" }'));
+      expect(begin, contains('c.private_viewers = {}'));
+      expect(begin, contains('c.private_viewers[c.drawer_id] = true'));
+      final end = script.substring(
+        script.indexOf('function end_turn(c)'),
+        script.indexOf('function begin_turn(c)'),
+      );
+      expect(end, contains('c.private_fields = nil'));
+      expect(end, contains('c.private_viewers = nil'));
+      expect('c.private_fields ='.allMatches(script), hasLength(2));
+      expect('c.private_viewers ='.allMatches(script), hasLength(2));
     });
 
     test('#142 r4 EMOTE：白名单 id 1..32、环封顶、权限 any', () {

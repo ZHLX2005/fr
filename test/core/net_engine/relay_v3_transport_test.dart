@@ -195,6 +195,27 @@ void main() {
       await handle.dispose();
     });
 
+    test('fetchSnapshot 带 device_id query 供服务端 per-device 裁剪', () async {
+      Uri? hit;
+      final mock = MockClient((req) async {
+        hit = req.url;
+        return http.Response(
+          jsonEncode({'data': {'snapshot': _emptySnap('444444')}}),
+          200,
+        );
+      });
+      final t = RelayV3Transport(
+        relayUrl: 'http://x',
+        alias: 'a',
+        deviceId: 'd7',
+        httpClient: mock,
+      );
+      final s = await t.fetchSnapshot('444444');
+      expect(hit?.path, '/api/v3/relay/rooms/444444/snapshot');
+      expect(hit?.queryParameters['device_id'], 'd7');
+      expect(s.roomCode, '444444');
+    });
+
     testWidgets('heartbeat：20s 周期 fetchSnapshot 兜底刷新 + fetch 顺带触发重连 + dispose 停止', (tester) async {
       var snapshotGets = 0;
       final mock = MockClient((req) async {
