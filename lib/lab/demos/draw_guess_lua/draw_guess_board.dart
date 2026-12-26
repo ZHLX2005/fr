@@ -66,6 +66,11 @@ class DgBoard extends StatelessWidget {
           children: [
             // RepaintBoundary：指针高频重画只落在这层，页面其余部分不跟着重绘；
             // painter 的 repaint 挂 liveStroke 通知器 —— 指针移动只触发画板层重画。
+            //
+            // #147：CustomPaint 无 child 时在 Stack 的 loose 约束下布局为 0×0
+            // （painter 收到 size=Size.zero，全部笔迹乘 0 画在原点被裁掉）——
+            // 表现为「画手能上报笔迹但所有人（含画手自己）都看不到画布」。
+            // 补一个 SizedBox.expand child 让画板层撑满 Stack 实际尺寸。
             RepaintBoundary(
               child: CustomPaint(
                 painter: _DgPainter(
@@ -75,6 +80,7 @@ class DgBoard extends StatelessWidget {
                   background:
                       backgroundColor ?? Theme.of(context).colorScheme.surface,
                 ),
+                child: const SizedBox.expand(),
               ),
             ),
             if (canDraw)

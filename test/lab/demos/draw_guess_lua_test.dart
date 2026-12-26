@@ -3,11 +3,13 @@
 // #137 r3 — 你画我猜（联机）单测：引擎解析层 + Lua 脚本契约（字符串级断言）。
 // 脚本的运行时行为由 .tool/137/lua_check（gopher-lua 冒烟）覆盖。
 
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:xiaodouzi_fr/lab/lab_bootstrap.dart';
 import 'package:xiaodouzi_fr/lab/lab_container.dart';
 import 'package:xiaodouzi_fr/lab/demos/draw_guess_lua_demo.dart'
     show kDrawGuessLuaSlug;
+import 'package:xiaodouzi_fr/lab/demos/draw_guess_lua/draw_guess_board.dart';
 import 'package:xiaodouzi_fr/lab/demos/draw_guess_lua/draw_guess_engine.dart';
 import 'package:xiaodouzi_fr/core/game_center/game_meta.dart';
 
@@ -209,6 +211,70 @@ void main() {
       expect(emotes[1].text, '?');
       expect(dgEmotesFromSnapshot(null), isEmpty);
       expect(dgEmotesFromSnapshot(_snap({})), isEmpty);
+    });
+  });
+
+  group('DgBoard 画布尺寸回归（#147）', () {
+    testWidgets('Stack loose 约束下 CustomPaint 非零尺寸，笔迹可见', (tester) async {
+      // 复现线上布局：AspectRatio(4/3) > ClipRRect > Stack > [CustomPaint, Positioned.fill]
+      // 修复前 CustomPaint 无 child → painter 收到 Size.zero → 画布全空白。
+      final strokes = [
+        const DgStroke(
+          color: 0xFF000000,
+          width: 4.0,
+          points: [0.1, 0.1, 0.9, 0.9],
+        ),
+      ];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    final w = constraints.maxWidth;
+                    return SizedBox(
+                      width: w,
+                      height: w * 3 / 4,
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(8),
+                        child: Stack(
+                          children: [
+                            DgBoard(
+                              strokes: strokes,
+                              canDraw: false,
+                              onPanStart: (_) {},
+                              onPanMove: (_) {},
+                              onPanEnd: () {},
+                              onPanCancel: () {},
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final painter = tester
+          .widget<CustomPaint>(find.descendant(
+            of: find.byType(DgBoard),
+            matching: find.byType(CustomPaint),
+          ).first)
+          .painter;
+      expect(painter, isNotNull);
+      // 关键断言：画板层撑满 Stack，不是 Size.zero
+      final size = tester.getSize(find.descendant(
+        of: find.byType(DgBoard),
+        matching: find.byType(CustomPaint),
+      ).first);
+      expect(size.width, greaterThan(100));
+      expect(size.height, greaterThan(100));
     });
   });
 
