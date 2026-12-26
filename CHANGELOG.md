@@ -7,6 +7,12 @@
 
 ---
 
+## 2026-12-27
+
+### Lab（lab）
+
+- **fix** **你画我猜表情包在 VE 管理后台「表情包」tab 未登录即显示为空（任务 #158）**：#155 补了 `draw-guess-lua` scope 登记、#157 推了 ve main 并部署，但主人仍判「表情包未接入 ve 表情包系统」。本轮实测线上 tab（未登录）定位根因：表情索引按契约写 `visibility='public'`（fr 客户端匿名读 `/api/v1/kv/public/emoji_<scope>:index?groupId=190`），而 ve `game-skin-admin` 的表情 tab 只走 RBAC 鉴权读 `GET /api/v1/kv/:key`（需 Bearer + 组内 read+）——未登录 / 无组内读权限时该读 401，四个 scope 计数全显示「…」、面板显示「共 0 个表情 / 还没有表情」，于是被读成「未接入」。修复（ve `d9b1a9c0`，Deploy `51972900118` 成功）：新增 `kvHelpers.readKvIndex`——已登录优先 RBAC 读（带 `myRole` 决定 `canEdit`），未登录或 RBAC 读失败时落到匿名公开读兜底；`EmojiListView` 不再以「已登录」为前提才 `loadIndex`，scope 计数同走兜底，未登录徽标旁补条数；写操作仍由 `canEdit` 把门。fr 客户端零功能改动（`EmojiBundle.forGame` 本就匿名读 common + game），新增契约回归 `test/core/game_kit/emoji/emoji_bundle_test.dart`（只打 public 端点且不带鉴权头 / 12 个表情全进 `byId` / game 覆盖 common 同 id / game 索引缺失静默回退）。验证：ve vitest `emoji-public-read` 修复前 3/4 失败、修复后 4/4；线上匿名访问 tab 现在显示「你画我猜 12」「通用 13」并渲染 12 张小豆子表情，KV 请求全部 `200 /api/v1/kv/public/*`、零 401。详见 `.tool/158/REPORT.md`。
+
 ## 2026-12-26
 
 ### Lab（lab）
