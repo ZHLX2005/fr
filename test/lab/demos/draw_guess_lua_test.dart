@@ -208,37 +208,26 @@ void main() {
       expect('c.private_viewers ='.allMatches(script), hasLength(2));
     });
 
-    test('#142 r4 EMOTE：白名单 id 1..32、环封顶、权限 any', () {
+    test('#153 对话系统：共享 EMOJI/CHAT 段已拼入，旧 EMOTE 退役', () {
       final script = kDrawGuessScript;
-      expect(script, contains('on_action_EMOTE = function'));
-      expect(script, contains('EMOTE         = "any"'));
-      expect(script, contains('EMOTE_CAP'));
-      expect(script, contains('EMOTE_THROTTLE_MS'));
-      // 语料 id 白名单（服务端只收整数，不收自由文本）
-      expect(script, contains('id < 1 or id > 32'));
-      // 客户端语料下标 + 1 与白名单 1..32 对应
-      expect(kDgEmotes.length, lessThanOrEqualTo(32));
-      expect(kDgEmotes, everyElement(isNotEmpty));
-      // definition 登记
-      expect(script, contains('"on_action_EMOTE"'));
-    });
-
-    test('#142 r4 DgEmoteEvent 解析 + 语料映射', () {
-      final s = _snap({
-        'emoteFeed': [
-          {'from': 'A', 'alias': 'Alice', 'emote': 3, 'seq': 1},
-          {'from': 'B', 'emote': 99, 'seq': 2}, // 越界 → '?' 兜底
-          'bad',
-        ],
-      });
-      final emotes = dgEmotesFromSnapshot(s);
-      expect(emotes, hasLength(2));
-      expect(emotes[0].emote, 3);
-      expect(emotes[0].text, kDgEmotes[2]);
-      expect(emotes[0].alias, 'Alice');
-      expect(emotes[1].text, '?');
-      expect(dgEmotesFromSnapshot(null), isEmpty);
-      expect(dgEmotesFromSnapshot(_snap({})), isEmpty);
+      // 与国际象棋同一套共享段（assembleLuaScript 拼装）
+      expect(script, contains('on_action_EMOJI = function'));
+      expect(script, contains('on_action_CHAT = function'));
+      expect(script, contains('c.emojiRing'));
+      expect(script, contains('c.chatRing'));
+      // 旧 #142 自定义 EMOTE 整体退役
+      expect(script, isNot(contains('on_action_EMOTE')));
+      expect(script, isNot(contains('emoteFeed')));
+      expect(script, isNot(contains('EMOTE_CAP')));
+      // definition 登记（assembler 自动收集）
+      expect(script, contains('"on_action_EMOJI"'));
+      expect(script, contains('"on_action_CHAT"'));
+      // RESET 清对话历史（跨局不泄漏）
+      final reset = script.substring(
+        script.indexOf('on_action_RESET = function'),
+      );
+      expect(reset, contains('c.emojiRing = {}'));
+      expect(reset, contains('c.chatRing = {}'));
     });
   });
 

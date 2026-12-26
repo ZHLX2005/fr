@@ -148,55 +148,6 @@ List<DgFeedEvent> dgFeedFromSnapshot(Snapshot? s) {
 }
 
 // ══════════════════════════════════════════════════════════════
-// 表情/快捷语（chess.com 式对话机制）
-// ══════════════════════════════════════════════════════════════
-
-/// 对局表情语料（id = 下标 + 1，与 Lua EMOTE 白名单 1..32 对应）。
-/// 前半是 emoji，后半是快捷短语（画手/猜题者都可用，不含提示性词）。
-const List<String> kDgEmotes = [
-  '👍', '👏', '😂', '😮', '😢', '🔥', '❤️', '🎉',
-  '画得真好', '快点画呀', '猜不到…', '就差一点', '厉害！', '再想想',
-  '太简单了', '什么鬼…',
-];
-
-class DgEmoteEvent {
-  final String? from;
-  final String? alias;
-  final int emote; // 1..kDgEmotes.length
-  final int seq;
-
-  const DgEmoteEvent({
-    required this.seq,
-    this.from,
-    this.alias,
-    required this.emote,
-  });
-
-  String get text =>
-      (emote >= 1 && emote <= kDgEmotes.length) ? kDgEmotes[emote - 1] : '?';
-
-  factory DgEmoteEvent.fromJson(Map<String, dynamic> j) => DgEmoteEvent(
-        seq: (j['seq'] as num?)?.toInt() ?? 0,
-        from: j['from']?.toString(),
-        alias: j['alias']?.toString(),
-        emote: (j['emote'] as num?)?.toInt() ?? 0,
-      );
-}
-
-List<DgEmoteEvent> dgEmotesFromSnapshot(Snapshot? s) {
-  final raw = s?.context['emoteFeed'];
-  if (raw is! List || raw.isEmpty) return const [];
-  final out = <DgEmoteEvent>[];
-  for (final item in raw) {
-    if (item is! Map) continue;
-    try {
-      out.add(DgEmoteEvent.fromJson(Map<String, dynamic>.from(item)));
-    } catch (_) {}
-  }
-  return out;
-}
-
-// ══════════════════════════════════════════════════════════════
 // 网络动作 + snapshot 读取
 // ══════════════════════════════════════════════════════════════
 
@@ -217,9 +168,13 @@ class DgRoom {
   Future<void> guess(String text) =>
       handle.applyAction(type: 'GUESS', params: {'text': text});
 
-  /// 表情/快捷语（chess.com 式气泡；id 为客户端白名单语料下标，1..N）。
-  Future<void> emote(int emoteId) =>
-      handle.applyAction(type: 'EMOTE', params: {'emote': emoteId});
+  /// 文字对话（#153：与国际象棋同一套 CHAT action / BoardChatOverlay）。
+  Future<void> chat(String text, {required String alias}) =>
+      handle.applyAction(type: 'CHAT', params: {'text': text, 'alias': alias});
+
+  /// 表情（#153：EMOJI action，emoji_id 来自 EmojiBundle.forGame('draw-guess-lua')）。
+  Future<void> emoji(String emojiId) =>
+      handle.applyAction(type: 'EMOJI', params: {'emoji_id': emojiId});
 
   /// 带显式时间戳的猜词（探针/测试绕过 1s 节流用；线上 UI 走 [guess]）。
   Future<void> guess2(String text, {required int ts}) =>

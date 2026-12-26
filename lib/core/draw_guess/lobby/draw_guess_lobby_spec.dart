@@ -14,7 +14,10 @@ import '../../../lab/demos/draw_guess_lua/draw_guess_constants.dart';
 import '../../../lab/demos/draw_guess_lua/draw_guess_engine.dart'
     show kDrawGuessScript;
 
-const GameLobbySpec kDrawGuessLobbySpec = GameLobbySpec(
+// kDrawGuessScript 经 assembleLuaScript 在 runtime 拼装（含共享 EMOJI/CHAT 段），
+// 故 spec 为 final 非 const —— 与 kChessLobbySpec 同款口径。
+
+final GameLobbySpec kDrawGuessLobbySpec = GameLobbySpec(
   gameId: 'draw-guess-lua',
   title: '你画我猜（联机）',
   heroIcon: Icons.brush_rounded,

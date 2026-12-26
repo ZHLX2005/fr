@@ -13,6 +13,7 @@
 //   GUESS           → 猜词（非画手）；全中 / 超时 → phase="turn_end"
 //   NEXT_TURN       → 下一回（轮换画手）；round=TOTAL_ROUNDS → state="ended"
 //   RESET (host)    → state="lobby"   再来一局（ended/playing 皆可）
+//   CHAT/EMOJI      → #153 对话系统（game_kit 共享段；与国际象棋完全一致）
 // ```
 //
 // ## 服务端权威（客户端只读，禁止自查）
@@ -32,6 +33,14 @@
 //   两层防线互不替代。词由 Lua 服务端抽取，绝不由客户端作为 action 参数上传，
 //   故 history.params 不泄词。
 //
+// ## 对话系统（#153，对齐国际象棋）
+//
+//   与 chess_script.dart 同一拼装方式：lifecycle → actions（空）→
+//   kEmojiScriptSegment + kChatScriptSegment → assembler 生成 return 表。
+//   服务端字段 = c.emojiRing / c.chatRing（EMOJI 收 emoji_id、CHAT 收 text，
+//   环 16、1.5s 节流、同人同图合并 count）——与 chess 完全同一套共享段。
+//   旧 #142 自定义 EMOTE（整数白名单 + emoteFeed）整体退役。
+//
 // ## 封顶（参考 Skribbl config + drawguess 归一化）
 //
 //   - 单 stroke 点数 ≤ MAX_STROKE_POINTS（客户端已按 200/批预裁剪）
@@ -45,7 +54,12 @@
 //     如需根治需服务端「历史封顶 / DRAW 不进历史」改动，本轮不碰（服务端零改动）。
 //   - `os.time()` 精度为秒；超时/揭晓校验用 deadline - 1 秒容差吸收客户端提前触发。
 
-const String kDrawGuessScript = r'''
+import '../../../core/game_kit/chat/chat_script.dart' show kChatScriptSegment;
+import '../../../core/game_kit/emoji/emoji_script.dart' show kEmojiScriptSegment;
+import '../../../core/game_kit/emoji/lua_script_assembler.dart' show assembleLuaScript;
+
+/// lifecycle 段：helpers + 生命周期 handler + 全部游戏 action（除共享 CHAT/EMOJI）。
+const String kDrawGuessLifecycle = r'''
 -- ════════════════════════════════════════════════════
 -- 你画我猜 · 服务端权威 Lua
 -- ════════════════════════════════════════════════════
@@ -60,9 +74,6 @@ local MAX_TOTAL_POINTS  = 10000
 -- ★ #text 是字节长度：中文每字 3 字节，60 字节 ≈ 20 个汉字
 local MAX_GUESS_LEN   = 60
 local FEED_CAP        = 20
--- 表情/快捷语（chess.com 式气泡）：环缓冲上限 + 节流毫秒
-local EMOTE_CAP       = 10
-local EMOTE_THROTTLE_MS = 800
 
 -- 中文词表（ISC 许可，源自 coursexmcupublic/guess-draw-game words.json）
 local WORDS = {
@@ -218,29 +229,6 @@ function guess_rate_limited(c, p, now)
   return false
 end
 
--- ── 表情/快捷语 feed（环 10；服务端只转发白名单语料，不存自由文本）──
--- #142 r4 对话机制：kind="emote"，text=语料 id（客户端渲染为表情气泡）。
-function push_emote(c, from, emoteId)
-  c.emoteFeed = c.emoteFeed or {}
-  c.emoteSeq = (c.emoteSeq or 0) + 1
-  table.insert(c.emoteFeed, {
-    from = from,
-    alias = (from and c.players[from]) or nil,
-    emote = emoteId,
-    seq = c.emoteSeq,
-    ts = os.time() * 1000,
-  })
-  if #c.emoteFeed > EMOTE_CAP then table.remove(c.emoteFeed, 1) end
-end
-
-function emote_rate_limited(c, p, now)
-  c.lastEmoteAt = c.lastEmoteAt or {}
-  local last = c.lastEmoteAt[p.device_id] or 0
-  if now - last < EMOTE_THROTTLE_MS then return true end
-  c.lastEmoteAt[p.device_id] = now
-  return false
-end
-
 -- ── 回合推进 ──
 function guessers_left(c)
   local n = 0
@@ -294,8 +282,6 @@ function start_rounds(c)
   c.used_words = {}
   c.guessFeed = {}
   c.guessSeq = 0
-  c.emoteFeed = {}
-  c.emoteSeq = 0
   c.round_no = 1
   c.total_rounds = TOTAL_ROUNDS
   state = "playing"
@@ -343,7 +329,6 @@ on_init = function(c, p)
     CLEAR         = "drawer",
     UNDO          = "drawer",
     GUESS         = "guesser",
-    EMOTE         = "any",
     ROUND_TIMEOUT = "any",
     NEXT_TURN     = "any",
     RESET         = "host",
@@ -351,9 +336,11 @@ on_init = function(c, p)
   c.guessFeed = {}
   c.guessSeq = 0
   c.lastGuessAt = {}
-  c.emoteFeed = {}
-  c.emoteSeq = 0
-  c.lastEmoteAt = {}
+  -- #153 对话系统：emoji / chat 环初始化（共享段约定字段）
+  c.emojiRing = {}
+  c.emojiSeq = 0
+  c.chatRing = {}
+  c.chatSeq = 0
   state = "lobby"
   return c
 end
@@ -480,20 +467,6 @@ on_action_UNDO = function(c, p)
   return c
 end
 
-on_action_EMOTE = function(c, p)
-  if not role_check(c, p, "EMOTE") then return c end
-  if c.players[p.device_id] == nil then return c end
-  -- 白名单：语料 id 必须是客户端约定的整数（1..N），不收自由文本
-  local id = p.emote
-  if type(id) ~= "number" then return c end
-  id = math.floor(id)
-  if id < 1 or id > 32 then return c end
-  local now = p.ts or (os.time() * 1000)
-  if emote_rate_limited(c, p, now) then return c end
-  push_emote(c, p.device_id, id)
-  return c
-end
-
 on_action_GUESS = function(c, p)
   if not role_check(c, p, "GUESS") then return c end
   if state ~= "playing" or c.turn_phase ~= "drawing" then return c end
@@ -551,34 +524,30 @@ on_action_RESET = function(c, p)
   c.used_words = {}
   c.guessFeed = {}
   c.guessSeq = 0
-  c.emoteFeed = {}
-  c.emoteSeq = 0
   c.paths = {}
   c.total_points = 0
   c.turn_phase = nil
   state = "lobby"
+  -- 清 emoji / chat 历史（跨局不泄漏；与国际象棋 RESET 同款）
+  c.emojiRing = {}
+  c.emojiSeq = 0
+  c.lastEmojiAt = {}
+  c.chatRing = {}
+  c.chatSeq = 0
+  c.lastChatAt = {}
   return c
 end
-
-return {
-  definition = { functions = {
-    "on_init", "on_join", "on_leave",
-    "on_action_ACK", "on_action_START", "on_action_DRAW",
-    "on_action_CLEAR", "on_action_UNDO", "on_action_EMOTE", "on_action_GUESS",
-    "on_action_ROUND_TIMEOUT", "on_action_NEXT_TURN", "on_action_RESET",
-  }},
-  on_init = on_init,
-  on_join = on_join,
-  on_leave = on_leave,
-  on_action_ACK = on_action_ACK,
-  on_action_START = on_action_START,
-  on_action_DRAW = on_action_DRAW,
-  on_action_CLEAR = on_action_CLEAR,
-  on_action_UNDO = on_action_UNDO,
-  on_action_EMOTE = on_action_EMOTE,
-  on_action_GUESS = on_action_GUESS,
-  on_action_ROUND_TIMEOUT = on_action_ROUND_TIMEOUT,
-  on_action_NEXT_TURN = on_action_NEXT_TURN,
-  on_action_RESET = on_action_RESET,
-}
 ''';
+
+/// actions 段：draw-guess 的 action 全部在 lifecycle 段内（与旧单文件结构一致），
+/// 这里传空段只为满足 assembler 签名（拼接顺序 lifecycle → actions → extras）。
+const String kDrawGuessActions = r'''
+''';
+
+/// 组装后脚本（含 game_kit 共享 EMOJI + CHAT 段，同 kChessScript 拼装口径）。
+/// final 非 const —— assembler 在 runtime 做字符串拼接。
+final String kDrawGuessScript = assembleLuaScript(
+  lifecycle: kDrawGuessLifecycle,
+  actions: kDrawGuessActions,
+  extraSegments: [kEmojiScriptSegment, kChatScriptSegment],
+);

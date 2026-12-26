@@ -7,16 +7,26 @@
 //
 // 词保密（UI 级）：题面 word 只在画手侧渲染；猜题侧渲染 mask + feed。
 // 画手在聊天 feed 里也看不到自己的题面回显（服务端不会把 word 推进 feed）。
+//
+// #153 对话系统：与国际象棋完全一致 —— 画板左上角 BoardChatOverlay 浮层
+// （💬 入口 + 最新一条预览 + composer 双 tab 表情/记录 + 文字输入），
+// emoji 走 EMOJI action（EmojiBundle.forGame('draw-guess-lua')，KV 小豆子
+// 表情包），文字走 CHAT action；旧 #142 自定义 EMOTE 气泡/chips 退役。
 
 import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:rive/rive.dart' as rive;
 import '../../../core/ui/game/action/main.dart';
+import '../../../core/ui/game/chat/main.dart';
 import '../../../core/ui/game/ready_room/main.dart';
 import '../../../core/ui/game/relay/main.dart';
 import '../../../core/ui/game/shell/main.dart';
 import '../../../core/ui/global/notification/main.dart';
+import '../../../core/game_kit/chat/chat_event.dart';
+import '../../../core/game_kit/emoji/emoji_bundle.dart';
+import '../../../core/game_kit/skin/file_resolver.dart';
+import '../../../api/goframe/goframe_config.dart';
 import 'package:xiaodouzi_fr/core/theme/board/board_theme.dart';
 import 'draw_guess_board.dart';
 import 'draw_guess_constants.dart';
@@ -57,9 +67,12 @@ class _OnlineDrawGuessPageState extends State<OnlineDrawGuessPage> {
   final _guessCtrl = TextEditingController();
   bool _sending = false;
 
-  // ── 表情（chess.com 式气泡）：最近一条 emote + 展示计时器 ──
-  DgEmoteEvent? _bubble;
-  Timer? _bubbleTimer;
+  // ── #153 对话系统（同 chess_room_page）：emoji bundle 懒加载 + 浮层 ──
+  EmojiBundle _emojiBundle = EmojiBundle.empty();
+  final FileResolver _emojiFileResolver =
+      const PublicFileResolver(baseUrl: GoframeConfig.baseUrl);
+  bool _emojiBundleLoading = false;
+  bool _emojiBundleLoaded = false;
 
   // ── 回合本地倒计时（显示用；推进决策权威在服务端 deadline 校验） ──
   Timer? _tick;
@@ -86,6 +99,8 @@ class _OnlineDrawGuessPageState extends State<OnlineDrawGuessPage> {
     _sub = widget.handle.snapshots.listen(_onSnapshot);
     _tick = Timer.periodic(const Duration(seconds: 1), (_) => _onTick());
     _loadCountdownRiv();
+    // #153 对话系统：惰性加载 emoji bundle（common + draw-guess-lua，KV 上传图）
+    _ensureEmojiBundle();
     // #142 r4 重进修复：session reattach 拿到的 latest 可能是断线前的旧帧，
     // 立即 HTTP 全量快照对齐（Relay-v3 重连语义 = 全量 snapshot 重放）。
     _room.handle.fetchSnapshot().catchError((Object _) => _room.handle.latest!);
@@ -94,7 +109,6 @@ class _OnlineDrawGuessPageState extends State<OnlineDrawGuessPage> {
   @override
   void dispose() {
     _tick?.cancel();
-    _bubbleTimer?.cancel();
     _sub?.cancel();
     _guessCtrl.dispose();
     _livePointsN.dispose();
@@ -201,23 +215,55 @@ class _OnlineDrawGuessPageState extends State<OnlineDrawGuessPage> {
       _timeoutSent = false;
       _nextSent = false;
     }
-    // 表情气泡：新 seq → 顶出展示 2.5s
-    final emotes = dgEmotesFromSnapshot(s);
-    if (emotes.isNotEmpty) {
-      final latest = emotes.last;
-      if (_bubble == null || latest.seq != _bubble!.seq) {
-        _showBubble(latest);
-      }
+    if (mounted) setState(() {});
+  }
+
+  // ── #153 对话系统（同 chess_room_page._ensureEmojiBundle）──
+  List<ChatEvent> get _chatEvents {
+    final snap = _snap;
+    if (snap == null) return const [];
+    return mergedChatEventsFromSnapshot(snap.context);
+  }
+
+  Future<void> _ensureEmojiBundle() async {
+    if (_emojiBundleLoading || _emojiBundleLoaded) return;
+    _emojiBundleLoading = true;
+    try {
+      final b = await EmojiBundle.forGame(
+        'draw-guess-lua',
+        defaultBaseUrl: GoframeConfig.baseUrl,
+        fileResolver: _emojiFileResolver,
+      );
+      if (!mounted) return;
+      setState(() {
+        _emojiBundle = b;
+        _emojiBundleLoaded = true;
+      });
+      // 后台预取图片，面板/气泡优先走本地缓存。
+      unawaited(b.prefetchToCache(
+        resolver: _emojiFileResolver,
+        baseUrl: GoframeConfig.baseUrl,
+      ));
+    } finally {
+      _emojiBundleLoading = false;
     }
   }
 
-  void _showBubble(DgEmoteEvent e) {
-    _bubble = e;
-    _bubbleTimer?.cancel();
-    _bubbleTimer = Timer(const Duration(milliseconds: 2500), () {
-      if (mounted) setState(() => _bubble = null);
-    });
-    setState(() {});
+  Future<void> _handleSendText(String text) async {
+    try {
+      await _room.chat(text, alias: widget.handle.transport.alias);
+    } catch (_) {
+      rethrow;
+    }
+  }
+
+  Future<void> _handleSendEmoji(String emojiId) async {
+    if (_emojiBundle.byId[emojiId] == null) return;
+    try {
+      await _room.emoji(emojiId);
+    } catch (_) {
+      rethrow;
+    }
   }
 
   String _turnKey(Snapshot? s) =>
@@ -358,18 +404,6 @@ class _OnlineDrawGuessPageState extends State<OnlineDrawGuessPage> {
   int _localEchoSeq = 0;
   final Map<String, int> _localEchoes = {};
 
-  // ── 表情 ──
-
-  Future<void> _sendEmote(int id) async {
-    try {
-      await _room.emote(id);
-    } catch (_) {
-      if (mounted) {
-        AppNotification.show(context, '表情发送失败', type: AppNotificationType.error);
-      }
-    }
-  }
-
   // ── 权限 ──
 
   bool _canPerform(String action) {
@@ -480,61 +514,6 @@ class _OnlineDrawGuessPageState extends State<OnlineDrawGuessPage> {
     );
   }
 
-  Widget _buildEmoteRow(BoardThemeData theme) {
-    return SizedBox(
-      height: 34,
-      child: ListView.builder(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 12),
-        itemCount: kDgEmotes.length,
-        itemBuilder: (context, i) {
-          final e = kDgEmotes[i];
-          final isPhrase = e.length > 2; // emoji 单/双字符 vs 中文短语
-          return Padding(
-            padding: const EdgeInsets.only(right: 6),
-            child: ActionChip(
-              visualDensity: VisualDensity.compact,
-              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              label: Text(
-                e,
-                style: TextStyle(
-                  fontSize: isPhrase ? 11 : 16,
-                  color: theme.btnText,
-                ),
-              ),
-              onPressed: () => _sendEmote(i + 1),
-            ),
-          );
-        },
-      ),
-    );
-  }
-
-  /// 表情气泡：画板上方浮层（chess.com 式；2.5s 自动消失）。
-  Widget _buildBubble() {
-    final b = _bubble;
-    if (b == null) return const SizedBox.shrink();
-    return Positioned(
-      top: 0,
-      right: 8,
-      child: AnimatedOpacity(
-        opacity: 1,
-        duration: const Duration(milliseconds: 150),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-          decoration: BoxDecoration(
-            color: Colors.black.withValues(alpha: 0.75),
-            borderRadius: BorderRadius.circular(16),
-          ),
-          child: Text(
-            '${b.alias ?? '玩家'}：${b.text}',
-            style: const TextStyle(fontSize: 15, color: Colors.white),
-          ),
-        ),
-      ),
-    );
-  }
-
   Widget _buildPlaying() {
     final theme = BoardTheme.of(context);
     final strokes = dgStrokesFromSnapshot(_snap);
@@ -624,8 +603,9 @@ class _OnlineDrawGuessPageState extends State<OnlineDrawGuessPage> {
               ),
             ),
             const SizedBox(height: 6),
-            // 画板 + 表情气泡浮层
-            Center(
+            // 画板 + 对话浮层（#153：BoardChatOverlay 左上角，同国际象棋；
+            // resizeToAvoidBottomInset 关闭不适用——composer absolute 浮层不吃键盘抬升）
+            Expanded(
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 12),
                 child: LayoutBuilder(builder: (context, constraints) {
@@ -634,23 +614,40 @@ class _OnlineDrawGuessPageState extends State<OnlineDrawGuessPage> {
                   _boardSize = Size(w, h);
                   return Stack(
                     children: [
-                      DgBoard(
-                        strokes: strokes,
-                        liveStroke: live,
-                        canDraw: canDraw,
-                        onPanStart: _onPanStart,
-                        onPanMove: _onPanMove,
-                        onPanEnd: _onPanEnd,
-                        onPanCancel: _onPanCancel,
+                      Align(
+                        alignment: Alignment.topCenter,
+                        child: SizedBox(
+                          width: w,
+                          height: h,
+                          child: DgBoard(
+                            strokes: strokes,
+                            liveStroke: live,
+                            canDraw: canDraw,
+                            onPanStart: _onPanStart,
+                            onPanMove: _onPanMove,
+                            onPanEnd: _onPanEnd,
+                            onPanCancel: _onPanCancel,
+                          ),
+                        ),
                       ),
-                      _buildBubble(),
+                      // 浮层：卡片 IgnorePointer 内置；仅入口/composer 吃点击
+                      Positioned.fill(
+                        child: BoardChatOverlay(
+                          events: _chatEvents,
+                          myDeviceId: _room.deviceId,
+                          emojiBundle: _emojiBundle,
+                          fileResolver: _emojiFileResolver,
+                          enabled: _snap?.state == 'playing' &&
+                              DgRoom.turnPhase(_snap) == 'drawing',
+                          onSendEmoji: (id) => _handleSendEmoji(id),
+                          onSendText: (text) => _handleSendText(text),
+                        ),
+                      ),
                     ],
                   );
                 }),
               ),
             ),
-            // 表情/快捷语行（chess.com 式对话机制；画手猜题都用）
-            _buildEmoteRow(theme),
             // 画手工具行（调色板 + 清空/撤销）
             if (canDraw)
               Padding(
