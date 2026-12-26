@@ -6,6 +6,9 @@
 //   key:   emoji_<scope>:index   e.g. emoji_common:index / emoji_chess:index
 //   group: 190
 //   tag:   <scope>-emoji
+//   注：scope 集合需在 ve game-skin-admin 的 emojiRegistry.ts（EMOJI_SCOPE_REGISTRY）
+//   里登记；无皮肤管线但消费 EmojiBundle.forGame 的游戏（如 draw-guess-lua）需显式
+//   补注册，否则管理后台「表情包」tab 不会出现对应 scope 切换项（#155）。
 //
 // Value 支持两种形态：
 //   A) 管理后台 open-set（现行）：

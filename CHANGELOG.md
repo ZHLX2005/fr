@@ -13,6 +13,8 @@
 
 - **fix** **你画我猜小豆子表情包整体重制（任务 #154）**：KV `emoji_draw-guess-lua:index` 的 12 张小豆子表情全部重绘到 v4——①根因修复：v2 把 320 画布按 160 导出，9px 像素块被切成 4.5px、块边全线混色（18 色变 94 色，整张发糊），v4 改为原生 320 画布直出、裁 216×216（24×24 块网格对齐），零重采样、色板保持原版色系；②**表情「人类化」**：v2/v3 的 3×3 大块眼被主人判「不是人的表情」，v4 改用 3px 细粒度子块（仍对齐网格）画真正的动漫五官——上睑弧线 + 大瞳孔 + 粉色渐层 + 白高光 + 下睫毛反光，怒/愁眉形，有弧度的嘴（ω 猫嘴 / D 形开口舌 / 撇嘴 / 波浪 / 嘟嘴 / 大喊白牙 / 歪嘴得意）；③**全套无墨镜**：`douzi-cool` 不再合成 `shades.png`，改为眨眼 + 歪嘴 + 星芒；公共包 `emoji_common:index` 里那张墨镜黄脸 `cool` 一并移除（象棋 / 跳棋 / 画猜共用 common 作用域，一处去墨镜全房生效）；④点缀细粒度化：泪滴 / 汗滴 / 爱心 / 怒符 / ?/Zzz / 星芒全部按 3px 网格重画。id 与线上一一对应（12 个 id 不变，仅 fileId / version 变更），客户端代码零改动。验证：匿名读回 index 12 条、逐张 `GET /files/<fileId>` 校验 PNG 头与 sizeBytes 一致；真实 `BoardChatOverlay` 表情 tab 前后对照 golden（`.tool/154/screenshots/`）；`flutter analyze` 0 新增、`draw_guess_lua_test` 17/17。生成器 `gen_stickers_v4.py` 可复现（已入 nx-sk 条目 `e_my4aljfsd800aca1`）。
 
+- **fix** **你画我猜小豆子表情在 VE 管理后台「表情包」tab 不可见（任务 #155）**：12 张 v4 表情早已匿名可读（KV `emoji_draw-guess-lua:index` 12 条 version=5，逐张 PNG 头 / sizeBytes 一致），但管理后台表情包 tab 的 scope 切换器（ve `game-skin-admin` 的 `EMOJI_SCOPE_REGISTRY`）只派生自 `GAME_SKIN_REGISTRY`（common / chess / gomoku），无皮肤管线的 draw-guess-lua 从未登记，故主人看不到。修复在 ve 仓库 `emojiRegistry.ts` 显式补 `draw-guess-lua` scope（displayName「你画我猜」）；fr 客户端零改动，仅补 `emoji_pack_meta.dart` 的 scope 登记约定注释。上线后管理后台表情包 tab 将出现「你画我猜」切换项并列出 12 张。验证见 `.tool/155/REPORT.md`。
+
 ## 2026-12-25
 
 ### 个人页退役（profile / lab / nav）
