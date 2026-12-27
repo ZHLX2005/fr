@@ -941,8 +941,8 @@ class _RemoteTypePageState extends ConsumerState<RemoteTypePage> {
   /// 原样重打。偏好「重放前清理电脑」由管线 replayCurrent 落实（只作用于这个
   /// 按钮点击，不参与普通输入/失败重试）：
   ///   · 开——先发空快照把 mirror 清零（回删相同长度）再重发全文；
-  ///   · 关——直接重放完整文本；镜像非空时（等值快照会被 mn-rt 判无变化）
-  ///     兜底先清 mirror 再发全文，保证按钮一定真正重打。
+  ///   · 关——不清理：发 `replay:true` 完整载荷快照，PC 端（mn-rt 0.9.13+）
+  ///     不做 mirror diff/回删，直接把当前内容整段再输出一遍（副本追加）。
   Future<void> _replayText() async {
     if (_replaying) return;
     final session = _session;

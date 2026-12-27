@@ -28,11 +28,17 @@ enum RtJoinErrorKind { serverUnreachable, pcOffline, authFailed, other }
 /// [enterMode] 非空时携带（'enter' | 'shift_enter'），空串视为未选择；
 /// 老版本 PC 解析 JSON 时忽略未知字段，双向兼容。独立成顶层纯函数
 /// 以便单测（向量对拍不感知该字段，加密层无改动）。
+///
+/// [replay] 为 true 时携带 `'replay': true`（mn-rt 0.9.13+ 重放协议）：
+/// PC 不做 mirror → 全文的 diff/回删，直接把 text 整段再注入一遍（不清理
+/// 已有内容，在目标框当前内容后追加副本）。仅 true 时写入字段，保持旧明文
+/// 逐字节不变；旧 PC 忽略未知字段退化为普通快照。
 Map<String, dynamic> rtSyncPlaintext(
   String text,
   int ts,
   String phoneId, {
   String? enterMode,
+  bool replay = false,
 }) {
   final hasMode = enterMode != null && enterMode.isNotEmpty;
   return {
@@ -40,6 +46,7 @@ Map<String, dynamic> rtSyncPlaintext(
     'ts': ts,
     'phoneId': phoneId,
     if (hasMode) 'enterMode': enterMode,
+    if (replay) 'replay': true,
   };
 }
 
@@ -525,7 +532,15 @@ class RtSession {
   /// [enterMode]：'\n' 在 PC 侧的注入方式（'enter'=普通 Enter / 'shift_enter'
   /// = Shift+Enter，微信等「Enter=发送」的框里只换行不发送）。null/空 = 不带
   /// 字段，PC 端走本地配置兜底（老版本 PC 忽略未知字段，双向兼容）。
-  Future<bool> syncText(String text, {String? enterMode}) async {
+  ///
+  /// [replay]（v0.9.13+ PC 端重放协议）：true 时明文带 `replay:true`，PC 不按
+  /// mirror diff/回删，直接把 [text] 整段再注入一遍（追加副本）；普通输入保持
+  /// false，明文与原行为一致。
+  Future<bool> syncText(
+    String text, {
+    String? enterMode,
+    bool replay = false,
+  }) async {
     final derived = await _derivedFuture;
     if (_ws == null) return false;
     _seq += 1;
@@ -537,6 +552,7 @@ class RtSession {
         DateTime.now().millisecondsSinceEpoch,
         _phoneId,
         enterMode: enterMode,
+        replay: replay,
       ),
       sid: _sid,
       seq: _seq,

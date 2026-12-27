@@ -26,12 +26,18 @@ class _FakeSession extends RtSession {
 
   final List<String> sentTexts = [];
   final List<String?> sentEnterModes = [];
+  final List<bool> sentReplays = [];
   final List<List<String>> sentHotkeys = [];
 
   @override
-  Future<bool> syncText(String text, {String? enterMode}) async {
+  Future<bool> syncText(
+    String text, {
+    String? enterMode,
+    bool replay = false,
+  }) async {
     sentTexts.add(text);
     sentEnterModes.add(enterMode);
+    sentReplays.add(replay);
     return true;
   }
 
@@ -251,7 +257,7 @@ void main() {
       });
     });
 
-    test('重放按钮偏好关：镜像为空时直接单笔发送完整载荷（整段注入）', () {
+    test('重放按钮偏好关：只发一条带 replay 标志的完整载荷，不先发空快照', () {
       fakeAsync((async) {
         final h = _Harness();
         h.sync.setVisibleText('你好');
@@ -260,11 +266,12 @@ void main() {
         async.flushMicrotasks();
         expect(n, 1);
         expect(h.session.sentTexts, ['你好']);
+        expect(h.session.sentReplays, [true]);
         h.dispose();
       });
     });
 
-    test('重放按钮偏好开：始终先发空快照清零 mirror 再发完整载荷', () {
+    test('重放按钮偏好开：维持先发空快照清 mirror 再发完整载荷，不带 replay 标志', () {
       fakeAsync((async) {
         final h = _Harness();
         h.sync.setVisibleText('你好');
@@ -273,11 +280,12 @@ void main() {
         async.flushMicrotasks();
         expect(n, 2);
         expect(h.session.sentTexts, ['', '你好']);
+        expect(h.session.sentReplays, [false, false]);
         h.dispose();
       });
     });
 
-    test('重放按钮偏好关且 mirror 已有等值全文：不得退化成 no-op，仍真正重打', () {
+    test('重放按钮偏好关且 mirror 已有等值全文：仍发 replay 重放，且本地基线同步副本后的内容', () {
       fakeAsync((async) {
         final h = _Harness();
         h.sync.setVisibleText('你好');
@@ -286,8 +294,15 @@ void main() {
         late int n;
         h.sync.replayCurrent(clearPcFirst: false).then((v) => n = v);
         async.flushMicrotasks();
-        expect(n, 2, reason: '等值快照会被 mn-rt 判无变化，必须重置 mirror 后再发全文');
-        expect(h.session.sentTexts, ['', '你好']);
+        expect(n, 1);
+        expect(h.session.sentTexts, ['你好'], reason: '不再发空快照清理');
+        expect(h.session.sentReplays, [true]);
+        // PC 内容已变成「你好你好」：本地基线也要同步，后续输入只追加不回删副本
+        expect(h.sync.currentPayload(), '你好你好');
+        h.userEdit('$kRtVirtualChar你好啊');
+        async.elapse(const Duration(milliseconds: 300));
+        expect(h.session.sentTexts, ['你好', '你好你好啊']);
+        expect(h.session.sentReplays, [true, false], reason: '普通输入不带 replay 标志');
         h.dispose();
       });
     });
@@ -308,6 +323,17 @@ void main() {
         expect(h.session.sentTexts, ['旧', '', '旧新']);
         async.elapse(const Duration(milliseconds: 500));
         expect(h.session.sentTexts, ['旧', '', '旧新'], reason: '待发防抖已取消，不再补发');
+
+        // 偏好关 + 隐藏基线：replay 单笔发完整载荷，基线更新为「旧 + 旧新」
+        h.session.sentTexts.clear();
+        h.session.sentReplays.clear();
+        late int n2;
+        h.sync.replayCurrent(clearPcFirst: false).then((v) => n2 = v);
+        async.flushMicrotasks();
+        expect(n2, 1);
+        expect(h.session.sentTexts, ['旧新']);
+        expect(h.session.sentReplays, [true]);
+        expect(h.sync.currentPayload(), '旧新旧新', reason: 'PC mirror 变成 2×旧新，可见文本仍是后缀「新」');
 
         // 空输入框没有可重放内容
         h.sync.clearIncludingPc();

@@ -184,10 +184,11 @@ class RtTextSync {
   ///
   /// [clearPcFirst] 对应偏好「重放前清理电脑相同长度」：
   ///   · true  —— 先发空快照把 PC 端 mirror 清零（回删相同长度），再发完整载荷；
-  ///   · false —— 直接发完整载荷。mn-rt 是全文快照 + mirror diff：mirror 已有
-  ///     内容时直接发等值全文会被判「无变化」静默 no-op（按钮看起来没反应），
-  ///     所以仅当本地镜像为空（PC mirror 预期为空，单笔快照就是整段注入）才
-  ///     走单笔直发；镜像非空时仍先清 mirror 再发全文，保证按钮真正重放。
+  ///   · false —— 不清理：发一条 `replay:true` 的完整载荷快照，PC 端（mn-rt
+  ///     0.9.13+）不按 mirror diff/回删，直接把全文整段再注入一遍（追加副本）。
+  ///     成功后本地镜像同步成副本后的状态：PC 内容 = 旧镜像 + 载荷，故
+  ///     base = 旧镜像 + 旧 base、_lastSyncedPayload = 旧镜像 + 载荷（可见不变），
+  ///     下一次普通输入只追加新字，不会把刚重放的副本回删。
   Future<int> replayCurrent({required bool clearPcFirst}) async {
     final session = resolveSession();
     if (session == null) return 0;
@@ -196,16 +197,29 @@ class RtTextSync {
     _debounce?.cancel();
     _composingTimer?.cancel();
     _resetEmptyBackspaceCooldown();
-    if (!clearPcFirst && _lastSyncedPayload.isEmpty) {
-      final sent = await session.syncText(payload);
+    if (!clearPcFirst) {
+      final sent = await session.syncText(
+        payload,
+        enterMode: enterMode(),
+        replay: true,
+      );
       if (!sent) return 0;
-      _lastSyncedPayload = payload;
+      if (enterMode() == 'enter' && payload.endsWith('\n')) {
+        // 重放触发「发送」：PC 目标框随消息清空，基线同步归零
+        _base = '';
+        _lastSyncedPayload = '';
+      } else {
+        final prevSynced = _lastSyncedPayload;
+        _base = prevSynced + _base;
+        _lastSyncedPayload = prevSynced + payload;
+      }
       return 1;
     }
+    // 偏好开：先发空快照清零 mirror（回删相同长度），再发完整载荷。
     final cleared = await session.syncText('');
     if (!cleared) return 0;
     _lastSyncedPayload = '';
-    final resent = await session.syncText(payload);
+    final resent = await session.syncText(payload, enterMode: enterMode());
     if (!resent) return 0;
     _lastSyncedPayload = payload;
     return 2;

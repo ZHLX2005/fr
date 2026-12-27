@@ -43,4 +43,32 @@ void main() {
       expect(plain['phoneId'], 'phone-x');
     });
   });
+
+  group('rtSyncPlaintext — replay 可选携带（mn-rt 0.9.13+ 重放协议）', () {
+    test('replay=true 时携带布尔 true', () {
+      final plain = rtSyncPlaintext('你好', 0, 'phone-x', replay: true);
+      expect(plain['replay'], isTrue);
+      final decoded = jsonDecode(jsonEncode(plain)) as Map<String, dynamic>;
+      expect(decoded['replay'], isTrue);
+    });
+
+    test('replay 默认 false 不携带字段（普通快照明文不变）', () {
+      final plain = rtSyncPlaintext('你好', 0, 'phone-x');
+      expect(plain.containsKey('replay'), isFalse);
+      final plain2 = rtSyncPlaintext('你好', 0, 'phone-x', replay: false);
+      expect(plain2.containsKey('replay'), isFalse);
+    });
+
+    test('replay 可与 enterMode 同时携带', () {
+      final plain = rtSyncPlaintext(
+        '第一行\n',
+        0,
+        'phone-x',
+        enterMode: 'enter',
+        replay: true,
+      );
+      expect(plain['enterMode'], 'enter');
+      expect(plain['replay'], isTrue);
+    });
+  });
 }
