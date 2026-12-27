@@ -922,15 +922,15 @@ class _RemoteTypePageState extends ConsumerState<RemoteTypePage> {
 
   /// 清空输入框（顶部「清空」按钮 / 画布输入模块清空键共用）。
   ///
-  /// 偏好「清空仅影响本地输入」：
-  ///   · 开（默认）——只清本地输入框，取消待发同步，不向 PC 发任何包；
-  ///     电脑端保持原样。用于清掉没送达 / 残留在手机里的文字。
-  ///   · 关——清空后照常发一笔空快照，PC 端回删相同长度的内容。
+  /// 偏好「清空仅影响本地输入」只在这里生效，不参与普通输入/失败重试：
+  ///   · 开（默认）——只清本地输入框，不向 PC 发空快照；PC 端已有内容保留为
+  ///     隐藏基线，之后新输入按「基线 + 新文本」走正常对齐，不会整段回删重打。
+  ///   · 关——清空后发一笔空快照，PC 端回删当前已对齐内容。
   void _clearInput() {
-    _sync.resetInputSilently();
-    if (!_clearLocalOnly) {
-      _sync.cancelPending();
-      _sync.scheduleSync();
+    if (_clearLocalOnly) {
+      _sync.clearLocalPreservingPc();
+    } else {
+      _sync.clearIncludingPc();
     }
     if (mounted) setState(() {});
   }
@@ -951,11 +951,14 @@ class _RemoteTypePageState extends ConsumerState<RemoteTypePage> {
       _showSnack('未连接电脑');
       return;
     }
-    final text = rtVisibleText(_textController.text);
-    if (text.trim().isEmpty) {
+    // 载荷含「清空仅本地」遗留的隐藏基线：只重放可见文本会在 PC 端把基线回删。
+    final payload = _sync.currentPayload();
+    if (payload.trim().isEmpty) {
       _showSnack('输入框为空，没有可重放的内容');
       return;
     }
+    // 取消待发防抖：否则重放直发之后，旧快照还会再发一遍造成重复/重放。
+    _sync.cancelPending();
     setState(() => _replaying = true);
     String? error;
     try {
@@ -964,19 +967,26 @@ class _RemoteTypePageState extends ConsumerState<RemoteTypePage> {
         //    清零。焦点此刻在目标框时正好清掉残留；不在时与协议的固有前提
         //    一致（注入永远落在当前焦点框）。
         final cleared = await session.syncText('');
-        final resent = cleared ? await session.syncText(text) : false;
-        if (!resent) {
+        if (!cleared) {
           error = '发送失败（连接已断开？）';
         } else {
-          setState(() => _syncSent += 2);
-          _flashSynced();
+          _sync.notePayloadSynced('');
+          final resent = await session.syncText(payload);
+          if (!resent) {
+            error = '发送失败（连接已断开？）';
+          } else {
+            _sync.notePayloadSynced(payload);
+            setState(() => _syncSent += 2);
+            _flashSynced();
+          }
         }
       } else {
-        // 默认：不发空快照，只把全文作为新输入重放。
-        final sent = await session.syncText(text);
+        // 偏好关：不发空快照，只把完整载荷作为新输入重放。
+        final sent = await session.syncText(payload);
         if (!sent) {
           error = '发送失败（连接已断开？）';
         } else {
+          _sync.notePayloadSynced(payload);
           setState(() => _syncSent += 1);
           _flashSynced();
         }

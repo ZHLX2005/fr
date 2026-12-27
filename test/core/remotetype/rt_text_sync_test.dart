@@ -123,7 +123,7 @@ void main() {
       });
     });
 
-    test('空框按退格：不排同步、补回虚拟字符、触发 onEmptyBackspace（可连续）', () {
+    test('空框按退格：不排同步、补回虚拟字符、触发 onEmptyBackspace（冷却后可再触发）', () {
       fakeAsync((async) {
         final h = _Harness();
         // 空框（只剩虚拟字符）用户按退格：控制器文本变空
@@ -134,12 +134,119 @@ void main() {
         async.elapse(const Duration(milliseconds: 300));
         expect(h.session.sentTexts, isEmpty, reason: '空框退格不走全文快照');
 
-        // 再按一次退格（虚拟字符又被删掉）→ 再次触发
+        // 冷却期已过，再按一次退格（虚拟字符又被删掉）→ 再次触发
         h.userEdit('', caret: 0);
         expect(h.emptyBackspaces, 2);
         expect(h.controller.text, kRtVirtualChar);
         async.elapse(const Duration(milliseconds: 300));
         expect(h.session.sentTexts, isEmpty);
+        h.dispose();
+      });
+    });
+
+    test('空框退格节流：冷却期内连发只映射一次 PC 退格，但仍补回虚拟字符', () {
+      fakeAsync((async) {
+        final h = _Harness();
+        h.userEdit('', caret: 0);
+        expect(h.emptyBackspaces, 1);
+        // 冷却期内再删两次虚拟字符：不得继续向 PC 发退格热键
+        h.userEdit('', caret: 0);
+        h.userEdit('', caret: 0);
+        expect(h.emptyBackspaces, 1, reason: '150ms 冷却期内不重复发空框退格');
+        expect(h.controller.text, kRtVirtualChar);
+        async.elapse(const Duration(milliseconds: 200));
+        h.userEdit('', caret: 0);
+        expect(h.emptyBackspaces, 2, reason: '冷却结束后恢复映射');
+        h.dispose();
+      });
+    });
+
+    test('IME 瞬时清空不误判空框退格；合成期不回写控制器（标点/空格/Enter 提交不重复）', () {
+      fakeAsync((async) {
+        final h = _Harness();
+        // 中文输入法合成中：raw 不带虚拟字符、带 composing 区
+        h.controller.value = const TextEditingValue(
+          text: 'nihao',
+          selection: TextSelection.collapsed(offset: 5),
+          composing: TextRange(start: 0, end: 5),
+        );
+        // 合成期绝不回写控制器（不补虚拟字符、不改选区/合成区偏移）
+        expect(h.controller.text, 'nihao');
+        expect(h.controller.selection.baseOffset, 5);
+        expect(h.controller.value.composing, const TextRange(start: 0, end: 5));
+        // 合成中不排同步
+        async.elapse(const Duration(milliseconds: 400));
+        expect(h.session.sentTexts, isEmpty);
+
+        // 合成结束（IME 提交“你好”）：此时才规整补回头部虚拟字符并同步一次
+        h.controller.value = const TextEditingValue(
+          text: '你好',
+          selection: TextSelection.collapsed(offset: 2),
+        );
+        expect(h.controller.text, '$kRtVirtualChar你好');
+        expect(h.emptyBackspaces, 0);
+        async.elapse(const Duration(milliseconds: 300));
+        expect(h.session.sentTexts, ['你好']);
+
+        // IME 提交/清空过程中的瞬时 raw 变空（上一帧不是“仅虚拟字符”）：
+        // 不得误判成空框退格；规整回虚拟字符并按正常快照同步
+        h.session.sentTexts.clear();
+        h.controller.value = const TextEditingValue(
+          text: '',
+          selection: TextSelection.collapsed(offset: 0),
+        );
+        expect(h.emptyBackspaces, 0);
+        expect(h.controller.text, kRtVirtualChar);
+        async.elapse(const Duration(milliseconds: 300));
+        expect(h.session.sentTexts, ['']);
+        h.dispose();
+      });
+    });
+
+    test('清空仅本地：保留 PC 基线，后续输入按“基线 + 新文本”对齐而非整段回删', () {
+      fakeAsync((async) {
+        final h = _Harness();
+        h.userEdit('$kRtVirtualChar你好');
+        async.elapse(const Duration(milliseconds: 300));
+        expect(h.session.sentTexts, ['你好']);
+
+        h.sync.clearLocalPreservingPc();
+        expect(h.controller.text, kRtVirtualChar);
+        async.elapse(const Duration(milliseconds: 500));
+        expect(h.session.sentTexts, ['你好'], reason: '仅本地清空不发空快照');
+
+        // 再敲新内容：载荷带隐藏基线，PC 端只追加“在吗”而不回删“你好”
+        h.userEdit('$kRtVirtualChar在吗');
+        expect(h.sync.currentPayload(), '你好在吗');
+        async.elapse(const Duration(milliseconds: 300));
+        expect(h.session.sentTexts, ['你好', '你好在吗']);
+        h.dispose();
+      });
+    });
+
+    test('清空仅本地后空框退格：隐藏基线同步缩掉末字；清空不限本地发空快照', () {
+      fakeAsync((async) {
+        final h = _Harness();
+        h.userEdit('$kRtVirtualChar你好');
+        async.elapse(const Duration(milliseconds: 300));
+        h.sync.clearLocalPreservingPc();
+        h.userEdit('', caret: 0);
+        expect(h.emptyBackspaces, 1);
+        expect(h.sync.currentPayload(), '你', reason: 'PC 被空框退格删掉末字，基线要同步回退');
+        async.elapse(const Duration(milliseconds: 200));
+        h.userEdit('$kRtVirtualChar!');
+        async.elapse(const Duration(milliseconds: 300));
+        expect(h.session.sentTexts.last, '你!');
+
+        // 清空不限本地：重置基线并排一笔空快照
+        h.session.sentTexts.clear();
+        h.sync.clearIncludingPc();
+        expect(h.controller.text, kRtVirtualChar);
+        async.elapse(const Duration(milliseconds: 300));
+        expect(h.session.sentTexts, ['']);
+        h.userEdit('$kRtVirtualChar新');
+        async.elapse(const Duration(milliseconds: 300));
+        expect(h.session.sentTexts, ['', '新']);
         h.dispose();
       });
     });

@@ -31,7 +31,12 @@ class RtTextSync {
     required this.onNotify,
   }) {
     _lastVisible = rtVisibleText(controller.text);
+    _lastRaw = controller.text;
   }
+
+  /// 空框退格热键的最小间隔：连续/误触发的空框退格（IME 提交瞬间清空、
+  /// 键盘连发）不得把 PC 端反复退格，超过这个间隔才再映射一次。
+  static const Duration emptyBackspaceCooldown = Duration(milliseconds: 150);
 
   /// 监听对象（页面负责 addListener/removeListener）。
   final TextEditingController controller;
@@ -73,6 +78,18 @@ class RtTextSync {
   // 清空但文本不变）那帧只有 controller 监听能捕获——语音文字卡同步的根因
   bool _wasComposing = false;
   String _lastVisible = '';
+  // 上一帧控制器原文：空框退格判据要求上一帧恰好是「仅头部虚拟字符」，
+  // 避免 IME 提交/清空过程的瞬时 raw 变空被误判成退格。
+  String _lastRaw = '';
+  // 「清空仅影响本地输入」留下的隐藏基线：PC 端还保留着上次已同步的全文，
+  // 后续快照发送「基线 + 当前可见文本」，让 PC mirror 只追加/编辑新文本，
+  // 不会因为手机本地清空而在下一次输入时整段回删重打电脑端内容。
+  String _base = '';
+  // 最近一次成功交给 session 的完整同步载荷（PC mirror 的本地近似），
+  // 本地清空 / 空框退格时据此维护基线。
+  String _lastSyncedPayload = '';
+  Timer? _emptyBackspaceCooldown;
+  bool _emptyBackspaceCooling = false;
   // 管线自己写回控制器（补虚拟字符 / 重置 / 程序化填文本）时不让监听重入。
   bool _settingValue = false;
   bool _disposed = false;
@@ -93,11 +110,18 @@ class RtTextSync {
     _debounce?.cancel();
     _composingTimer?.cancel();
     _e2eHintTimer?.cancel();
+    _resetEmptyBackspaceCooldown();
   }
 
   void dispose() {
     _disposed = true;
     cancelPending();
+  }
+
+  void _resetEmptyBackspaceCooldown() {
+    _emptyBackspaceCooldown?.cancel();
+    _emptyBackspaceCooldown = null;
+    _emptyBackspaceCooling = false;
   }
 
   void _setValue(TextEditingValue v) {
@@ -110,17 +134,48 @@ class RtTextSync {
   }
 
   /// 静默重置为空输入（只剩头部虚拟字符）：取消待发同步，不触发空框退格。
-  /// 用于发送收尾（flush）和「清空仅本地」。
+  /// 用于发送收尾（flush）；会同时清掉隐藏基线（PC 端已随发送清空）。
   void resetInputSilently() {
     _debounce?.cancel();
     _composingTimer?.cancel();
+    _resetEmptyBackspaceCooldown();
     final v = TextEditingValue(
       text: kRtVirtualChar,
       selection: const TextSelection.collapsed(offset: 1),
     );
     _setValue(v);
     _lastVisible = '';
+    _lastRaw = v.text;
     _wasComposing = false;
+    _base = '';
+    _lastSyncedPayload = '';
+  }
+
+  /// 「清空」按钮且偏好「仅影响本地输入」：只清手机端，不向 PC 发空快照。
+  ///
+  /// 把 PC 端当前仍保留的全文接作隐藏基线：后续普通输入照常走全文快照对齐，
+  /// 但载荷是「基线 + 新可见文本」，PC 端只会 diff 出新增部分，不会回删旧内容。
+  void clearLocalPreservingPc() {
+    final baseline = _lastSyncedPayload;
+    resetInputSilently();
+    _base = baseline;
+    _lastSyncedPayload = baseline;
+  }
+
+  /// 「清空」按钮且偏好关闭：手机与电脑一起清空（发一笔空快照让 PC 回删）。
+  void clearIncludingPc() {
+    resetInputSilently();
+    _debounce?.cancel();
+    _composingTimer?.cancel();
+    scheduleSync();
+  }
+
+  /// 当前应发给 PC 的完整载荷（隐藏基线 + 当前可见文本）。
+  String currentPayload() => _base + rtVisibleText(controller.text);
+
+  /// 页面直发重放快照成功后同步本地镜像基线。
+  void notePayloadSynced(String payload) {
+    _lastSyncedPayload = payload;
   }
 
   /// 程序化写入可见文本（历史回填等）：不触发空框退格，也不自动调度同步；
@@ -128,6 +183,7 @@ class RtTextSync {
   void setVisibleText(String visible) {
     _debounce?.cancel();
     _composingTimer?.cancel();
+    _resetEmptyBackspaceCooldown();
     final v = TextEditingValue(
       text: kRtVirtualChar + visible,
       selection: TextSelection.collapsed(
@@ -136,7 +192,35 @@ class RtTextSync {
     );
     _setValue(v);
     _lastVisible = visible;
+    _lastRaw = v.text;
     _wasComposing = false;
+    _base = '';
+  }
+
+  /// 去掉末尾一个 grapheme（空框退格命中隐藏基线时同步缩掉基线末字）。
+  static String _dropLastGrapheme(String s) {
+    final chars = s.characters;
+    if (chars.isEmpty) return s;
+    return chars.getRange(0, chars.length - 1).toString();
+  }
+
+  /// 节流后的空框退格：冷却期内只补回虚拟字符、不再向 PC 发退格热键。
+  void _emitEmptyBackspace() {
+    if (_emptyBackspaceCooling) return;
+    _emptyBackspaceCooling = true;
+    _emptyBackspaceCooldown?.cancel();
+    _emptyBackspaceCooldown = Timer(emptyBackspaceCooldown, () {
+      _emptyBackspaceCooling = false;
+      _emptyBackspaceCooldown = null;
+    });
+    // PC 端会删掉它当前内容的末字；若手机侧还保存着清空仅本地的隐藏基线，
+    // 基线也要同步回退一个 grapheme，下一次快照才与 PC 真实内容一致。
+    if (resolveSession() != null && _base.isNotEmpty) {
+      final popped = _dropLastGrapheme(_base);
+      _base = popped;
+      _lastSyncedPayload = popped;
+    }
+    onEmptyBackspace();
   }
 
   /// 控制器级监听（不用 onChanged：它只在文本变化时触发，收尾帧捕获不到）。
@@ -148,29 +232,37 @@ class RtTextSync {
   void onControllerChanged() {
     if (_disposed || _settingValue) return;
     var v = controller.value;
+    final composing = v.composing != TextRange.empty;
 
-    // 空框退格：上一次可见文本为空，这次虚拟字符也没了（控制器文本整个变空）
-    // —— 手机键盘在空框上按了退格。补回虚拟字符并让页面给 PC 发退格。
-    if (_lastVisible.isEmpty &&
-        v.text.isEmpty &&
-        v.composing == TextRange.empty) {
+    // 空框退格：上一帧控制器恰好只有头部虚拟字符、这一帧整个变空（且不在合成）
+    // —— 手机键盘在空框上按了退格。判据必须要求上一帧 raw 就是虚拟字符本身，
+    // 否则 IME 合成/提交过程中的瞬时清空会被误判成退格、向 PC 反复发退格热键。
+    if (!composing &&
+        _lastVisible.isEmpty &&
+        _lastRaw == kRtVirtualChar &&
+        v.text.isEmpty) {
       final restored = rtNormalizeInputValue(v);
       _setValue(restored);
       _lastVisible = '';
-      onEmptyBackspace();
+      _lastRaw = restored.text;
+      _emitEmptyBackspace();
       return;
     }
 
-    // 保证「头部恰好一个虚拟字符 + 可见文本」不变量（选区跟着移动）。
-    final normalized = rtNormalizeInputValue(v);
-    if (!identical(normalized, v)) {
-      _setValue(normalized);
-      v = normalized;
+    // 合成期绝不回写控制器：rtNormalizeInputValue 会重排选区/合成区偏移并触发
+    // 平台 IME 重建合成，中文输入法下按标点/空格/Enter 提交合成时会把已上屏
+    // 文字重复提交。合成期只读可见文本；合成结束那一帧再规整补回虚拟字符。
+    if (!composing) {
+      final normalized = rtNormalizeInputValue(v);
+      if (!identical(normalized, v)) {
+        _setValue(normalized);
+        v = normalized;
+      }
     }
     final raw = v.text;
     final visible = rtVisibleText(raw);
-    final composing = v.composing != TextRange.empty;
     final visibleChanged = visible != _lastVisible;
+    _lastRaw = raw;
 
     if (composing) {
       _wasComposing = true;
@@ -182,6 +274,7 @@ class RtTextSync {
         if (_disposed || vv.composing == TextRange.empty) return;
         if (_hasCjk(vv.composing.textInside(vv.text))) {
           _lastVisible = rtVisibleText(vv.text);
+          _lastRaw = vv.text;
           scheduleSync();
         }
       });
@@ -229,25 +322,28 @@ class RtTextSync {
     _debounce?.cancel();
     _debounce = Timer(kRtSyncDebounce, () {
       if (_disposed) return;
-      // 只同步可见文本：头部虚拟字符不进协议。
-      final text = rtVisibleText(controller.text);
+      // 只同步可见文本：头部虚拟字符不进协议；清空仅本地留下的隐藏基线
+      // 要前置进载荷，PC 端才会在旧内容之后追加新输入而不是整段回删重打。
+      final visible = rtVisibleText(controller.text);
+      final payload = _base + visible;
       // 发送模式 + 句尾 Enter =「发送」：PC 端注入 Enter 后目标框清空、
       // mirror 归零（rt-align commitApplied），手机端同步清空开始新一条，
       // 两侧对齐到空。空卡回车（只有换行）不发包，直接开新卡。
-      final flushAfterSend = enterMode() == 'enter' && text.endsWith('\n');
-      if (flushAfterSend && text.trim().isEmpty) {
+      final flushAfterSend = enterMode() == 'enter' && visible.endsWith('\n');
+      if (flushAfterSend && visible.trim().isEmpty) {
         resetInputSilently();
         onFlushed();
         return;
       }
       session
-          .syncText(text, enterMode: enterMode())
+          .syncText(payload, enterMode: enterMode())
           .then((sent) async {
             if (_disposed) return;
             if (sent) {
+              _lastSyncedPayload = payload;
               onSyncSent();
               if (flushAfterSend) {
-                final body = text.replaceFirst(RegExp(r'\n+$'), '').trim();
+                final body = visible.replaceFirst(RegExp(r'\n+$'), '').trim();
                 if (body.isNotEmpty) {
                   await persistHistory(body);
                 }
