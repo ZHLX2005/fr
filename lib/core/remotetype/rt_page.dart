@@ -938,12 +938,11 @@ class _RemoteTypePageState extends ConsumerState<RemoteTypePage> {
   /// 重放当前输入框全文。
   ///
   /// 场景：PC 端焦点丢了，之前的注入没落进目标框；用户把焦点点回去后用这个
-  /// 原样重打。偏好「重放前清理电脑」：
-  ///   · 关（默认）——只把当前全文作为一次新输入发出（单笔快照，PC 端按
-  ///     mirror → 全文 自行 diff）。
-  ///   · 开——先发空快照把 mirror 清零（回删电脑端相同长度内容），再重发
-  ///     全文；两步直发 session（不过 _sync 管线，避免它成功后清空输入框 /
-  ///     触发历史入库）。
+  /// 原样重打。偏好「重放前清理电脑」由管线 replayCurrent 落实（只作用于这个
+  /// 按钮点击，不参与普通输入/失败重试）：
+  ///   · 开——先发空快照把 mirror 清零（回删相同长度）再重发全文；
+  ///   · 关——直接重放完整文本；镜像非空时（等值快照会被 mn-rt 判无变化）
+  ///     兜底先清 mirror 再发全文，保证按钮一定真正重打。
   Future<void> _replayText() async {
     if (_replaying) return;
     final session = _session;
@@ -951,45 +950,19 @@ class _RemoteTypePageState extends ConsumerState<RemoteTypePage> {
       _showSnack('未连接电脑');
       return;
     }
-    // 载荷含「清空仅本地」遗留的隐藏基线：只重放可见文本会在 PC 端把基线回删。
-    final payload = _sync.currentPayload();
-    if (payload.trim().isEmpty) {
+    if (_sync.currentPayload().trim().isEmpty) {
       _showSnack('输入框为空，没有可重放的内容');
       return;
     }
-    // 取消待发防抖：否则重放直发之后，旧快照还会再发一遍造成重复/重放。
-    _sync.cancelPending();
     setState(() => _replaying = true);
     String? error;
     try {
-      if (_replayClearPc) {
-        // ① 空快照：PC 端 diff 出 backspace 计划，把 mirror（上次注入内容）
-        //    清零。焦点此刻在目标框时正好清掉残留；不在时与协议的固有前提
-        //    一致（注入永远落在当前焦点框）。
-        final cleared = await session.syncText('');
-        if (!cleared) {
-          error = '发送失败（连接已断开？）';
-        } else {
-          _sync.notePayloadSynced('');
-          final resent = await session.syncText(payload);
-          if (!resent) {
-            error = '发送失败（连接已断开？）';
-          } else {
-            _sync.notePayloadSynced(payload);
-            setState(() => _syncSent += 2);
-            _flashSynced();
-          }
-        }
+      final sentCount = await _sync.replayCurrent(clearPcFirst: _replayClearPc);
+      if (sentCount <= 0) {
+        error = '发送失败（连接已断开？）';
       } else {
-        // 偏好关：不发空快照，只把完整载荷作为新输入重放。
-        final sent = await session.syncText(payload);
-        if (!sent) {
-          error = '发送失败（连接已断开？）';
-        } else {
-          _sync.notePayloadSynced(payload);
-          setState(() => _syncSent += 1);
-          _flashSynced();
-        }
+        setState(() => _syncSent += sentCount);
+        _flashSynced();
       }
     } catch (e) {
       error = '重放异常：$e';

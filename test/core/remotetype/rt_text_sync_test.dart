@@ -251,6 +251,77 @@ void main() {
       });
     });
 
+    test('重放按钮偏好关：镜像为空时直接单笔发送完整载荷（整段注入）', () {
+      fakeAsync((async) {
+        final h = _Harness();
+        h.sync.setVisibleText('你好');
+        late int n;
+        h.sync.replayCurrent(clearPcFirst: false).then((v) => n = v);
+        async.flushMicrotasks();
+        expect(n, 1);
+        expect(h.session.sentTexts, ['你好']);
+        h.dispose();
+      });
+    });
+
+    test('重放按钮偏好开：始终先发空快照清零 mirror 再发完整载荷', () {
+      fakeAsync((async) {
+        final h = _Harness();
+        h.sync.setVisibleText('你好');
+        late int n;
+        h.sync.replayCurrent(clearPcFirst: true).then((v) => n = v);
+        async.flushMicrotasks();
+        expect(n, 2);
+        expect(h.session.sentTexts, ['', '你好']);
+        h.dispose();
+      });
+    });
+
+    test('重放按钮偏好关且 mirror 已有等值全文：不得退化成 no-op，仍真正重打', () {
+      fakeAsync((async) {
+        final h = _Harness();
+        h.sync.setVisibleText('你好');
+        // 普通输入已把全文同步到 PC：本地镜像基线等于当前载荷
+        h.sync.notePayloadSynced('你好');
+        late int n;
+        h.sync.replayCurrent(clearPcFirst: false).then((v) => n = v);
+        async.flushMicrotasks();
+        expect(n, 2, reason: '等值快照会被 mn-rt 判无变化，必须重置 mirror 后再发全文');
+        expect(h.session.sentTexts, ['', '你好']);
+        h.dispose();
+      });
+    });
+
+    test('重放按钮：载荷带清空仅本地的隐藏基线、取消待发防抖、空内容返回 -1', () {
+      fakeAsync((async) {
+        final h = _Harness();
+        h.userEdit('$kRtVirtualChar旧');
+        async.elapse(const Duration(milliseconds: 300));
+        expect(h.session.sentTexts, ['旧']);
+        h.sync.clearLocalPreservingPc();
+        // 新输入还在防抖窗口内，重放应取消它并以「旧 + 新」为完整载荷
+        h.userEdit('$kRtVirtualChar新');
+        late int n;
+        h.sync.replayCurrent(clearPcFirst: true).then((v) => n = v);
+        async.flushMicrotasks();
+        expect(n, 2);
+        expect(h.session.sentTexts, ['旧', '', '旧新']);
+        async.elapse(const Duration(milliseconds: 500));
+        expect(h.session.sentTexts, ['旧', '', '旧新'], reason: '待发防抖已取消，不再补发');
+
+        // 空输入框没有可重放内容
+        h.sync.clearIncludingPc();
+        async.elapse(const Duration(milliseconds: 300));
+        h.session.sentTexts.clear();
+        late int empty;
+        h.sync.replayCurrent(clearPcFirst: false).then((v) => empty = v);
+        async.flushMicrotasks();
+        expect(empty, -1);
+        expect(h.session.sentTexts, isEmpty);
+        h.dispose();
+      });
+    });
+
     test('粘贴 / 语音整段替换（无虚拟字符的非空文本）→ 规整补回，不误判退格', () {
       fakeAsync((async) {
         final h = _Harness();

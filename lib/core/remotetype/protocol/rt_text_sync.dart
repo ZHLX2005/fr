@@ -178,6 +178,39 @@ class RtTextSync {
     _lastSyncedPayload = payload;
   }
 
+  /// 重放按钮：真正把当前完整文本重新打一遍（不经过防抖 / 历史 / 清空收尾）。
+  ///
+  /// 返回实际发出的快照条数；0 = 会话不可用或发送失败；-1 = 没有可重放内容。
+  ///
+  /// [clearPcFirst] 对应偏好「重放前清理电脑相同长度」：
+  ///   · true  —— 先发空快照把 PC 端 mirror 清零（回删相同长度），再发完整载荷；
+  ///   · false —— 直接发完整载荷。mn-rt 是全文快照 + mirror diff：mirror 已有
+  ///     内容时直接发等值全文会被判「无变化」静默 no-op（按钮看起来没反应），
+  ///     所以仅当本地镜像为空（PC mirror 预期为空，单笔快照就是整段注入）才
+  ///     走单笔直发；镜像非空时仍先清 mirror 再发全文，保证按钮真正重放。
+  Future<int> replayCurrent({required bool clearPcFirst}) async {
+    final session = resolveSession();
+    if (session == null) return 0;
+    final payload = currentPayload();
+    if (payload.trim().isEmpty) return -1;
+    _debounce?.cancel();
+    _composingTimer?.cancel();
+    _resetEmptyBackspaceCooldown();
+    if (!clearPcFirst && _lastSyncedPayload.isEmpty) {
+      final sent = await session.syncText(payload);
+      if (!sent) return 0;
+      _lastSyncedPayload = payload;
+      return 1;
+    }
+    final cleared = await session.syncText('');
+    if (!cleared) return 0;
+    _lastSyncedPayload = '';
+    final resent = await session.syncText(payload);
+    if (!resent) return 0;
+    _lastSyncedPayload = payload;
+    return 2;
+  }
+
   /// 程序化写入可见文本（历史回填等）：不触发空框退格，也不自动调度同步；
   /// 需要同步时调用方自行 [scheduleSync]。
   void setVisibleText(String visible) {
