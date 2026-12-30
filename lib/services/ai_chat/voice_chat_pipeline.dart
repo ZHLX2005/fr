@@ -134,13 +134,19 @@ class VoiceChatPipeline {
     return completer.future;
   }
 
+  /// 朗读代次：每次 speak / stop 自增。旧的 speak 被新的顶掉后不再发
+  /// `speaking: false`（否则会把新一段朗读的选中态清掉）。
+  int _speakSeq = 0;
+
   /// 朗读一段已有文本（回复下方工具栏「朗读」）：按句切分后走同一条
   /// 流式合成 / 播放队列，事件与对话播报同源（speaking / tts_error）。
   Future<void> speak(String text, TtsConfig config) async {
     final content = text.trim();
     if (content.isEmpty || !config.canSynthesize) return;
     final player = _resolvePlayer();
+    final token = ++_speakSeq;
     await player.stop();
+    if (token != _speakSeq) return; // 等 stop 期间又来了新的 speak / stop
     final splitter = SentenceSplitter();
     final sentences = <String>[
       ...splitter.add(content),
@@ -152,12 +158,15 @@ class VoiceChatPipeline {
       player.enqueue(s, config);
     }
     await player.flush();
-    onEvent({'type': 'speaking', 'speaking': false});
+    if (token == _speakSeq) {
+      onEvent({'type': 'speaking', 'speaking': false});
+    }
   }
 
   /// 停止当前对话与语音播报（下一次 [run] 可复用同一实例）。
   Future<void> stop() async {
     _cancelled = true;
+    _speakSeq++;
     final sub = _sub;
     _sub = null;
     await sub?.cancel();
