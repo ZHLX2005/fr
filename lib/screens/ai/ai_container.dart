@@ -93,7 +93,7 @@ const String kAssistantSettingsId = 'settings';
 /// 正文页里「小助手」的条目 id：侧栏底栏通知钮直达。
 const String kAssistantSystemId = 'system';
 
-/// 正文页里「用户登录」的条目 id：侧栏最左下角用户入口直达。
+/// 正文页里「用户登录」的条目 id：侧栏底栏快速图标钮直达。
 const String kAssistantLoginId = 'user_login';
 
 /// 功能列表单一数据源。加第 N 个功能 = 在此追加一项。
@@ -170,7 +170,7 @@ final List<AssistantEntry> kAssistantEntries = [
     ),
     menu: const [AssistantMenuAction('clear-system', '清空全部')],
   ),
-  // 用户登录：只进正文主卡，不在侧栏列表里重复出现（由底栏左下角用户入口进入）。
+  // 用户登录：只进正文主卡，不在侧栏列表里重复出现（由底栏快速图标钮进入）。
   AssistantEntry(
     id: kAssistantLoginId,
     icon: Icons.person_outline,

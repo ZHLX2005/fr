@@ -11,6 +11,7 @@ import 'package:xiaodouzi_fr/api/goframe/ai/voice_chat_endpoint.dart';
 import 'package:xiaodouzi_fr/api/token/token_manager.dart';
 import 'package:xiaodouzi_fr/api/token/token_storage.dart';
 import 'package:xiaodouzi_fr/core/ai_chat/realtime_call/realtime_call_provider.dart';
+import 'package:xiaodouzi_fr/screens/ai/ai_assistant_sidebar.dart';
 import 'package:xiaodouzi_fr/screens/ai/ai_container.dart';
 import 'package:xiaodouzi_fr/services/ai_chat/agent_chat_provider.dart';
 import 'package:xiaodouzi_fr/services/ai_chat/ai_chat_models.dart';
@@ -126,7 +127,7 @@ void main() {
     await settle(tester);
   }
 
-  testWidgets('AI 外壳：左上角新建会话 / 回复工具栏 / 侧栏会话列表 / 左下角登录入口', (tester) async {
+  testWidgets('AI 外壳：左上角新建会话 / 回复工具栏 / 侧栏会话列表 / 底栏登录快速钮', (tester) async {
     SharedPreferences.setMockInitialValues({
       'agent_chat_messages': AIChatMessage.encodeList([
         AIChatMessage.user('你好'),
@@ -145,10 +146,11 @@ void main() {
     // 点位 2：侧栏「最近对话」展示服务端会话；点击快速进入
     await tester.tap(find.byTooltip('展开菜单'));
     await settle(tester);
-    expect(find.text('最近对话'), findsOneWidget);
+    expect(find.text('最近'), findsOneWidget);
     expect(find.text('历史会话一'), findsOneWidget);
-    // 最左下角用户登录入口
+    // 底栏左下角只有用户登录的图标快速钮，不展示「登录 / 账号」文案
     expect(find.byTooltip('用户登录'), findsOneWidget);
+    expect(find.text('登录 / 账号'), findsNothing);
 
     await tester.tap(find.text('历史会话一'));
     await settle(tester);
@@ -163,12 +165,73 @@ void main() {
     expect(provider.messages, isEmpty);
     expect(provider.sessionId, '');
 
-    // 打开侧栏 → 点「用户登录」→ 正文切到用户登录页
+    // 打开侧栏 → 点「用户登录」快速钮 → 正文切到用户登录的 Lab 页（三 Tab）
     await tester.tap(find.byTooltip('展开菜单'));
     await settle(tester);
     await tester.tap(find.byTooltip('用户登录'));
     await settle(tester);
     expect(find.text('统一登录'), findsWidgets);
+    expect(find.text('扫码批准'), findsWidgets);
+    expect(find.text('本机自测'), findsWidgets);
+
+    await tester.pump(const Duration(seconds: 9));
+  });
+
+  testWidgets('豆包侧栏 1:1 排版：缩进 / 行高 / 字号对齐 AiSidebarMetrics', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final endpoint = _FakeVoiceChatEndpoint();
+    final provider = AgentChatProvider(endpoint: endpoint);
+    await pumpShell(tester, provider);
+    await settle(tester);
+
+    await tester.tap(find.byTooltip('展开菜单'));
+    await settle(tester);
+
+    double leftOf(Finder f) => tester.getTopLeft(f).dx;
+    double centerY(Finder f) => tester.getCenter(f).dy;
+
+    // 分区标签「最近」：左缘 24dp、字号 14dp。
+    final recent = find.text('最近');
+    expect(recent, findsOneWidget);
+    expect(leftOf(recent), moreOrLessEquals(AiSidebarMetrics.contentInset, epsilon: 0.5));
+    expect(tester.widget<Text>(recent).style?.fontSize, AiSidebarMetrics.sectionLabelFontSize);
+
+    // 功能行：图标左缘 24dp、文字左缘 60dp、行节距 40dp、字号 17dp。
+    final agentLabel = find.text('语音助手').first;
+    final formatLabel = find.text('Format').first;
+    final agentIcon = find.byIcon(Icons.mic_none_rounded).first;
+    expect(leftOf(agentIcon), moreOrLessEquals(AiSidebarMetrics.contentInset, epsilon: 0.5));
+    expect(
+      leftOf(agentLabel),
+      moreOrLessEquals(
+        AiSidebarMetrics.contentInset +
+            AiSidebarMetrics.iconBoxSize +
+            AiSidebarMetrics.iconTextGap,
+        epsilon: 0.5,
+      ),
+    );
+    expect(
+      centerY(formatLabel) - centerY(agentLabel),
+      moreOrLessEquals(AiSidebarMetrics.rowHeight, epsilon: 0.5),
+    );
+    expect(tester.widget<Text>(agentLabel).style?.fontSize, AiSidebarMetrics.itemFontSize);
+    expect(
+      tester.widget<Text>(agentLabel).style?.height,
+      AiSidebarMetrics.itemLineHeight,
+    );
+
+    // 会话行：无前置图标，文字直接落在 24dp 左缘、字号 17dp。
+    final session = find.text('历史会话一');
+    expect(session, findsOneWidget);
+    expect(leftOf(session), moreOrLessEquals(AiSidebarMetrics.contentInset, epsilon: 0.5));
+    expect(tester.widget<Text>(session).style?.fontSize, AiSidebarMetrics.itemFontSize);
+
+    // 底栏：用户登录只是图标快速钮，不渲染账号文案。
+    expect(find.byTooltip('用户登录'), findsOneWidget);
+    expect(find.text('登录 / 账号'), findsNothing);
+    final loginBtnSize = tester.getSize(find.byTooltip('用户登录'));
+    expect(loginBtnSize.width, moreOrLessEquals(AiSidebarMetrics.iconButtonSize, epsilon: 0.5));
+    expect(loginBtnSize.height, moreOrLessEquals(AiSidebarMetrics.iconButtonSize, epsilon: 0.5));
 
     await tester.pump(const Duration(seconds: 9));
   });
