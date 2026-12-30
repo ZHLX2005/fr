@@ -52,6 +52,8 @@ class RtInputView extends StatelessWidget {
     required this.onEdit,
     required this.onHistory,
     required this.onBarDisplay,
+    this.onFloating,
+    this.floatingActive = false,
   });
 
   final TextEditingController controller;
@@ -80,6 +82,12 @@ class RtInputView extends StatelessWidget {
   final VoidCallback onHistory;
   final VoidCallback onBarDisplay;
 
+  /// 系统悬浮窗开关（可选：未提供时工具行不出现「悬浮窗」按钮）。
+  final VoidCallback? onFloating;
+
+  /// 悬浮窗当前是否显示（按钮高亮态）。
+  final bool floatingActive;
+
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
@@ -105,6 +113,14 @@ class RtInputView extends StatelessWidget {
             Row(
               children: [
                 const Spacer(),
+                if (onFloating != null) ...[
+                  _FlatMiniBtn(
+                    label: floatingActive ? '悬浮窗·开' : '悬浮窗',
+                    active: floatingActive,
+                    onTap: onFloating!,
+                  ),
+                  const SizedBox(width: 6),
+                ],
                 Builder(
                   builder: (anchorContext) => _FlatMiniBtn(
                     label: '快捷键',
@@ -288,18 +304,23 @@ class RtInputView extends StatelessWidget {
 
 /// 工具行按钮：快捷键 / 历史 / 清空 / 重放 同一颗浮卡样式，与原型 .btn 一致。
 class _FlatMiniBtn extends StatelessWidget {
-  const _FlatMiniBtn({required this.label, required this.onTap});
+  const _FlatMiniBtn({
+    required this.label,
+    required this.onTap,
+    this.active = false,
+  });
 
   final String label;
   final VoidCallback onTap;
+  final bool active;
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
     final cs = c.scheme;
     return Material(
-      color: c.surface,
-      elevation: 1,
+      color: active ? cs.primary : c.surface,
+      elevation: active ? 2 : 1,
       shadowColor: cs.shadow.withValues(alpha: 0.06),
       surfaceTintColor: Colors.transparent,
       borderRadius: BorderRadius.circular(12),
@@ -313,7 +334,7 @@ class _FlatMiniBtn extends StatelessWidget {
             style: TextStyle(
               fontSize: 13,
               fontWeight: FontWeight.w700,
-              color: c.textMuted,
+              color: active ? cs.onPrimary : c.textMuted,
             ),
           ),
         ),

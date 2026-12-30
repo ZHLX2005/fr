@@ -59,7 +59,6 @@ import '../../core/ui/global/nav/main.dart'
         kCompactNavControlSize;
 import '../../lab/demo_session_host.dart';
 import 'data/rt_constants.dart';
-import 'data/rt_input_text.dart';
 import 'ui/rt_connecting_overlay.dart';
 import 'canvas/template/rt_canvas_presets.dart';
 import 'canvas/rt_canvas_view.dart';
@@ -69,7 +68,9 @@ import 'ui/rt_layout_capsule.dart';
 import 'ui/rt_layout_picker.dart';
 import 'ui/rt_pairing_view.dart';
 import 'data/rt_prefs.dart';
+import 'floating/rt_floating_controller.dart';
 import 'protocol/rt_session.dart';
+import 'rt_input_store.dart';
 import 'ui/rt_shortcut_bar.dart';
 import 'protocol/rt_text_sync.dart';
 
@@ -101,41 +102,21 @@ class _RemoteTypePageState extends ConsumerState<RemoteTypePage> {
   Timer? _pollTimer;
 
   // 输入页状态
-  // 输入框头部常驻虚拟字符（见 data/rt_input_text.dart）：可见内容为空时
-  // 手机键盘退格也能删掉它 → 映射成 PC 端一次 backspace。
-  final _textController = TextEditingController.fromValue(
-    TextEditingValue(
-      text: kRtVirtualChar,
-      selection: TextSelection.collapsed(offset: kRtVirtualChar.length),
-    ),
-  );
-  bool _e2eOk = false;
+  // 共享输入控制器 + 文本同步管线由 RtInputStore 常驻持有（页面与系统悬浮窗
+  // 共用同一份文本，实现双向绑定；退出悬浮窗 / 离开页面后同步管线仍跟着会话
+  // 活着）。页面只读它的状态，不再自己 new 一套。
+  final RtInputStore _input = RtInputStore.instance;
+  TextEditingController get _textController => _input.controller;
+  RtTextSync get _sync => _input.sync;
+  StreamSubscription<String>? _noticeSub;
   bool _connected = false;
   StreamSubscription<RtEvent>? _eventSub;
-  // 联调可观测性：本次会话已发出的同步包数（对照 PC 端 envelopesOk，
-  // 立刻区分「手机没发」还是「电脑没收」）
-  int _syncSent = 0;
-  // 输入框内「已同步」轻闪（对齐原型 composer sync flash）
-  bool _syncFlash = false;
-  Timer? _syncFlashTimer;
-  // 回车注入方式：'enter'=发送（电脑端敲普通 Enter）/ 'shift_enter'=换行
-  // （电脑端敲 Shift+Enter，微信等「Enter=发送」的框里只换行不发送）。
-  // 归 RT 设置管并持久化（RtPrefs）——写字页是固定形态，不再带这颗开关。
-  String _enterMode = 'enter';
-
-  // 快捷键条（可编排）+ 历史输入 + 托盘显示配置
+  // 快捷键条（可编排）+ 托盘显示配置
   List<RtShortcutItem> _shortcuts = kDefaultRtShortcuts();
-  List<String> _history = const [];
   String? _firingShortcutId;
   RtBarDisplay _barDisplay = RtBarDisplay.defaults;
   // 重放进行中（连点保护）
   bool _replaying = false;
-
-  // 输入偏好（RT 设置页可改，默认值见 RtPrefs）
-  //   · 清空仅影响本地输入（默认 true）：清空不向 PC 发空快照；
-  //   · 重放前清理电脑（默认 false）：重放不先清空，只把全文作为新输入重放。
-  bool _clearLocalOnly = true;
-  bool _replayClearPc = false;
 
   // 横屏画布模式（触摸板/输入框/键盘/按钮同一画布编排，详见 rt_canvas_view.dart）：
   // 不再用页面级布尔态切两套写死的页面——当前渲染什么由**激活布局的 kind**
@@ -182,39 +163,16 @@ class _RemoteTypePageState extends ConsumerState<RemoteTypePage> {
         : kRtCanvasOrientPortrait;
   }
 
-  // 文本同步管线（逻辑在 rt_text_sync.dart）
-  late final RtTextSync _sync = RtTextSync(
-    controller: _textController,
-    resolveSession: () => _session,
-    isE2eOk: () => _e2eOk,
-    enterMode: () => _enterMode,
-    onSyncSent: () {
-      setState(() => _syncSent += 1);
-      _flashSynced();
-    },
-    persistHistory: (body) async {
-      final next = await RtPrefs.pushHistory(body);
-      if (mounted) setState(() => _history = next);
-    },
-    onFlushed: () {
-      // 输入框已由同步管线静默重置（只剩头部虚拟字符）；这里只刷新页面字数。
-      if (mounted) setState(() {});
-    },
-    onEmptyBackspace: () {
-      unawaited(_sendBackspaceToPc());
-    },
-    onNotify: _showSnack,
-  );
+  bool get _replayClearPc => _input.replayClearPc;
+  List<String> get _history => _input.history;
+  bool get _syncFlash => _input.syncFlash;
 
-  /// 空框退格：手机输入框可见内容为空时按下退格 → 映射成 PC 端一次 backspace。
-  ///
-  /// 走 hotkey 事件通道（PC 端不进全文快照 mirror）：此时可见文本为空、
-  /// 正常快照 diff 已无字符可回删，这一次退格只能作为独立按键送给 PC。
-  Future<void> _sendBackspaceToPc() async {
-    final session = _session;
-    if (session == null || !_connected) return;
-    final sent = await session.syncHotkey(const ['backspace']);
-    if (sent && mounted) setState(() => _syncSent += 1);
+  void _onInputChanged() {
+    if (mounted) setState(() {});
+  }
+
+  void _onFloatingChanged() {
+    if (mounted) setState(() {});
   }
 
   void _showSnack(String message) {
@@ -226,7 +184,12 @@ class _RemoteTypePageState extends ConsumerState<RemoteTypePage> {
   @override
   void initState() {
     super.initState();
-    _textController.addListener(_sync.onControllerChanged);
+    _input.addListener(_onInputChanged);
+    _noticeSub = _input.notices.listen(_showSnack);
+    final floating = RtFloatingController.instance;
+    floating.init();
+    floating.pageAttached();
+    floating.addListener(_onFloatingChanged);
     _bootstrap();
     unawaited(_loadPrefs());
     // 托管重进：host 里有活会话就原地接管（pop 重进不断连）
@@ -254,7 +217,11 @@ class _RemoteTypePageState extends ConsumerState<RemoteTypePage> {
     _selectedClient = hosted.targetClientId;
     _eventSub = hosted.events.listen(_onEvent);
     _connected = hosted.isConnected;
-    _e2eOk = hosted.e2eConfirmed;
+    // 重进页面 = 重新认领托管会话：attach 清掉 detachedAt（避免 15 分钟空闲
+    // 回收把活会话收走），同时绑定悬浮窗控制器的会话事件订阅。
+    final floating = RtFloatingController.instance;
+    floating.attachSession(hosted);
+    floating.setTargetLabel(_connectingLabel());
     // 接管的是**别人可能已经动过**的会话：托管会话期间另一个页面实例退出
     // 画布会 release 掉 pad1（同一台 PC 只有一份虚拟手柄）。重置初始化链，
     // 让接管后的第一条 vpad 指令重新 release_all + init。
@@ -264,13 +231,10 @@ class _RemoteTypePageState extends ConsumerState<RemoteTypePage> {
 
   Future<void> _loadPrefs() async {
     final shortcuts = await RtPrefs.loadShortcuts();
-    final history = await RtPrefs.loadHistory();
     final barDisplay = await RtPrefs.loadBarDisplay();
     final padSensitivity = await RtPrefs.loadTouchpadSensitivity();
-    // 回车注入方式（发送 / 换行）：归 RT 设置管，写字页不再带这颗开关。
-    final enterMode = await RtPrefs.loadEnterMode();
-    final clearLocalOnly = await RtPrefs.loadClearLocalOnly();
-    final replayClearPc = await RtPrefs.loadReplayClearPc();
+    // 回车方式 / 清空与重放偏好 / 历史都归共享输入控制器持有（页面与悬浮窗共用）。
+    await _input.loadPrefs();
     var layouts = await RtPrefs.loadCanvasLayouts();
     // 持久化空（首跑或新装）：不写盘，只在内存里铺内置——首次编辑/切换
     // / 复制再落盘，避免每启动都触发一次 SharedPreferences 写入。
@@ -303,12 +267,8 @@ class _RemoteTypePageState extends ConsumerState<RemoteTypePage> {
     if (!mounted) return;
     setState(() {
       _shortcuts = shortcuts;
-      _history = history;
       _barDisplay = barDisplay;
       _padSensitivity = padSensitivity;
-      _enterMode = enterMode;
-      _clearLocalOnly = clearLocalOnly;
-      _replayClearPc = replayClearPc;
       _layouts = layouts;
     });
   }
@@ -374,6 +334,9 @@ class _RemoteTypePageState extends ConsumerState<RemoteTypePage> {
       // 服务器暂不可达：保留旧列表，空态文案由列表为空时展示
     } finally {
       _clientsLoading = false;
+      if (mounted && _session != null) {
+        RtFloatingController.instance.setTargetLabel(_connectingLabel());
+      }
     }
   }
 
@@ -382,19 +345,20 @@ class _RemoteTypePageState extends ConsumerState<RemoteTypePage> {
     // 画布在手柄使用中退出：尽力释放虚拟手柄（会话仍托管，WS 活着就能送达）。
     if (_vpadReady != null) unawaited(_releaseVpad());
     _pollTimer?.cancel();
-    _syncFlashTimer?.cancel();
     _eventSub?.cancel();
-    _textController.removeListener(_sync.onControllerChanged);
-    _sync.dispose();
-    _textController.dispose();
+    unawaited(_noticeSub?.cancel());
+    _noticeSub = null;
+    _input.removeListener(_onInputChanged);
     _keyController.dispose();
     // 底栏与方向锁都归还默认态：本页不在场了，别把主壳锁在自己的偏好里。
     // portraitOnly 与 AndroidManifest 的全局锁一致，无条件恢复是安全的。
     ref.read(bottomBarVisibilityProvider.notifier).setHidden(null);
     unawaited(LineOrientation.portraitOnly());
-    // 托管契约：页面退出只 detach，不销毁——会话留给 host，重进原地接管
-    // （pop 重进不断连）。host 主动销毁的入口是 _connect 切目标电脑分支。
-    demoSessionHost.detach(kRemoteTypeDemoSlug);
+    // 托管契约：页面退出不销毁会话——悬浮窗服务在跑时保持 host attached（WS
+    // 继续活着，退出悬浮窗也不断开）；否则按老规矩 detach 交给 host 空闲回收。
+    final floating = RtFloatingController.instance;
+    floating.removeListener(_onFloatingChanged);
+    floating.pageDetached();
     super.dispose();
   }
 
@@ -536,6 +500,18 @@ class _RemoteTypePageState extends ConsumerState<RemoteTypePage> {
         ),
         actions: [
           BaseIconButton(
+            icon: RtFloatingController.instance.overlayVisible
+                ? Icons.picture_in_picture_alt_rounded
+                : Icons.picture_in_picture_alt_outlined,
+            tooltip: RtFloatingController.instance.overlayVisible
+                ? '关闭悬浮窗（保持连接）'
+                : '开启悬浮窗输入',
+            onTap: () => unawaited(_toggleFloating()),
+            variant: BaseIconButtonVariant.glass,
+            size: kCompactNavControlSize,
+            iconSize: kCompactNavControlIconSize,
+          ),
+          BaseIconButton(
             icon: Icons.refresh_rounded,
             tooltip: '重连',
             onTap: _connecting ? () {} : _reconnect,
@@ -546,6 +522,46 @@ class _RemoteTypePageState extends ConsumerState<RemoteTypePage> {
         ],
       ),
     );
+  }
+
+  /// 悬浮窗开关：开 → 申请权限 + 起原生悬浮窗；开过 → 只隐藏窗口（连接保持）。
+  Future<void> _toggleFloating() async {
+    final floating = RtFloatingController.instance;
+    if (floating.overlayVisible) {
+      await floating.hideOverlay();
+      return;
+    }
+    if (_session == null) {
+      AppNotification.show(context, '请先连接电脑', type: AppNotificationType.error);
+      return;
+    }
+    final result = await floating.showOverlay();
+    if (!mounted) return;
+    switch (result) {
+      case RtFloatingShowResult.shown:
+        AppNotification.show(context, '悬浮窗已开启：点圆环展开输入条');
+      case RtFloatingShowResult.permissionRequested:
+        AppNotification.show(
+          context,
+          '请在系统设置中允许「显示在其他应用上层」，返回后自动开启悬浮窗',
+          type: AppNotificationType.warning,
+          duration: const Duration(milliseconds: 3600),
+        );
+      case RtFloatingShowResult.unsupported:
+        AppNotification.show(
+          context,
+          '当前平台不支持系统悬浮窗（仅 Android）',
+          type: AppNotificationType.warning,
+        );
+      case RtFloatingShowResult.noSession:
+        AppNotification.show(context, '请先连接电脑', type: AppNotificationType.error);
+      case RtFloatingShowResult.failed:
+        AppNotification.show(
+          context,
+          '开启悬浮窗失败，请检查悬浮窗权限',
+          type: AppNotificationType.error,
+        );
+    }
   }
 
   /// 打开布局切换抽屉（竖屏页头 / 横屏左上角共用）：方格网格两组，右上角
@@ -598,15 +614,10 @@ class _RemoteTypePageState extends ConsumerState<RemoteTypePage> {
         persistedFactoryRev: await RtPrefs.loadCanvasBuiltinFactoryRev(),
       );
     }
-    final enterMode = await RtPrefs.loadEnterMode();
-    final clearLocalOnly = await RtPrefs.loadClearLocalOnly();
-    final replayClearPc = await RtPrefs.loadReplayClearPc();
+    await _input.loadPrefs();
     if (!mounted) return;
     setState(() {
       _layouts = layouts;
-      _enterMode = enterMode;
-      _clearLocalOnly = clearLocalOnly;
-      _replayClearPc = replayClearPc;
     });
   }
 
@@ -744,12 +755,11 @@ class _RemoteTypePageState extends ConsumerState<RemoteTypePage> {
     // 挂到 host 托管：页面退出（detach）后会话继续存活，重进原地接管；
     // 回前台由 host 广播 → session.reconnect() 自动重连。钩子闭包只碰
     // session，页面不在场（detached）也能安全触发。
-    demoSessionHost.attach(
-      kRemoteTypeDemoSlug,
-      () => session,
-      onDispose: () => session.dispose(),
-      onAppForeground: () => session.reconnect(),
-    );
+    // 挂载改走悬浮窗控制器：它会同时接管 onDispose 钩子（会话销毁时清掉
+    // 悬浮窗绑定），并开始监听会话事件刷新悬浮窗连接状态。
+    final floating = RtFloatingController.instance;
+    floating.attachSession(session);
+    floating.setTargetLabel(_connectingLabel());
     // 连接期间页面已退出：会话已托管不算孤儿，UI 下次进页接管
     if (!mounted) return;
     _eventSub = session.events.listen(_onEvent);
@@ -758,7 +768,6 @@ class _RemoteTypePageState extends ConsumerState<RemoteTypePage> {
       _session = session;
       _connecting = false;
       _connected = true;
-      _e2eOk = false;
     });
     // 新会话 = 新 sid，PC 端那边的手柄句柄可能已被释放（上一段会话退出画布
     // 时 release 过，或 PC 端 agent 重启后句柄表已空）。重置初始化链：下一
@@ -775,14 +784,11 @@ class _RemoteTypePageState extends ConsumerState<RemoteTypePage> {
     if (_selectedClient == null || _connecting) return;
     _sync.cancelPending();
     _sync.resetHint();
-    _syncFlashTimer?.cancel();
 
     final oldSub = _eventSub;
     _eventSub = null;
     setState(() {
       _connected = false;
-      _e2eOk = false;
-      _syncFlash = false;
     });
     // 旧会话的销毁归 host.drop（托管契约：销毁只有这一个入口）；
     // `_session` 暂不置空，避免 body 闪回配对页。
@@ -796,20 +802,11 @@ class _RemoteTypePageState extends ConsumerState<RemoteTypePage> {
     await _connect(keepTypingUi: true);
   }
 
-  void _flashSynced() {
-    _syncFlashTimer?.cancel();
-    setState(() => _syncFlash = true);
-    _syncFlashTimer = Timer(const Duration(milliseconds: 850), () {
-      if (mounted) setState(() => _syncFlash = false);
-    });
-  }
-
   void _onEvent(RtEvent e) {
     if (!mounted) return;
     switch (e.kind) {
       case RtEventKind.e2eConfirmed:
         _sync.cancelE2eHint();
-        setState(() => _e2eOk = true);
       case RtEventKind.connected:
         setState(() => _connected = true);
         // 断线期间 PC agent 可能重启（vpad 句柄失效）：重置初始化链，
@@ -878,9 +875,7 @@ class _RemoteTypePageState extends ConsumerState<RemoteTypePage> {
         }
         final chordKeys = item.chords[i].keys;
         final sent = await session.syncHotkey(chordKeys);
-        if (sent) {
-          if (mounted) setState(() => _syncSent += 1);
-        } else {
+        if (!sent) {
           error = '发送失败（连接已断开？）';
           break;
         }
@@ -927,11 +922,7 @@ class _RemoteTypePageState extends ConsumerState<RemoteTypePage> {
   ///     隐藏基线，之后新输入按「基线 + 新文本」走正常对齐，不会整段回删重打。
   ///   · 关——清空后发一笔空快照，PC 端回删当前已对齐内容。
   void _clearInput() {
-    if (_clearLocalOnly) {
-      _sync.clearLocalPreservingPc();
-    } else {
-      _sync.clearIncludingPc();
-    }
+    _input.clear();
     if (mounted) setState(() {});
   }
 
@@ -961,8 +952,7 @@ class _RemoteTypePageState extends ConsumerState<RemoteTypePage> {
       if (sentCount <= 0) {
         error = '发送失败（连接已断开？）';
       } else {
-        setState(() => _syncSent += sentCount);
-        _flashSynced();
+        _input.noteSynced(sentCount);
       }
     } catch (e) {
       error = '重放异常：$e';
@@ -977,8 +967,7 @@ class _RemoteTypePageState extends ConsumerState<RemoteTypePage> {
       context: context,
       history: _history,
       onClear: () async {
-        await RtPrefs.clearHistory();
-        if (mounted) setState(() => _history = const []);
+        await _input.clearHistory();
       },
     );
     if (picked == null || !mounted) return;
@@ -1079,9 +1068,7 @@ class _RemoteTypePageState extends ConsumerState<RemoteTypePage> {
     }
     final sent = await session.syncHotkey(keys);
     if (!mounted) return;
-    if (sent) {
-      setState(() => _syncSent += 1);
-    } else {
+    if (!sent) {
       _showSnack('发送失败（连接已断开？）');
     }
   }
@@ -1097,13 +1084,7 @@ class _RemoteTypePageState extends ConsumerState<RemoteTypePage> {
   }) async {
     final session = _session;
     if (session == null || !_connected) return;
-    final sent = await session.syncHotkey(
-      keys,
-      kind: pressed ? 'press' : 'release',
-    );
-    if (sent && mounted) {
-      setState(() => _syncSent += 1);
-    }
+    await session.syncHotkey(keys, kind: pressed ? 'press' : 'release');
   }
 
   // ================= UI 装配 =================
@@ -1154,6 +1135,8 @@ class _RemoteTypePageState extends ConsumerState<RemoteTypePage> {
           onEdit: _editShortcuts,
           onHistory: _openHistory,
           onBarDisplay: _openBarDisplay,
+          onFloating: () => unawaited(_toggleFloating()),
+          floatingActive: RtFloatingController.instance.overlayVisible,
         ),
         editMode: _canvasEdit,
         onLayoutChanged: _setActiveLayout,
@@ -1221,6 +1204,9 @@ class _RemoteTypePageState extends ConsumerState<RemoteTypePage> {
                       onEdit: _editShortcuts,
                       onHistory: _openHistory,
                       onBarDisplay: _openBarDisplay,
+                      onFloating: () => unawaited(_toggleFloating()),
+                      floatingActive:
+                          RtFloatingController.instance.overlayVisible,
                     ),
                   ),
           ),

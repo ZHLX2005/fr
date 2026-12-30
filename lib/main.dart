@@ -27,6 +27,7 @@ import 'services/message_strategy/di/di.dart';
 import 'core/note/note_root_scope.dart';
 import 'native/home_widget/timetable_widget_syncer.dart';
 import 'services/apk_download_service.dart';
+import 'core/remotetype/floating/rt_floating_controller.dart';
 import 'app_lifecycle/app_foreground.dart';
 import 'app_lifecycle/globals_error_guard.dart';
 import 'app_lifecycle/fr_method_channel_translator.dart';
@@ -113,6 +114,10 @@ void main() async {
   // 游戏封面 KV 预热（设置缩略 / 导航可立刻读到，不依赖先进游戏中心）
   scheduleGameCenterCoverWarmUp();
   registerAllFrRoutes();
+  // 远程输入悬浮窗通道监听 + 共享输入控制器：注册要在 runApp 之前——
+  // 原生悬浮窗（通知栏断开 / 输入事件）可能在页面还没打开时就回调 Dart；
+  // 悬浮窗关闭后 WS 会话也由这套常驻单例继续持有，不随页面销毁。
+  RtFloatingController.instance.init();
   // 预热 Lab SVG 图标：48 个 svg 一次性 rootBundle.loadString，
   // 让用户首次打开 Lab / Demo 详情时不卡在 IO 上。看板图标闪烁问题。
   unawaited(LabDemoIcon.prewarm(allDemoIconAssets));
