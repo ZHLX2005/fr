@@ -134,6 +134,22 @@ void main() {
     store.dispose();
   });
 
+  test('悬浮窗多行内容：换行原样保留并整段同步（原生横条三行高度 / 内部滚动依靠）', () async {
+    final session = FakeRtSession();
+    final store = RtInputStore(resolveSession: () => session);
+    store.enterMode = 'shift_enter';
+
+    const multiline = '第一行\n第二行\n第三行\n第四行';
+    store.applyOverlayText(multiline);
+    await Future<void>.delayed(const Duration(milliseconds: 320));
+
+    expect(store.controller.text, '${kRtVirtualChar}$multiline');
+    expect(session.sentTexts, [multiline]);
+    expect(session.sentEnterModes, ['shift_enter']);
+
+    store.dispose();
+  });
+
   test('悬浮窗清空：默认仅本地；偏好关闭时发空快照回删 PC 内容', () async {
     final session = FakeRtSession();
     final store = RtInputStore(resolveSession: () => session);

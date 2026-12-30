@@ -90,6 +90,15 @@ object RtGeometry {
     const val BAR_SIDE_MARGIN_DP = 12
     const val TOP_GAP_DP = 6
 
+    /**
+     * 横条输入框最多显示的行数：文字到 2~3 行时横条随内容长高（单行仍是
+     * 56dp 胶囊），超过 3 行后高度封顶、在输入框内部上下滚动。
+     */
+    const val BAR_MAX_LINES = 3
+
+    /** 输入框上下留白（dp）：多行时避免文字贴边，也让 2 行开始就能撑高。 */
+    const val BAR_INPUT_VERTICAL_PADDING_DP = 8
+
     /** 圆环窗口外沿距屏幕边（视觉圆实际离边 = 该值 + BALL_PAD_DP = 12dp）。 */
     const val BALL_EDGE_WINDOW_MARGIN_DP = 4
 

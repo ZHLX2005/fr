@@ -20,6 +20,7 @@ import android.text.InputType
 import android.text.TextWatcher
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewOutlineProvider
@@ -42,6 +43,9 @@ import android.widget.TextView
  *   · Dart 共享控制器变化 → setExternalText（同文本直接跳过，避免回显环）。
  *
  * 交互：
+ *   · 高度随内容自适应：单行保持 56dp 胶囊；文字换到 2~3 行时横条长高，
+ *     最多 3 行（RtGeometry.BAR_MAX_LINES），超过 3 行后高度封顶并在输入框
+ *     内部上下滚动；高度变化经 onBarHeightChanged 通知服务重新避让键盘/底边；
  *   · 输入法发送键 / 回车 → onSubmit（Dart 补换行，enterMode=enter 时发送并清空）；
  *   · ⌫ 空框退格 → onEmptyBackspace（Dart 补一次 PC backspace 热键）；
  *   · 清空键 → onClear；收起键 → onCollapse（横条收回圆环的唯一入口）；
@@ -67,6 +71,9 @@ class RtBarView(
         fun onClose()
         fun onReconnect()
         fun onIme(imeBottomPx: Int, visible: Boolean)
+
+        /** 横条自身高度变化（多行长高 / 回落 / 提示条出现）：服务据此重新避让。 */
+        fun onBarHeightChanged(heightPx: Int)
     }
 
     private val density = resources.displayMetrics.density
@@ -96,7 +103,11 @@ class RtBarView(
         clipChildren = false
         clipToPadding = false
 
-        surface.layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, dp(RtGeometry.BAR_HEIGHT_DP.toFloat()))
+        surface.layoutParams = LayoutParams(
+            LayoutParams.MATCH_PARENT,
+            LayoutParams.WRAP_CONTENT,
+        )
+        surface.minimumHeight = dp(RtGeometry.BAR_HEIGHT_DP.toFloat())
         surface.orientation = HORIZONTAL
         surface.gravity = Gravity.CENTER_VERTICAL
         surface.setPadding(dp(6f), 0, dp(6f), 0)
@@ -109,13 +120,29 @@ class RtBarView(
         }
 
         edit = EditText(context).apply {
-            layoutParams = LinearLayout.LayoutParams(0, dp(RtGeometry.BAR_HEIGHT_DP.toFloat()), 1f)
+            // 高度随文本行数自适应：单行时被 minHeight 撑成 56dp 胶囊；换行到
+            // 2~3 行时随内容长高，封顶 3 行（maxLines）后在框内上下滚动。
+            layoutParams = LinearLayout.LayoutParams(
+                0,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                1f,
+            )
+            minimumHeight = dp(RtGeometry.BAR_HEIGHT_DP.toFloat())
             background = null
-            setPadding(dpf(2f).toInt(), 0, dpf(4f).toInt(), 0)
-            gravity = Gravity.CENTER_VERTICAL
-            setSingleLine(true)
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            val padV = dp(RtGeometry.BAR_INPUT_VERTICAL_PADDING_DP.toFloat())
+            setPadding(dpf(2f).toInt(), padV, dpf(4f).toInt(), padV)
+            gravity = Gravity.CENTER_VERTICAL or Gravity.START
+            setSingleLine(false)
+            maxLines = RtGeometry.BAR_MAX_LINES
+            inputType = InputType.TYPE_CLASS_TEXT or
+                InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or
+                InputType.TYPE_TEXT_FLAG_MULTI_LINE
             imeOptions = EditorInfo.IME_ACTION_SEND or EditorInfo.IME_FLAG_NO_EXTRACT_UI
+            setHorizontallyScrolling(false)
+            setLineSpacing(dpf(2f), 1f)
+            isVerticalScrollBarEnabled = true
+            scrollBarStyle = View.SCROLLBARS_INSIDE_INSET
+            overScrollMode = View.OVER_SCROLL_NEVER
             isFocusable = true
             isFocusableInTouchMode = true
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
@@ -129,12 +156,27 @@ class RtBarView(
                     false
                 }
             }
+            // 多行输入框里部分输入法 / 外接键盘会把回车当按键事件发来：
+            // 统一走 onSubmit（由 Dart 决定发送还是补换行），不直接插 \n。
+            setOnKeyListener { _, keyCode, event ->
+                val isEnter = keyCode == KeyEvent.KEYCODE_ENTER ||
+                    keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
+                if (!isEnter) return@setOnKeyListener false
+                if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                    listener.onSubmit()
+                }
+                // DOWN/UP 都消费，避免 TextView 在多行模式下再补一个换行。
+                true
+            }
         }
 
         row = LinearLayout(context).apply {
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
+            layoutParams = LayoutParams(
+                LayoutParams.MATCH_PARENT,
+                LayoutParams.WRAP_CONTENT,
+            )
             alpha = 0f
         }
         row.addView(statusHandle)
@@ -293,6 +335,12 @@ class RtBarView(
         }
         noticeRunnable = runnable
         handler.postDelayed(runnable, 2600)
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        // 多行撑高 / 回落到单行 / 提示条出现消失：通知服务重新做底边与键盘避让。
+        if (oldh > 0 && h != oldh) listener.onBarHeightChanged(h)
     }
 
     override fun onDetachedFromWindow() {

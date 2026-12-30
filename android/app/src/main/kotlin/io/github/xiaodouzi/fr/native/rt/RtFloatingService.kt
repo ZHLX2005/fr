@@ -1052,6 +1052,27 @@ class RtFloatingService : Service(), RtBarView.Listener {
         applyImeLift()
     }
 
+    /**
+     * 横条随输入行数长高（最多 3 行）或回落到单行：重新按新高度做底边 / 键盘
+     * 避让，并显式刷新一次窗口布局，让 WRAP_CONTENT 窗口立即跟着缩放。
+     * 放到 post 里做，避免在视图 layout 过程中重入 updateViewLayout。
+     */
+    override fun onBarHeightChanged(heightPx: Int) {
+        if (!expanded) return
+        val bar = barView ?: return
+        mainHandler.post {
+            if (destroyed || !expanded || barView !== bar) return@post
+            val params = barParams ?: return@post
+            val metrics = screenMetrics()
+            barBaseY = clampBarBaseY(barBaseY, metrics, bar)
+            applyImeLift(updateLayout = false)
+            try {
+                windowManager.updateViewLayout(bar, params)
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
         super.onConfigurationChanged(newConfig)
         mainHandler.post {
