@@ -20,7 +20,6 @@ import android.text.InputType
 import android.text.TextWatcher
 import android.util.TypedValue
 import android.view.Gravity
-import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewOutlineProvider
@@ -45,8 +44,10 @@ import android.widget.TextView
  * 交互：
  *   · 输入法发送键 / 回车 → onSubmit（Dart 补换行，enterMode=enter 时发送并清空）；
  *   · ⌫ 空框退格 → onEmptyBackspace（Dart 补一次 PC backspace 热键）；
- *   · 清空键 → onClear；收起键 / 返回键 / 点窗口外 → onCollapse；
- *   · 关闭键 → onClose（隐藏悬浮窗，连接保持）；左侧状态圆环可拖动整条横条。
+ *   · 清空键 → onClear；收起键 → onCollapse（横条收回圆环的唯一入口）；
+ *   · 关闭键 → onClose（隐藏悬浮窗，连接保持）；左侧状态圆环只负责拖动整条
+ *     （未连接时点按重连）。点窗口外 / 返回键不再自动收回——只让显式按钮
+ *     控制展开与收回，碰其他位置不把输入条收掉。
  */
 class RtBarView(
     context: Context,
@@ -86,7 +87,7 @@ class RtBarView(
     private val surface = RtSurfaceLayout(context, palette)
     private val row: LinearLayout
     private val statusHandle: RtStatusHandleView
-    private val edit: BarEditText
+    private val edit: EditText
     private val noticeView: TextView
     private var noticeShown = false
 
@@ -107,7 +108,7 @@ class RtBarView(
             contentDescription = "拖动横条 / 连接状态"
         }
 
-        edit = BarEditText(context).apply {
+        edit = EditText(context).apply {
             layoutParams = LinearLayout.LayoutParams(0, dp(RtGeometry.BAR_HEIGHT_DP.toFloat()), 1f)
             background = null
             setPadding(dpf(2f).toInt(), 0, dpf(4f).toInt(), 0)
@@ -214,6 +215,9 @@ class RtBarView(
     private fun applyStateToViews() {
         statusHandle.setState(state, e2eOk)
         edit.hint = when {
+            state.reconnecting -> "连接断开，正在重连…"
+            state.connected && state.awaitingAck ->
+                "输入并同步到 ${state.targetLabel}…（电脑端暂未确认）"
             state.connected -> "输入并同步到 ${state.targetLabel}…"
             state.connecting -> "连接中…"
             else -> "未连接电脑 · 点左侧圆环重试"
@@ -289,14 +293,6 @@ class RtBarView(
         }
         noticeRunnable = runnable
         handler.postDelayed(runnable, 2600)
-    }
-
-    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-        if (event.actionMasked == MotionEvent.ACTION_OUTSIDE) {
-            listener.onCollapse()
-            return true
-        }
-        return super.dispatchTouchEvent(event)
     }
 
     override fun onDetachedFromWindow() {
@@ -422,19 +418,9 @@ class RtBarView(
         })
     }
 
-    private inner class BarEditText(context: Context) : EditText(context) {
-        override fun onKeyPreIme(keyCode: Int, event: KeyEvent?): Boolean {
-            if (keyCode == KeyEvent.KEYCODE_BACK && event?.action == KeyEvent.ACTION_UP) {
-                listener.onCollapse()
-                return true
-            }
-            return super.onKeyPreIme(keyCode, event)
-        }
-    }
-
     init {
-        attachWatcher()
-    }
+    attachWatcher()
+  }
 
     companion object {
         const val MAX_VISIBLE = 5000
@@ -577,8 +563,9 @@ private class RtStatusHandleView(
         canvas.restore()
 
         val ringColor = when {
+            state.connected && state.awaitingAck -> palette.warning
             state.connected -> palette.accent
-            state.connecting -> palette.warning
+            state.connecting || state.reconnecting -> palette.warning
             else -> palette.danger
         }
         if (flash > 0f) {
@@ -587,11 +574,12 @@ private class RtStatusHandleView(
             canvas.drawCircle(cx, cy, r + dp(2f) + dp(5f) * flash, pulse)
         }
         ring.color = ringColor
-        ring.alpha = if (state.connected) 255 else 220
+        ring.alpha = if (state.connected && !state.awaitingAck) 255 else 220
         val inset = dp(1f)
+        val spinning = state.connecting || state.reconnecting
         canvas.drawArc(cx - r + inset, cy - r + inset, cx + r - inset, cy + r - inset,
-            if (state.connecting) -90f else -60f,
-            if (state.connecting) 250f else if (state.connected) 360f else 300f,
+            if (spinning) -90f else -60f,
+            if (spinning) 250f else if (state.connected) 360f else 300f,
             false, ring)
 
         if (flash > 0f) {
@@ -604,8 +592,9 @@ private class RtStatusHandleView(
             canvas.drawPath(p, glyph)
         } else {
             glyph.color = when {
+                state.connected && state.awaitingAck -> palette.warning
                 state.connected -> palette.accent
-                state.connecting -> palette.warning
+                state.connecting || state.reconnecting -> palette.warning
                 else -> palette.muted
             }
             val kw = dp(7f)
@@ -616,7 +605,7 @@ private class RtStatusHandleView(
             canvas.drawPoint(cx, cy - dp(1.8f), glyph)
             canvas.drawPoint(cx + dp(3.4f), cy - dp(1.8f), glyph)
         }
-        if (state.connected && !e2eOk && flash <= 0f) {
+        if (state.connected && (!e2eOk || state.awaitingAck) && flash <= 0f) {
             dot.color = palette.surfaceTop
             canvas.drawCircle(cx + r * 0.72f, cy - r * 0.72f, dp(3.4f), dot)
             dot.color = palette.warning

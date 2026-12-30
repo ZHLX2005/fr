@@ -37,7 +37,9 @@ import kotlin.math.roundToInt
  * 设计参照 dsh-go 的 phone-overlay（docs/design/phone-overlay.md）：
  *   · 圆环：只报连接状态，贴边可拖、闲置变淡、点一下展开、长按关闭悬浮窗；
  *   · 横条：从圆环同一个圆角/表面长出来（窗口矩形 + 圆角 28 连续变形），
- *     展开后聚焦 EditText 拉起输入法；返回键 / 点窗口外 / 收起键缩回圆环；
+ *     展开后聚焦 EditText 拉起输入法；仅横条的「收起」按钮缩回圆环——
+ *     点窗口外 / 按返回键不再自动收回（悬浮条是独立输入面，点别处不该
+ *     把它收掉；展开/收回只由圆环点按与收起按钮这两个点控制）；
  *   · 同一份表面语言：实心渐变 + 发丝边 + 顶边高光 + 冷墨阴影。
  *
  * 生命周期（任务点名的易错点）：
@@ -71,6 +73,8 @@ class RtFloatingService : Service(), RtBarView.Listener {
         const val EXTRA_E2E_OK = "e2eOk"
         const val EXTRA_CONNECTING = "connecting"
         const val EXTRA_TARGET_LABEL = "targetLabel"
+        const val EXTRA_RECONNECTING = "reconnecting"
+        const val EXTRA_AWAITING_ACK = "awaitingAck"
         const val EXTRA_TEXT = "text"
 
         private var instance: RtFloatingService? = null
@@ -86,6 +90,8 @@ class RtFloatingService : Service(), RtBarView.Listener {
                 putExtra(EXTRA_E2E_OK, state.e2eOk)
                 putExtra(EXTRA_CONNECTING, state.connecting)
                 putExtra(EXTRA_TARGET_LABEL, state.targetLabel)
+                putExtra(EXTRA_RECONNECTING, state.reconnecting)
+                putExtra(EXTRA_AWAITING_ACK, state.awaitingAck)
                 putExtra(EXTRA_TEXT, text)
             }
             return try {
@@ -171,6 +177,8 @@ class RtFloatingService : Service(), RtBarView.Listener {
                     e2eOk = intent.getBooleanExtra(EXTRA_E2E_OK, false),
                     connecting = intent.getBooleanExtra(EXTRA_CONNECTING, false),
                     targetLabel = intent.getStringExtra(EXTRA_TARGET_LABEL) ?: "电脑",
+                    reconnecting = intent.getBooleanExtra(EXTRA_RECONNECTING, false),
+                    awaitingAck = intent.getBooleanExtra(EXTRA_AWAITING_ACK, false),
                 )
                 text = intent.getStringExtra(EXTRA_TEXT) ?: text
                 showOverlayIfNeeded()
@@ -307,6 +315,9 @@ class RtFloatingService : Service(), RtBarView.Listener {
 
     private fun buildNotification(): Notification {
         val status = when {
+            state.reconnecting -> "连接断开，正在重连 ${state.targetLabel}…"
+            state.connected && state.awaitingAck ->
+                "已连接 ${state.targetLabel} · 电脑端暂未确认（网络或电脑端可能卡顿）"
             state.connected && overlayShown -> "已连接 ${state.targetLabel} · 悬浮窗运行中"
             state.connected -> "已连接 ${state.targetLabel} · 悬浮窗已关闭（连接保持）"
             overlayShown -> "未连接电脑"
@@ -680,9 +691,11 @@ class RtFloatingService : Service(), RtBarView.Listener {
             visual,
             visual,
             overlayType(),
+            // 不挂 FLAG_WATCH_OUTSIDE_TOUCH：点窗口外（含输入法按键区域）不再
+            // 收到 ACTION_OUTSIDE 自动收回横条，收起只由横条「收起」按钮触发；
+            // FLAG_NOT_TOUCH_MODAL 保证窗口外的触摸仍正常落到下层/输入法。
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or
                 WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
             PixelFormat.TRANSLUCENT,
         ).apply {
@@ -822,7 +835,11 @@ class RtFloatingService : Service(), RtBarView.Listener {
         animator.start()
     }
 
-    /** 横条左侧状态圆环：点按（未拖动）→ 未连接时重连 / 已连接时收起；拖动移动整条。 */
+    /**
+     * 横条左侧状态圆环：只做拖动移动整条；未连接时点按 = 重连。
+     * 已连接时点按不再收起横条——展开/收回由圆环点按 + 横条「收起」按钮这一对
+     * 显式按钮负责，触碰其他位置不自动收回。
+     */
     private fun bindBarDragHandle(bar: RtBarView) {
         val handle = bar.dragHandle
         val touchSlop = dp(6f).coerceAtLeast(6)
@@ -872,8 +889,6 @@ class RtFloatingService : Service(), RtBarView.Listener {
                     } else if (event.actionMasked == MotionEvent.ACTION_UP) {
                         if (!bar.connected) {
                             RtFloatingChannel.notifyDart("onOverlayReconnect")
-                        } else {
-                            collapse()
                         }
                     }
                     true

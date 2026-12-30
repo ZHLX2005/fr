@@ -103,6 +103,9 @@ class RtRingView(
         val prev = state
         state = next
         contentDescription = when {
+            next.reconnecting -> "远程输入连接断开，正在重连 ${next.targetLabel}"
+            next.connected && next.awaitingAck ->
+                "远程输入已连接 ${next.targetLabel}，电脑端暂未确认（网络或电脑端可能卡顿）"
             next.connected && next.e2eOk -> "远程输入已连接 ${next.targetLabel}"
             next.connected -> "远程输入已连接 ${next.targetLabel}，端到端待确认"
             next.connecting -> "远程输入连接中"
@@ -114,7 +117,9 @@ class RtRingView(
             if (!animationsEnabled()) breath = 0.85f
         } else if (next.connected && prev.connected) {
             startBreath()
-        } else if (next.connecting) {
+        } else if (next.connecting || next.reconnecting) {
+            // 连接中 / 断连自动重连中：转圈警示环（与「在线但电脑端没 ACK」
+            // 的静止呼吸环区分开）。
             stopBreathLoop()
             startRotation()
             if (!animationsEnabled()) rotation = -90f
@@ -267,7 +272,7 @@ class RtRingView(
                 ringPaint.alpha = (0.55f + 0.45f * breath).coerceIn(0f, 1f).let { (it * 255).toInt() }
                 canvas.drawArc(ringRect, -90f, 360f, false, ringPaint)
             }
-            state.connecting -> {
+            state.connecting || state.reconnecting -> {
                 ringPaint.color = palette.warning
                 ringPaint.alpha = 235
                 canvas.drawArc(ringRect, rotation, 250f, false, ringPaint)
@@ -279,8 +284,8 @@ class RtRingView(
             }
         }
 
-        // 端到端未确认：右上角警示点
-        if (state.connected && !state.e2eOk && flash <= 0f) {
+        // 端到端未确认 / 已连接但电脑端暂未 ACK：右上角警示点
+        if (state.connected && (!state.e2eOk || state.awaitingAck) && flash <= 0f) {
             val angle = Math.toRadians(-42.0)
             val dotR = dp(3.2f)
             val dx = cx + (radius - dp(1f)) * cos(angle).toFloat()
@@ -304,7 +309,7 @@ class RtRingView(
         } else {
             val glyphColor = when {
                 state.connected -> palette.accent
-                state.connecting -> palette.warning
+                state.connecting || state.reconnecting -> palette.warning
                 else -> palette.muted
             }
             glyphPaint.color = glyphColor

@@ -9,12 +9,19 @@ import android.graphics.Color
  *
  * connected / connecting / e2eOk 来自 Dart 的 RtSession 事件；targetLabel 是
  * 目标电脑的显示名（统一登录列表里的 label，拿不到时退回 clientId）。
+ *
+ * reconnecting / awaitingAck 用来把两种「没反应」分开显示：
+ *   - reconnecting：WS 已断、会话正在自动重连（客户端彻底断连）；
+ *   - awaitingAck：WS 仍在线，但发出去的文本迟迟没收到 PC 的 ACK（网络卡顿
+ *     或电脑端被阻塞，不是断线）。
  */
 data class RtOverlayState(
     val connected: Boolean = false,
     val e2eOk: Boolean = false,
     val connecting: Boolean = false,
     val targetLabel: String = "电脑",
+    val reconnecting: Boolean = false,
+    val awaitingAck: Boolean = false,
 )
 
 /** 悬浮窗配色：对齐 dsh-go phone-overlay 的「实心表面 + 发丝边 + 顶边高光」。 */

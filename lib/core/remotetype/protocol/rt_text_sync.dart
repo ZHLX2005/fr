@@ -356,15 +356,17 @@ class RtTextSync {
     if (_disposed) return;
     final session = resolveSession();
     if (session == null) return;
-    // 配对未确认：延迟 2.5s 仍无 ACK 则提示一次（正常 ACK 往返 < 1s）
+    // 端到端未确认：延迟 10s 仍无 ACK 才提示一次（正常 ACK 往返 < 1s；
+    // 2s 的 ackTimeout / 断线重连各有独立事件负责提示，这里只做最后兜底，
+    // 主要覆盖「两边 key 不一致、PC 解不开所以永远不回 ACK」的情况）
     if (!isE2eOk()) {
       _e2eHintTimer?.cancel();
-      _e2eHintTimer = Timer(const Duration(milliseconds: 2500), () {
+      _e2eHintTimer = Timer(const Duration(seconds: 10), () {
         if (_disposed || isE2eOk() || _e2eHintShown) return;
         _e2eHintShown = true;
         onNotify(
-          '电脑端未确认配对：请核对两端配对 key 是否完全一致'
-          '（电脑端重启 serve 会生成新 key）',
+          '连接在线但电脑端一直未确认同步：可能是两端配对 key 不一致'
+          '（电脑端重启 serve 会生成新 key），或电脑端被阻塞',
         );
       });
     } else {

@@ -110,6 +110,12 @@ class _RemoteTypePageState extends ConsumerState<RemoteTypePage> {
   RtTextSync get _sync => _input.sync;
   StreamSubscription<String>? _noticeSub;
   bool _connected = false;
+  // 两种「没反应」分开显示：
+  //   _reconnecting —— socket 已断、会话正在自动重连（客户端彻底断连）；
+  //   _awaitingAck  —— 连接仍在线，但最新文本快照还没收到电脑端 ACK
+  //                   （网络卡顿 / 电脑端被阻塞，不是断线）。
+  bool _reconnecting = false;
+  bool _awaitingAck = false;
   StreamSubscription<RtEvent>? _eventSub;
   // 快捷键条（可编排）+ 托盘显示配置
   List<RtShortcutItem> _shortcuts = kDefaultRtShortcuts();
@@ -217,6 +223,8 @@ class _RemoteTypePageState extends ConsumerState<RemoteTypePage> {
     _selectedClient = hosted.targetClientId;
     _eventSub = hosted.events.listen(_onEvent);
     _connected = hosted.isConnected;
+    _reconnecting = hosted.isReconnecting;
+    _awaitingAck = false;
     // 重进页面 = 重新认领托管会话：attach 清掉 detachedAt（避免 15 分钟空闲
     // 回收把活会话收走），同时绑定悬浮窗控制器的会话事件订阅。
     final floating = RtFloatingController.instance;
@@ -495,6 +503,8 @@ class _RemoteTypePageState extends ConsumerState<RemoteTypePage> {
         backTooltip: '返回连接列表',
         titleSlot: RtLayoutCapsule(
           connected: _connected,
+          reconnecting: _reconnecting,
+          awaitingAck: _awaitingAck,
           layoutName: _activeEntry?.name ?? '写字',
           onOpen: _openLayoutPicker,
         ),
@@ -768,6 +778,8 @@ class _RemoteTypePageState extends ConsumerState<RemoteTypePage> {
       _session = session;
       _connecting = false;
       _connected = true;
+      _reconnecting = false;
+      _awaitingAck = false;
     });
     // 新会话 = 新 sid，PC 端那边的手柄句柄可能已被释放（上一段会话退出画布
     // 时 release 过，或 PC 端 agent 重启后句柄表已空）。重置初始化链：下一
@@ -789,6 +801,8 @@ class _RemoteTypePageState extends ConsumerState<RemoteTypePage> {
     _eventSub = null;
     setState(() {
       _connected = false;
+      _reconnecting = false;
+      _awaitingAck = false;
     });
     // 旧会话的销毁归 host.drop（托管契约：销毁只有这一个入口）；
     // `_session` 暂不置空，避免 body 闪回配对页。
@@ -807,23 +821,48 @@ class _RemoteTypePageState extends ConsumerState<RemoteTypePage> {
     switch (e.kind) {
       case RtEventKind.e2eConfirmed:
         _sync.cancelE2eHint();
+        if (_awaitingAck) setState(() => _awaitingAck = false);
       case RtEventKind.connected:
-        setState(() => _connected = true);
+        setState(() {
+          _connected = true;
+          _reconnecting = false;
+          _awaitingAck = false;
+        });
         // 断线期间 PC agent 可能重启（vpad 句柄失效）：重置初始化链，
         // 下一条 vpad 指令会重新 release_all + init。
         _vpadReady = null;
       case RtEventKind.disconnected:
-        // willRetry：socket 死了但会话在自动重连——只把 chips 灰掉，不弹提示；
-        // 重试那一次也失败（willRetry=false）才是最终断开，那时才打扰用户。
-        setState(() => _connected = false);
-        if (!e.willRetry) {
+        // willRetry：socket 死了但会话在自动重连——只把 chips 灰掉、胶囊
+        // 标「重连中」，不弹最终断开提示；重试那一次也失败（willRetry=false）
+        // 才是最终断开，那时才按错误提示打扰用户。
+        setState(() {
+          _connected = false;
+          _reconnecting = e.willRetry;
+          _awaitingAck = false;
+        });
+        if (e.willRetry) {
+          AppNotification.show(
+            context,
+            '连接断开，正在重连…${e.detail != null ? '（${e.detail}）' : ''}',
+            type: AppNotificationType.warning,
+          );
+        } else {
           AppNotification.show(
             context,
             '连接断开（${e.detail ?? ''}）',
             type: AppNotificationType.error,
           );
         }
+      case RtEventKind.ackTimeout:
+        // 连接仍在线但电脑端没回 ACK：与断线区分开，提示网络/电脑端阻塞。
+        setState(() => _awaitingAck = true);
+        AppNotification.show(
+          context,
+          e.detail ?? '已发出但电脑端暂未确认（连接仍在线）',
+          type: AppNotificationType.warning,
+        );
       case RtEventKind.deliveryFailed:
+        setState(() => _awaitingAck = false);
         AppNotification.show(
           context,
           e.detail ?? '投递失败',
@@ -1135,8 +1174,6 @@ class _RemoteTypePageState extends ConsumerState<RemoteTypePage> {
           onEdit: _editShortcuts,
           onHistory: _openHistory,
           onBarDisplay: _openBarDisplay,
-          onFloating: () => unawaited(_toggleFloating()),
-          floatingActive: RtFloatingController.instance.overlayVisible,
         ),
         editMode: _canvasEdit,
         onLayoutChanged: _setActiveLayout,
@@ -1204,9 +1241,6 @@ class _RemoteTypePageState extends ConsumerState<RemoteTypePage> {
                       onEdit: _editShortcuts,
                       onHistory: _openHistory,
                       onBarDisplay: _openBarDisplay,
-                      onFloating: () => unawaited(_toggleFloating()),
-                      floatingActive:
-                          RtFloatingController.instance.overlayVisible,
                     ),
                   ),
           ),

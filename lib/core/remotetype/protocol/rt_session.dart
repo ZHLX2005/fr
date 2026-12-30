@@ -151,6 +151,11 @@ enum RtEventKind {
   disconnected,
   deliveryFailed,
   error,
+
+  /// 连接仍在线（WS 活着），但文本快照发出后迟迟收不到 PC 的 ACK：
+  /// 属于「网络卡顿 / 电脑端阻塞」，与「彻底断连正在重连」（disconnected
+  /// willRetry=true）是两件事，UI 据此给出不同的诊断提示。
+  ackTimeout,
 }
 
 class RtEvent {
@@ -197,7 +202,27 @@ class RtSession {
   final String _sid;
   int _seq = 0;
   int _lastAckSeen = 0;
+  // PC 端 ACK 信封的 sid：PC 端 serve 重启会换 sid 且 ackSeq 从 1 重数。
+  // 判重必须带上 sid——旧实现只看 seq 单调，PC 重启后所有 ACK 都被当成
+  // 重复丢掉，手机端表现为「同步了却没有 ack / 端到端未确认」。
+  String? _ackSid;
   bool _e2eConfirmed = false;
+
+  // ── 文本快照 ACK 看门狗 ──────────────────────────────────────────────
+  // 全文快照是幂等的：同一份 payload 再发一次，PC 端 mirror 已等于目标时
+  // 不再注入、只补一条 ACK（mn-rt rt-align `_dispatch` 的等值快照分支）。
+  // 发出快照后等不到覆盖它的 applied_seq ACK，就重发最新快照（换新 seq，
+  // 避开 PC 端 seq 去重），最多 [_kAckMaxRetries] 次。
+  // 发送模式句尾 Enter / 重放不做重试：前者 PC 注入 Enter 后 mirror 归零，
+  // 重发会二次发送消息；后者是追加语义，重发会产生重复副本。
+  static const Duration _kAckRetryDelay = Duration(milliseconds: 2000);
+  static const int _kAckMaxRetries = 3;
+  Timer? _ackWatchdog;
+  int? _watchdogSeq;
+  String? _watchdogText;
+  String? _watchdogEnterMode;
+  int _watchdogRetries = 0;
+  int _lastAckedAppliedSeq = 0;
 
   WebSocketChannel? _ws;
   StreamSubscription<dynamic>? _wsSub;
@@ -238,6 +263,17 @@ class RtSession {
   /// WS 是否仍连着。socket 死亡时由 onDone 置空——页面重进 / 回前台
   /// 判断「要不要补重连」用，别拿它当强一致信号（半死 socket 要等帧才知）。
   bool get isConnected => _ws != null;
+
+  /// 正在自动重连（socket 已断、socket 重连中或重试梯待发）。
+  /// 与 [isConnected] 合起来区分：已连接 / 断连重连中 / 已彻底断开。
+  bool get isReconnecting =>
+      !isConnected && (_reconnecting || _autoReconnectTimer != null);
+
+  /// 已发出的最新文本快照还在等 PC 端 ACK（连接在线上的「远端阻塞」信号）。
+  bool get awaitingAck {
+    final seq = _watchdogSeq;
+    return seq != null && _lastAckedAppliedSeq < seq;
+  }
 
   /// 连接的目标 PC（页面重进时恢复 `_selectedClient` 用）
   String get targetClientId => _target;
@@ -321,7 +357,9 @@ class RtSession {
     if (_reconnecting || isConnected || _events.isClosed) return;
     _reconnecting = true;
     try {
-      await _derivedFuture;
+      // 与 connect() 同规：重连也要把派生材料落回 `_derived`，否则
+      // `_openAck` 会因 `_derived == null` 静默丢掉重连后的所有 ACK。
+      _derived = await _derivedFuture;
       await _openSocketAndRegister();
       _retryRound = 0;
       if (!_events.isClosed) _events.add(RtEvent(RtEventKind.connected));
@@ -364,6 +402,9 @@ class RtSession {
   void _handleDeadSocket(String reason) {
     _pingTimer?.cancel();
     _pingTimer = null;
+    // 看门狗随本次连接作废；待确认快照字段保留，重连成功后补发一次。
+    _ackWatchdog?.cancel();
+    _ackWatchdog = null;
     unawaited(_wsSub?.cancel());
     _wsSub = null;
     _ws = null;
@@ -397,6 +438,8 @@ class RtSession {
     _autoReconnectTimer?.cancel(); // 新 socket 打开：待发的自动重连作废
     _pingTimer?.cancel();
     _pingTimer = null;
+    _ackWatchdog?.cancel();
+    _ackWatchdog = null;
     await _wsSub?.cancel();
     _wsSub = null;
     try {
@@ -439,6 +482,26 @@ class RtSession {
     });
     await registered.future;
     _startHeartbeat();
+    // 重连成功：断线期间待确认的文本快照补发一次（全文快照幂等，PC 端
+    // 等值时只补 ACK；发送模式 / 重放本来就不在看门狗里）。
+    _resumePendingSnapshot();
+  }
+
+  /// 重连后补发待确认快照（若仍未被 ACK 覆盖且未超过重试上限）。
+  void _resumePendingSnapshot() {
+    final seq = _watchdogSeq;
+    if (seq == null || _ws == null || _events.isClosed) return;
+    if (_lastAckedAppliedSeq >= seq) return;
+    if (_watchdogRetries >= _kAckMaxRetries) {
+      _clearSnapshotWatchdog();
+      return;
+    }
+    final text = _watchdogText;
+    if (text == null) return;
+    _watchdogRetries += 1;
+    unawaited(
+      _sendTextSnapshot(text, enterMode: _watchdogEnterMode, retry: true),
+    );
   }
 
   void _onFrame(dynamic raw) {
@@ -491,10 +554,44 @@ class RtSession {
         }
         break;
       case 'ack':
-        _openAck(msg['ack']);
+        // 两种同名帧必须分开看：
+        //   1) PC 经服务端反向路由的端到端 ACK：{type:'ack', ack:{sid,seq,nonce,ct}}；
+        //   2) 服务端对手机推送文本的投递回执：{type:'ack', ok, status, clientId}
+        //      （server.js routeMessage 之后 sendJson(ws, { type:'ack', ...result })）。
+        // 旧实现只认第 1 种，第 2 种的 ok:false（target_offline / send_failed /
+        // forbidden / rejected_empty / unregistered_target）被送进 _openAck(null)
+        // 后静默返回——手机端完全看不到服务器没把消息送出去，表现就是「没有 ack」。
+        if (msg['ack'] is Map) {
+          _openAck(msg['ack']);
+        } else if (msg['ok'] == false) {
+          _events.add(
+            RtEvent(
+              RtEventKind.deliveryFailed,
+              _deliveryFailureMessage(msg['status']?.toString() ?? ''),
+            ),
+          );
+        }
         break;
       default:
         break; // welcome / pong 等
+    }
+  }
+
+  /// 服务端投递失败回执（`{type:'ack', ok:false, status}`）的人话文案。
+  static String _deliveryFailureMessage(String status) {
+    switch (status) {
+      case 'target_offline':
+        return '电脑端不在线，消息未送达（检查电脑端 nx-rt serve 是否在运行）';
+      case 'send_failed':
+        return '服务器转发失败（电脑端连接已断）';
+      case 'forbidden':
+        return '当前账号无权向这台电脑发送消息';
+      case 'rejected_empty':
+        return '服务器拒绝了空消息';
+      case 'unregistered_target':
+        return '目标电脑未在服务端登记';
+      default:
+        return status.isEmpty ? '投递失败' : '投递失败：$status';
     }
   }
 
@@ -504,24 +601,93 @@ class RtSession {
     if (derived == null || ackDynamic is! Map) return;
     final ack = ackDynamic.cast<String, dynamic>();
     final ackSeq = (ack['seq'] as num?)?.toInt() ?? 0;
-    if (ackSeq <= _lastAckSeen) return;
-    _lastAckSeen = ackSeq;
+    final ackSid = ack['sid']?.toString() ?? '';
     try {
       final plain = await rtOpen(
         key: derived.keyPcToPhone,
         aad: rtBuildAad(derived.room, kRtDirPcToPhone, ackSeq),
         envelope: ack,
       );
+      // 先解密成功再判重：GCM tag 通过才说明这是本会话密钥加密的合法 ACK。
+      // 判重按 (sid, seq)：PC 端 serve 重启后换 sid 且 seq 从 1 重数，旧实现
+      // 只比 seq 单调会把重启后的全部 ACK 丢光（端到端一直未确认）。
+      if (ackSid == _ackSid && ackSeq <= _lastAckSeen) return;
+      if (ackSid != _ackSid) {
+        _ackSid = ackSid;
+        _lastAckSeen = 0;
+      }
+      _lastAckSeen = ackSeq;
       _e2eConfirmed = true;
       _events.add(RtEvent(RtEventKind.e2eConfirmed));
       // 图片通道靠 applied_seq 逐块对账（缺 ack 时按 seq 补发），这里必须有值
       final applied = (plain['applied_seq'] as num?)?.toInt();
       if (applied != null && !_ackApplied.isClosed) {
         _ackApplied.add(applied);
+        _noteAckApplied(applied);
       }
     } catch (_) {
       // key 不一致：保持未确认状态，由 UI 展示
     }
+  }
+
+  /// 收到覆盖某条文本快照的 ACK：推进已确认水位并撤掉看门狗。
+  void _noteAckApplied(int appliedSeq) {
+    if (appliedSeq > _lastAckedAppliedSeq) {
+      _lastAckedAppliedSeq = appliedSeq;
+    }
+    final pending = _watchdogSeq;
+    if (pending != null && appliedSeq >= pending) {
+      _clearSnapshotWatchdog();
+    }
+  }
+
+  /// 看门狗到点：还没收到覆盖 [seq] 的 ACK → 重发同一份最新快照。
+  void _armAckWatchdog(int seq) {
+    _ackWatchdog?.cancel();
+    if (_events.isClosed) return;
+    _ackWatchdog = Timer(_kAckRetryDelay, () {
+      _ackWatchdog = null;
+      if (_ws == null || _events.isClosed) return;
+      if (_watchdogSeq != seq) return;
+      if (_lastAckedAppliedSeq >= seq) return;
+      if (_watchdogRetries >= _kAckMaxRetries) {
+        _clearSnapshotWatchdog();
+        if (!_events.isClosed) {
+          _events.add(
+            RtEvent(
+              RtEventKind.ackTimeout,
+              '电脑端持续未确认（已重试 $_kAckMaxRetries 次）：连接仍在线，'
+              '请检查电脑端 nx-rt 是否被权限 / 弹窗阻塞或网络卡顿',
+            ),
+          );
+        }
+        return;
+      }
+      final text = _watchdogText;
+      if (text == null) return;
+      if (_watchdogRetries == 0 && !_events.isClosed) {
+        _events.add(
+          RtEvent(
+            RtEventKind.ackTimeout,
+            '已发出但电脑端暂未确认（连接仍在线：可能是网络卡顿或电脑端忙碌），'
+            '正在自动重试',
+          ),
+        );
+      }
+      _watchdogRetries += 1;
+      unawaited(
+        _sendTextSnapshot(text, enterMode: _watchdogEnterMode, retry: true),
+      );
+    });
+  }
+
+  void _clearSnapshotWatchdog() {
+    _ackWatchdog?.cancel();
+    _ackWatchdog = null;
+    _watchdogSeq = null;
+    _watchdogText = null;
+    _watchdogEnterMode = null;
+    _watchdogRetries = 0;
   }
 
   /// 同步全文到 PC（全文快照语义，调用方负责防抖）。
@@ -540,13 +706,22 @@ class RtSession {
     String text, {
     String? enterMode,
     bool replay = false,
+  }) => _sendTextSnapshot(text, enterMode: enterMode, replay: replay);
+
+  /// [syncText] 的实际实现；[retry] 为看门狗重发（不重置重试计数）。
+  Future<bool> _sendTextSnapshot(
+    String text, {
+    String? enterMode,
+    bool replay = false,
+    bool retry = false,
   }) async {
     final derived = await _derivedFuture;
     if (_ws == null) return false;
     _seq += 1;
+    final seq = _seq;
     final envelope = await rtSeal(
       key: derived.keyPhoneToPc,
-      aad: rtBuildAad(derived.room, kRtDirPhoneToPc, _seq),
+      aad: rtBuildAad(derived.room, kRtDirPhoneToPc, seq),
       plaintext: rtSyncPlaintext(
         text,
         DateTime.now().millisecondsSinceEpoch,
@@ -555,9 +730,24 @@ class RtSession {
         replay: replay,
       ),
       sid: _sid,
-      seq: _seq,
+      seq: seq,
     );
     _sendJson({'clientId': _target, 'text': jsonEncode(envelope)});
+    if (replay) {
+      // 重放是「追加一份副本」语义：之前待确认的普通快照若被看门狗重发，
+      // 会按旧 mirror 把刚追加的副本回删 / 覆盖——这里直接撤掉看门狗。
+      _clearSnapshotWatchdog();
+    } else if (enterMode == 'enter' && text.endsWith('\n')) {
+      // 发送模式句尾 Enter：PC 注入 Enter 后目标框清空、mirror 归零；
+      // 同一份载荷带换行重发会二次发送消息，所以不挂看门狗。
+      _clearSnapshotWatchdog();
+    } else {
+      _watchdogSeq = seq;
+      _watchdogText = text;
+      _watchdogEnterMode = enterMode;
+      if (!retry) _watchdogRetries = 0;
+      _armAckWatchdog(seq);
+    }
     return true;
   }
 
@@ -689,6 +879,8 @@ class RtSession {
     _registerTimeout?.cancel();
     _autoReconnectTimer?.cancel();
     _pingTimer?.cancel();
+    _ackWatchdog?.cancel();
+    _ackWatchdog = null;
     await _wsSub?.cancel();
     await _ws?.sink.close();
     _ws = null;

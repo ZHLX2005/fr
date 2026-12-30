@@ -214,6 +214,57 @@ void main() {
     await h.dispose();
   });
 
+  test('状态拆开：断连重连中 vs 在线未确认 ACK 分别推状态并提示', () async {
+    final h = _Harness();
+    await h.init();
+    h.controller.attachSession(h.session);
+    expect(await h.controller.showOverlay(), RtFloatingShowResult.shown);
+
+    // 断线自动重连中（socket 已断）
+    h.session.connected = false;
+    h.session.emit(RtEvent(RtEventKind.disconnected, '连接关闭', true));
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+    expect(h.controller.sessionReconnecting, isTrue);
+    expect(h.platform.stateUpdates.last['reconnecting'], isTrue);
+    expect(h.platform.notices.last, contains('正在重连'));
+
+    // 重连成功
+    h.session.connected = true;
+    h.session.emit(RtEvent(RtEventKind.connected));
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+    expect(h.controller.sessionReconnecting, isFalse);
+    expect(h.platform.stateUpdates.last['reconnecting'], isFalse);
+
+    // 连接在线但电脑端没回 ACK：不是断线，另一套提示
+    h.session.emit(
+      RtEvent(RtEventKind.ackTimeout, '已发出但电脑端暂未确认（连接仍在线）'),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+    expect(h.platform.notices.last, contains('仍在线'));
+    expect(h.controller.sessionReconnecting, isFalse);
+
+    await h.dispose();
+  });
+
+  test('回前台对账原生真实状态：系统撤销悬浮窗权限后窗口消失 → 缓存同步为不可见', () async {
+    final h = _Harness();
+    await h.init();
+    h.controller.attachSession(h.session);
+    expect(await h.controller.showOverlay(), RtFloatingShowResult.shown);
+    expect(h.controller.overlayVisible, isTrue);
+
+    // 模拟用户到系统设置里撤销 SYSTEM_ALERT_WINDOW：系统移除窗口，原生报不可见
+    h.platform.overlayVisible = false;
+    h.platform.serviceRunning = false;
+    AppForeground.isForeground.value = false;
+    AppForeground.isForeground.value = true;
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+
+    expect(h.controller.overlayVisible, isFalse);
+    expect(h.controller.serviceRunning, isFalse);
+    await h.dispose();
+  });
+
   test('未开悬浮窗时页面退出沿用原契约：detach 托管会话等待空闲回收', () async {
     final h = _Harness();
     await h.init();

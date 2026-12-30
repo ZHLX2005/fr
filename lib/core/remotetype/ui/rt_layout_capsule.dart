@@ -28,6 +28,8 @@ class RtLayoutCapsule extends StatelessWidget {
     required this.connected,
     required this.layoutName,
     required this.onOpen,
+    this.reconnecting = false,
+    this.awaitingAck = false,
   });
 
   /// 连接状态（点为连接色，未连为灰）。
@@ -39,9 +41,26 @@ class RtLayoutCapsule extends StatelessWidget {
   /// 点开：打开布局抽屉（方格布局网格 + 右上角更多设置入口）。
   final VoidCallback onOpen;
 
+  /// 会话 socket 已断、正在自动重连（与「在线但电脑端没 ACK」区分）。
+  final bool reconnecting;
+
+  /// 已连接但最新快照还没收到电脑端 ACK（网络卡顿 / 电脑端阻塞）。
+  final bool awaitingAck;
+
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
+    final warn = reconnecting || (connected && awaitingAck);
+    final dotColor = reconnecting || (connected && awaitingAck)
+        ? cs.tertiary
+        : connected
+        ? cs.primary
+        : cs.outlineVariant;
+    // 状态后缀：把「断连重连中」与「在线但电脑端未确认」直接写在胶囊里，
+    // 两个「没反应」的根因一眼可辨。
+    final statusSuffix = reconnecting
+        ? ' · 重连中'
+        : (connected && awaitingAck ? ' · 待确认' : '');
     return ClipRRect(
       borderRadius: BorderRadius.circular(999),
       child: BackdropFilter(
@@ -75,28 +94,36 @@ class RtLayoutCapsule extends StatelessWidget {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  // 状态点：连接色 + 同色光晕（对齐原型 dot halo）。
+                  // 状态点：连接色 + 同色光晕（对齐原型 dot halo）；重连中 /
+                  // 等电脑端确认时转警示色。
                   Container(
                     width: 8,
                     height: 8,
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
-                      color: connected ? cs.primary : cs.outlineVariant,
-                      boxShadow: connected
+                      color: dotColor,
+                      boxShadow: connected && !awaitingAck && !reconnecting
                           ? [
                               BoxShadow(
                                 color: cs.primary.withValues(alpha: 0.25),
                                 spreadRadius: 2.5,
                               ),
                             ]
-                          : null,
+                          : (warn
+                                ? [
+                                    BoxShadow(
+                                      color: dotColor.withValues(alpha: 0.25),
+                                      spreadRadius: 2.5,
+                                    ),
+                                  ]
+                                : null),
                     ),
                   ),
                   const SizedBox(width: 8),
                   ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 160),
                     child: Text(
-                      layoutName,
+                      '$layoutName$statusSuffix',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(

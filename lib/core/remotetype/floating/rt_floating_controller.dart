@@ -87,12 +87,18 @@ class RtFloatingController extends ChangeNotifier {
   /// 悬浮窗是否处于展开的横条输入态（原生事件回报，仅观测用）。
   bool overlayExpanded = false;
 
+  /// 会话是否正在自动重连（仅观测 / 测试用；原生状态经 _stateMap 下发）。
+  bool get sessionReconnecting => _sessionReconnecting;
+
   /// 权限是否已跳系统设置页、等回到前台再自动开启。
   bool _permissionPending = false;
 
   bool _pagePresent = false;
   String _targetLabel = '电脑';
   bool _sessionConnecting = false;
+
+  /// 会话 socket 已断、正在自动重连（与「连接在线但电脑端没 ACK」区分开）。
+  bool _sessionReconnecting = false;
 
   RtSession? _session;
   StreamSubscription<RtEvent>? _sessionSub;
@@ -217,6 +223,7 @@ class RtFloatingController extends ChangeNotifier {
     overlayVisible = false;
     overlayExpanded = false;
     serviceRunning = false;
+    _sessionReconnecting = false;
     final hosted = _host.get<RtSession>(kRemoteTypeDemoSlug);
     if (hosted != null) {
       await _host.drop(kRemoteTypeDemoSlug);
@@ -237,6 +244,7 @@ class RtFloatingController extends ChangeNotifier {
       _unbindSession();
       _session = null;
       _sessionConnecting = false;
+      _sessionReconnecting = false;
       _pushState();
       if (!_disposed) notifyListeners();
     }
@@ -370,6 +378,7 @@ class RtFloatingController extends ChangeNotifier {
       _sessionSub?.cancel();
       _session = session;
       _sessionConnecting = false;
+      _sessionReconnecting = session.isReconnecting;
       _targetLabel = session.targetClientId;
       _sessionSub = session.events.listen(_onSessionEvent);
     }
@@ -386,19 +395,36 @@ class RtFloatingController extends ChangeNotifier {
     switch (event.kind) {
       case RtEventKind.connected:
         _sessionConnecting = false;
+        _sessionReconnecting = false;
         _pushState();
         if (!_disposed) notifyListeners();
       case RtEventKind.e2eConfirmed:
         _pushState();
       case RtEventKind.disconnected:
+        // willRetry=true = socket 断了、会话在自动重连（与「在线但电脑端没
+        // ACK」的 ackTimeout 是两码事）；两种都推给原生，圆环/横条各自显示。
+        _sessionReconnecting = event.willRetry;
         _pushState();
-        if (!event.willRetry && overlayVisible) {
-          unawaited(
-            _platform.showNotice(
-              event.detail ?? '连接已断开',
-              error: true,
-            ),
-          );
+        if (overlayVisible) {
+          if (event.willRetry) {
+            unawaited(
+              _platform.showNotice(
+                '连接断开，正在重连…${event.detail != null ? '（${event.detail}）' : ''}',
+                error: true,
+              ),
+            );
+          } else {
+            unawaited(
+              _platform.showNotice(event.detail ?? '连接已断开', error: true),
+            );
+          }
+        }
+        if (!_disposed) notifyListeners();
+      case RtEventKind.ackTimeout:
+        // 连接仍在线但 PC 没回 ACK：不是断线，提示网络/电脑端阻塞并自动重试。
+        _pushState();
+        if (overlayVisible && (event.detail ?? '').isNotEmpty) {
+          unawaited(_platform.showNotice(event.detail!, error: true));
         }
         if (!_disposed) notifyListeners();
       case RtEventKind.deliveryFailed:
@@ -411,10 +437,13 @@ class RtFloatingController extends ChangeNotifier {
 
   Map<String, dynamic> _stateMap([RtSession? session]) {
     final s = session ?? _resolveSession();
+    final connected = s?.isConnected ?? false;
     return {
-      'connected': s?.isConnected ?? false,
+      'connected': connected,
       'e2eOk': s?.e2eConfirmed ?? false,
       'connecting': _sessionConnecting,
+      'reconnecting': !connected && (_sessionReconnecting || (s?.isReconnecting ?? false)),
+      'awaitingAck': connected && (s?.awaitingAck ?? false),
       'targetLabel': _targetLabel,
     };
   }
@@ -426,8 +455,31 @@ class RtFloatingController extends ChangeNotifier {
   }
 
   void _onForegroundChanged() {
-    if (!AppForeground.value || !_permissionPending) return;
-    unawaited(_resumePendingPermission());
+    if (!AppForeground.value) return;
+    if (_permissionPending) {
+      unawaited(_resumePendingPermission());
+      return;
+    }
+    // 回前台对账原生真实状态：SYSTEM_ALERT_WINDOW 在运行中被撤销时，系统会
+    // 直接移除悬浮窗窗口（表现为「点了没反应 / 权限不足」）；Dart 侧缓存必须
+    // 以原生 isOverlayVisible / isServiceRunning 为准，不能继续假装显示中。
+    unawaited(_syncNativeVisibility());
+  }
+
+  Future<void> _syncNativeVisibility() async {
+    if (!_platform.isSupported || _disposed) return;
+    try {
+      final running = await _platform.isServiceRunning();
+      final visible = await _platform.isOverlayVisible();
+      if (_disposed) return;
+      final changed = running != serviceRunning || visible != overlayVisible;
+      serviceRunning = running;
+      overlayVisible = visible;
+      if (!visible) overlayExpanded = false;
+      if (changed && !_disposed) notifyListeners();
+    } catch (_) {
+      // 原生通道不可用：保持现状。
+    }
   }
 
   Future<void> _resumePendingPermission() async {

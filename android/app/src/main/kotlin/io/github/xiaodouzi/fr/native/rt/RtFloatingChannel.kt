@@ -65,6 +65,8 @@ class RtFloatingChannel(
                         e2eOk = call.argument<Boolean>("e2eOk") == true,
                         connecting = call.argument<Boolean>("connecting") == true,
                         targetLabel = call.argument<String>("targetLabel") ?: "电脑",
+                        reconnecting = call.argument<Boolean>("reconnecting") == true,
+                        awaitingAck = call.argument<Boolean>("awaitingAck") == true,
                     )
                     val text = call.argument<String>("text") ?: ""
                     val ok = RtFloatingService.show(context, state, text)
@@ -95,6 +97,8 @@ class RtFloatingChannel(
                         e2eOk = call.argument<Boolean>("e2eOk") == true,
                         connecting = call.argument<Boolean>("connecting") == true,
                         targetLabel = call.argument<String>("targetLabel") ?: "电脑",
+                        reconnecting = call.argument<Boolean>("reconnecting") == true,
+                        awaitingAck = call.argument<Boolean>("awaitingAck") == true,
                     )
                     RtFloatingService.getInstance()?.updateState(state)
                     result.success(true)

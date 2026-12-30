@@ -83,6 +83,9 @@ void main() {
     // 托盘里不再有「显示」「编排」常驻按钮
     expect(find.text('显示'), findsNothing);
     expect(find.text('编排'), findsNothing);
+    // 悬浮窗入口只在页面共享头部（右上角图标），工具行不再重复放按钮
+    expect(find.text('悬浮窗'), findsNothing);
+    expect(find.text('悬浮窗·开'), findsNothing);
   });
 
   testWidgets('快捷键按钮弹 iOS 贴锚点菜单：只列显示/编排，点选各回各的回调', (tester) async {
