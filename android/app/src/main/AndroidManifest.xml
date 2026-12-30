@@ -55,6 +55,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <!-- 实时通话后台保活：Android 14+ 麦克风类型前台服务必需，否则退后台会被系统静音 -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <!-- 远程输入悬浮窗前台保活：specialUse 类型（无时长上限），退后台/锁屏保持 WS 心跳 -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <!-- Android 15 媒体投影额外要求 -->
     <uses-permission android:name="android.permission.CAPTURE_VIDEO_OUTPUT"
         tools:ignore="ProtectedPermissions" />
@@ -331,6 +333,17 @@
             android:name=".native.pigment.PigmentFloatingManager"
             android:exported="false"
             android:foregroundServiceType="mediaProjection" />
+        <!-- 远程输入悬浮窗（圆环 ⇄ 横条输入框）：specialUse 前台服务保活进程与
+             Dart 的 WS 连接；关闭悬浮窗窗口不等于停止服务（连接保持），只有显式
+             断开 / 宿主销毁才停。 -->
+        <service
+            android:name=".native.rt.RtFloatingService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="remote_input_floating_control_keep_ws" />
+        </service>
     </application>
 
     <!-- Required to query activities that can process text, see:

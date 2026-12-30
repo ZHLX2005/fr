@@ -7,6 +7,12 @@
 
 ---
 
+## 2026-12-30
+
+### 远程输入（remotetype）
+
+- **feat** **远程输入新增系统悬浮窗（圆环 ⇄ 横条输入框）**：参考 dsh-go `phone/a11y` 悬浮条设计，新增原生 `native/rt/`（`RtFloatingService` / `RtFloatingChannel` / `RtRingView` / `RtBarView` / `RtOverlayModel`）与 Dart `floating/`（`RtFloatingController` / `RtFloatingPlatform`）+ 共享输入控制器 `RtInputStore`。形态：收起态为 56dp 圆环（实心渐变 + 发丝边 + 顶边高光，主色呼吸环 = 已连接 / 旋转环 = 连接中 / 断口警示环 = 未连接，端到端未确认时右上角警示点；可拖动、松手吸边并记忆位置、闲置 4s 变淡、点按展开、长按关闭悬浮窗）；展开态为从同一圆角（28dp）连续变形成横条输入框（EditText + 清空 / 收起 / 关闭键，左侧状态圆环可拖动整条，返回键 / 点窗口外 / 收起键缩回圆环，输入法弹出时按 IME insets 抬到键盘上方，提示条内联显示 2.6s）。**双向绑定**：页面输入框与原生 EditText 共用 `RtInputStore` 的同一个 `TextEditingController` + `RtTextSync` 管线——任一侧改字都走原有虚拟字符 U+200B、composing 挂起、250ms 防抖、隐藏基线、空框退格映射 PC backspace；原生侧同样维护头部虚拟字符与 composing 挂起 / 1.5s CJK 兜底，发送键 = 句尾换行（enter 模式发送清空落历史，shift_enter 只换行），清空遵循「清空仅影响本地输入」偏好，两个方向都按最后文本去回声。入口在远程输入页头部（右上角悬浮窗图标）与工具行「悬浮窗」按钮；权限走 `SYSTEM_ALERT_WINDOW`：缺权限时跳系统授权页并记 pending，回到前台且已授权自动补开。**会话保活（任务易错点）**：悬浮窗只是输入面，WS/加密全在 Dart `RtSession`；关闭悬浮窗窗口（横条 × / 长按圆环 / 通知栏「关闭悬浮窗」）只 `hideOverlay` 移除窗口，不 dispose 会话、不 drop host、不停服务；原生 `RtFloatingService` 用 `specialUse` 前台服务 + `PARTIAL_WAKE_LOCK` 保活进程/Dart 心跳（匹配 Manifest 新增 `FOREGROUND_SERVICE_SPECIAL_USE` 与 service property），只有通知栏「断开连接」/ `disconnect()` 才停服务并 drop 会话；页面退出时若悬浮窗服务在跑则保持 host attached（不被 15 分钟空闲回收），服务没跑沿用原 detach 契约；从最近任务划掉 App 或 finish Activity 时引擎销毁，原生在 `onTaskRemoved` / `MainActivity.onDestroy` 诚实移除悬浮窗并停服务，不留僵尸圆环。验证：新增 `rt_input_store_test`（8 条：悬浮窗输入→同步、页面侧改控制器双向绑定、空框退格 + 隐藏基线回退、enter/shift_enter 发送、清空偏好、超长截断、同文本不回显）与 `rt_floating_controller_test`（7 条：权限 pending/回前台自动补开、无会话/非 Android、状态与文本双向映射、**退出悬浮窗不断开 WS**、通知栏显式断开、原生事件转发、未开悬浮窗仍 detach）；`flutter test test/core/remotetype` 全过（249 + 15 条）、`flutter analyze` 改动文件 0 issues、`:app:compileDebugKotlin` 与 `:app:processDebugMainManifest` 通过（debug APK 构建验证见提交记录）。
+
 ## 2026-12-27
 
 ### 远程输入（remotetype）

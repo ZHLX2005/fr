@@ -252,7 +252,11 @@ class RtTextSync {
   }
 
   /// 节流后的空框退格：冷却期内只补回虚拟字符、不再向 PC 发退格热键。
-  void _emitEmptyBackspace() {
+  ///
+  /// 控制器监听路径（页面输入框/悬浮窗镜像到控制器）与原生悬浮窗的空框退格
+  /// 事件共用这一个入口——原生侧同样维护着头部虚拟字符，删掉后发来事件，
+  /// 走同一份冷却与隐藏基线回退，避免两条路径各写一套节流规则。
+  void triggerEmptyBackspace() {
     if (_emptyBackspaceCooling) return;
     _emptyBackspaceCooling = true;
     _emptyBackspaceCooldown?.cancel();
@@ -292,7 +296,7 @@ class RtTextSync {
       _setValue(restored);
       _lastVisible = '';
       _lastRaw = restored.text;
-      _emitEmptyBackspace();
+      triggerEmptyBackspace();
       return;
     }
 

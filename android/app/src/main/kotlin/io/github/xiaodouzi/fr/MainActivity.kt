@@ -17,6 +17,8 @@ import io.github.xiaodouzi.fr.native.overlay.FloatingChannel
 import io.github.xiaodouzi.fr.native.overlay.FloatingWindowManager
 import io.github.xiaodouzi.fr.native.pigment.PigmentFloatingManager
 import io.github.xiaodouzi.fr.native.realtime.RealtimeAudioChannel
+import io.github.xiaodouzi.fr.native.rt.RtFloatingChannel
+import io.github.xiaodouzi.fr.native.rt.RtFloatingService
 import io.github.xiaodouzi.fr.native.system.SystemChannel
 import io.github.xiaodouzi.fr.native.novel.NovelVolumeKeyChannel
 import io.github.xiaodouzi.fr.native.volume.VolumeChannel
@@ -38,6 +40,7 @@ class MainActivity : FlutterActivity() {
     private lateinit var volumeChannel: VolumeChannel
     private lateinit var novelVolumeKeyChannel: NovelVolumeKeyChannel
     private lateinit var realtimeAudioChannel: RealtimeAudioChannel
+    private lateinit var rtFloatingChannel: RtFloatingChannel
 
     private var mediaProjectionManager: MediaProjectionManager? = null
     private var regionCaptureReceiver: BroadcastReceiver? = null
@@ -207,6 +210,9 @@ class MainActivity : FlutterActivity() {
         realtimeAudioChannel = RealtimeAudioChannel(messenger, applicationContext) {
             moveTaskToBack(true)
         }
+
+        // 远程输入系统悬浮窗通道（圆环 ⇄ 横条输入框 / 权限 / 状态与文本镜像）
+        rtFloatingChannel = RtFloatingChannel(messenger, applicationContext)
     }
 
     private fun notifyFlutter(method: String, args: Any?) {
@@ -334,6 +340,12 @@ class MainActivity : FlutterActivity() {
         super.onDestroy()
         regionCaptureReceiver?.let { unregisterReceiver(it) }
         aiQuestionReceiver?.let { unregisterReceiver(it) }
+        // Activity / Flutter 引擎销毁（返回退出 App）时 Dart 会话已不可能继续：
+        // 让悬浮窗服务诚实收场，不留一个无法同步的死圆环。
+        try {
+            RtFloatingService.getInstance()?.onHostDestroyed()
+        } catch (_: Throwable) {
+        }
     }
 
     private fun handleIntent(intent: Intent?) {
