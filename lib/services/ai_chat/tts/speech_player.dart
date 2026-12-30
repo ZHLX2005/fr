@@ -6,6 +6,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:just_audio/just_audio.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -45,6 +46,9 @@ abstract class TtsAudioPlayer {
   Future<void> setFilePath(String path);
   Future<void> setAudioSource(AudioSource source, {bool preload});
   Future<void> play();
+
+  /// 清掉 just_audio 的 `playing` 标志（它播完后仍保持 true，不随 completed 复位）。
+  Future<void> pause();
   Future<void> stop();
   Future<void> dispose();
 }
@@ -73,10 +77,34 @@ class _JustAudioPlayerAdapter implements TtsAudioPlayer {
   Future<void> play() => _player.play();
 
   @override
+  Future<void> pause() => _player.pause();
+
+  @override
   Future<void> stop() => _player.stop();
 
   @override
   Future<void> dispose() => _player.dispose();
+}
+
+/// 起播前把 just_audio 的 `playing` 标志复位成 false。
+///
+/// 为什么必须做（第 4 轮反馈「只能读取第一句话」的根因）：
+///  - `AudioPlayer.play()` 会让 Dart 侧的 `playing` 一直保持 true，直到显式
+///    `pause()` / `stop()`；一段播完进入 `completed` 后它**不会**自动变回 false。
+///  - 下一段 `setAudioSource` → `load()` 时，原生 `load()` 先 `player.stop()`
+///    把 playWhenReady 置 false（ExoPlayer 停播），但 Dart 侧 `playing` 仍是 true。
+///  - 随后 `player.play()` 命中 just_audio 的 `if (playing) return;` 直接空返回，
+///    不会向原生发 play 请求：第二句起永远停在「已加载、未播放」，直到 5 分钟
+///    超时被停掉——用户听到的就是「只读第一句」。
+///
+/// 每段起播前先 `pause()`（只有 playing 为 true 时才真的向原生发 pause），把两边
+/// 状态都复位，后面的 `play()` 才会重新下发播放请求。
+Future<void> _resetPlayingFlag(TtsAudioPlayer player) async {
+  try {
+    await player.pause();
+  } catch (e) {
+    debugPrint('[tts-sink] pause before load failed: $e');
+  }
 }
 
 /// 把 just_audio 的 processingState 事件筛成「本次播放真正结束」信号。
@@ -189,6 +217,7 @@ class JustAudioTtsSink implements TtsAudioSink {
     StreamSubscription<ProcessingState>? stateSub;
     try {
       try {
+        await _resetPlayingFlag(player);
         await player.setFilePath(file.path);
       } catch (e, st) {
         playbackError = e;
@@ -202,6 +231,8 @@ class JustAudioTtsSink implements TtsAudioSink {
         if (gate.handle(player.processingState) && !done.isCompleted) {
           done.complete();
         } else if (!done.isCompleted) {
+          debugPrint(
+              '[tts-sink] op=$op play file (state=${player.processingState})');
           unawaited(player.play().catchError((Object e, StackTrace st) {
             playbackError ??= e;
             playbackStack ??= st;
@@ -254,6 +285,11 @@ class JustAudioTtsSink implements TtsAudioSink {
 
       StreamSubscription<ProcessingState>? stateSub;
       try {
+        // 先把上一段播完后残留的 playing=true 复位成 false，否则下面的
+        // play() 会被 just_audio 直接空返回（见 _resetPlayingFlag）。
+        await _resetPlayingFlag(player);
+        if (op != _op) return; // pause 期间被 stop / 更新的请求顶掉了
+
         // 等新 source 装好（playlist 换源 + 播放器开始缓冲/ready）；期间上游
         // 出错就直接结束等待。注意不能再像旧实现那样在换 source 之前监听
         // processingStateStream——那个流会重放上一段残留的 completed。
@@ -275,6 +311,8 @@ class JustAudioTtsSink implements TtsAudioSink {
           if (gate.handle(player.processingState) && !done.isCompleted) {
             done.complete();
           } else if (!done.isCompleted) {
+            debugPrint(
+                '[tts-sink] op=$op play (state=${player.processingState})');
             unawaited(player.play().catchError((Object e, StackTrace st) {
               streamError ??= e;
               streamStack ??= st;
@@ -292,6 +330,8 @@ class JustAudioTtsSink implements TtsAudioSink {
         await feed.cancel();
         buffer.close();
       }
+      debugPrint(
+          '[tts-sink] op=$op done state=${player.processingState} bytes=${buffer.length}');
       if (streamError != null) {
         Error.throwWithStackTrace(
           streamError!,

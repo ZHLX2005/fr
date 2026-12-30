@@ -17,11 +17,16 @@ const _tts = TtsConfig(enabled: true, voiceId: 'v1', apiKey: 'k');
 
 Future<void> _pump() => Future<void>.delayed(const Duration(milliseconds: 10));
 
-/// 模拟 just_audio.AudioPlayer 在真机上的关键时序：
+/// 模拟 just_audio.AudioPlayer 在真机上的关键时序（严格对照 just_audio 0.9.46
+/// 的 Dart 实现与 Android 原生 AudioPlayer.java）：
 ///  - processingStateStream 是 BehaviorSubject：listen 时立刻重放上一次状态；
-///  - 上一段播完后状态停在 completed，且 playing(playWhenReady) 仍为 true；
+///  - 上一段播完后状态停在 completed，且 playing 仍为 true（just_audio 文档：
+///    playing 要等到 pause()/stop() 才变 false）；
+///  - play() 在 playing 已为 true 时直接 return，不会向原生发 play 请求；
+///  - 换 source 时原生 load() 先 player.stop() 把 playWhenReady 置 false，
+///    但 Dart 侧 playing 不受影响（仍可能是 true）；
 ///  - stop() 不广播新状态（processingState 保持原值）；
-///  - 换 source 时旧连接断开；只有本次音频流真正读完 + 已请求播放才会 completed。
+///  - 只有本次音频流真正读完 + 已请求播放才会 completed。
 class _FakePlayer implements TtsAudioPlayer {
   _FakePlayer({ProcessingState initial = ProcessingState.completed})
       : _state = initial;
@@ -29,6 +34,10 @@ class _FakePlayer implements TtsAudioPlayer {
   final StreamController<ProcessingState> _ctrl =
       StreamController<ProcessingState>.broadcast();
   ProcessingState _state;
+
+  /// just_audio Dart 侧的 `playing`：play() 置 true，播完 completed 后保持 true，
+  /// 只有 pause()/stop() 才清零。
+  bool playing = false;
   bool playWhenReady = false;
   bool _fileSource = false;
   bool _ready = false;
@@ -40,6 +49,7 @@ class _FakePlayer implements TtsAudioPlayer {
 
   int setAudioSourceCalls = 0;
   int playCalls = 0;
+  int pauseCalls = 0;
   int stopCalls = 0;
   int completedEmits = 0;
   final List<int> consumed = [];
@@ -71,6 +81,9 @@ class _FakePlayer implements TtsAudioPlayer {
   @override
   Future<void> setAudioSource(AudioSource source, {bool preload = true}) async {
     setAudioSourceCalls++;
+    // 原生 load() 第一步 Player.stop()：ExoPlayer 的 playWhenReady 被置 false。
+    // Dart 侧 playing 不会跟着变——这正是第二句起播不出来的原因。
+    playWhenReady = false;
     await _sourceSub?.cancel();
     _sourceSub = null;
     _fileSource = false;
@@ -98,6 +111,7 @@ class _FakePlayer implements TtsAudioPlayer {
 
   @override
   Future<void> setFilePath(String path) async {
+    playWhenReady = false;
     await _sourceSub?.cancel();
     _sourceSub = null;
     _fileSource = true;
@@ -113,6 +127,10 @@ class _FakePlayer implements TtsAudioPlayer {
   @override
   Future<void> play() async {
     playCalls++;
+    // 与 just_audio.AudioPlayer.play() 一致：playing 已为 true 时直接空返回，
+    // 不向原生下发 play 请求（原生 playWhenReady 仍是被 load() 清掉的 false）。
+    if (playing) return;
+    playing = true;
     playWhenReady = true;
     if (_fileSource && _ready && !_reportedCompleted) {
       _reportedCompleted = true;
@@ -124,8 +142,18 @@ class _FakePlayer implements TtsAudioPlayer {
   }
 
   @override
+  Future<void> pause() async {
+    // 与 just_audio.AudioPlayer.pause() 一致：!playing 时直接返回。
+    if (!playing) return;
+    pauseCalls++;
+    playing = false;
+    playWhenReady = false;
+  }
+
+  @override
   Future<void> stop() async {
     stopCalls++;
+    playing = false;
     playWhenReady = false;
     await _sourceSub?.cancel();
     _sourceSub = null;
@@ -284,6 +312,59 @@ void main() {
         expect(player.consumed, chunk);
       }
       expect(player.completedEmits, 3);
+    });
+
+    test('第一句播完后 playing 残留 true：第二句必须先复位 playing 才能真正起播', () async {
+      final player = _FakePlayer(initial: ProcessingState.completed);
+      final sink = JustAudioTtsSink(createPlayer: () => player);
+
+      final c1 = StreamController<List<int>>();
+      final f1 = sink.playStream(c1.stream, format: 'mp3');
+      await _pump();
+      c1.add([1, 2]);
+      await c1.close();
+      await f1.timeout(const Duration(seconds: 1));
+      // just_audio 的 playing 播完后不会自动变 false（要靠 pause/stop）。
+      expect(player.playing, isTrue);
+
+      player.consumed.clear();
+      final c2 = StreamController<List<int>>();
+      final f2 = sink.playStream(c2.stream, format: 'mp3');
+      await _pump();
+      c2.add([3, 4, 5]);
+      await c2.close();
+      await f2.timeout(
+        const Duration(seconds: 1),
+        onTimeout: () => fail('第二句没有起播：playing 残留 true 时 play() 被 just_audio 空返回'),
+      );
+      expect(player.consumed, [3, 4, 5]);
+      expect(player.completedEmits, 2);
+      expect(player.pauseCalls, 1, reason: '起播前必须显式 pause() 复位 playing');
+    });
+
+    test('连续三句走真实 sink（假播放器）：每句都完整播完，不会只播第一句', () async {
+      final player = _FakePlayer(initial: ProcessingState.idle);
+      final sink = JustAudioTtsSink(createPlayer: () => player);
+      final tts = _FakeTtsClient();
+      final speech = VoiceSpeechPlayer(client: tts, sink: sink);
+
+      speech.enqueue('第一句。', _tts);
+      speech.enqueue('第二句。', _tts);
+      speech.enqueue('第三句。', _tts);
+      tts.streamOf('第一句。').add(Uint8List.fromList([1, 1]));
+      await tts.streamOf('第一句。').close();
+      tts.streamOf('第二句。').add(Uint8List.fromList([2, 2]));
+      await tts.streamOf('第二句。').close();
+      tts.streamOf('第三句。').add(Uint8List.fromList([3, 3]));
+      await tts.streamOf('第三句。').close();
+      await speech.flush().timeout(
+            const Duration(seconds: 2),
+            onTimeout: () => fail('三句没有依次播完'),
+          );
+      expect(tts.spoken, ['第一句。', '第二句。', '第三句。']);
+      expect(player.consumed, [1, 1, 2, 2, 3, 3]);
+      expect(player.completedEmits, 3);
+      expect(speech.isSpeaking, isFalse);
     });
 
     test('上游合成流报错时抛出原始错误', () async {
