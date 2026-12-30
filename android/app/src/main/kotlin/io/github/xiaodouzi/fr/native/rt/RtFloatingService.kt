@@ -499,6 +499,8 @@ class RtFloatingService : Service(), RtBarView.Listener {
     }
 
     private fun removeBarWindow() {
+        // 窗口移除前兜底补发一次尚未上报的文本（语音听写卡在输入框里的情况）。
+        barView?.flushPendingTextNow()
         barView?.let {
             try {
                 windowManager.removeView(it)

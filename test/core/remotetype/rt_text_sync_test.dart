@@ -438,5 +438,58 @@ void main() {
         h.dispose();
       });
     });
+
+    test('语音听写滞留合成区：1.5s 兜底补发已成形汉字，且不重复上传；纯拼音中间态不发', () {
+      fakeAsync((async) {
+        final h = _Harness();
+        // 纯拼音拼写：等待超过 1.5s 也不该把半截拼音推给电脑
+        h.controller.value = const TextEditingValue(
+          text: 'nihao',
+          selection: TextSelection.collapsed(offset: 5),
+          composing: TextRange(start: 0, end: 5),
+        );
+        async.elapse(const Duration(seconds: 2));
+        expect(h.session.sentTexts, isEmpty);
+
+        // 语音听写把汉字长期留在合成区（输入法不结束合成）
+        h.controller.value = const TextEditingValue(
+          text: '今天天气不错',
+          selection: TextSelection.collapsed(offset: 6),
+          composing: TextRange(start: 0, end: 6),
+        );
+        async.elapse(const Duration(milliseconds: 1400));
+        expect(h.session.sentTexts, isEmpty, reason: '1.5s 内继续等输入法收尾');
+        async.elapse(const Duration(milliseconds: 400));
+        expect(h.session.sentTexts, ['今天天气不错'], reason: '1.5s 兜底补发整段汉字');
+
+        // 合成区仍挂着同一段文本：不得反复重发
+        async.elapse(const Duration(seconds: 2));
+        expect(h.session.sentTexts, ['今天天气不错']);
+
+        // 语音继续追加识别文本（仍在合成区）：再次兜底补发新的全量
+        h.controller.value = const TextEditingValue(
+          text: '今天天气不错啊',
+          selection: TextSelection.collapsed(offset: 7),
+          composing: TextRange(start: 0, end: 7),
+        );
+        async.elapse(const Duration(milliseconds: 1800));
+        expect(h.session.sentTexts, ['今天天气不错', '今天天气不错啊']);
+        h.dispose();
+      });
+    });
+
+    test('非汉字合成（语音带空格 / 标点听写）同样走 1.5s 兜底上传', () {
+      fakeAsync((async) {
+        final h = _Harness();
+        h.controller.value = const TextEditingValue(
+          text: 'hello world',
+          selection: TextSelection.collapsed(offset: 11),
+          composing: TextRange(start: 0, end: 11),
+        );
+        async.elapse(const Duration(milliseconds: 1800));
+        expect(h.session.sentTexts, ['hello world']);
+        h.dispose();
+      });
+    });
   });
 }

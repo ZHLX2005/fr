@@ -78,6 +78,9 @@ class RtTextSync {
   // 清空但文本不变）那帧只有 controller 监听能捕获——语音文字卡同步的根因
   bool _wasComposing = false;
   String _lastVisible = '';
+  // 最近一次排进同步的可见文本：和 _lastVisible 分开——合成期 _lastVisible 会
+  // 跟着中间态推进但并未排同步，兜底计时器要据此判断「这段文本到底发过没有」
+  String _lastQueuedVisible = '';
   // 上一帧控制器原文：空框退格判据要求上一帧恰好是「仅头部虚拟字符」，
   // 避免 IME 提交/清空过程的瞬时 raw 变空被误判成退格。
   String _lastRaw = '';
@@ -147,6 +150,7 @@ class RtTextSync {
     _lastVisible = '';
     _lastRaw = v.text;
     _wasComposing = false;
+    _lastQueuedVisible = '';
     _base = '';
     _lastSyncedPayload = '';
   }
@@ -241,6 +245,7 @@ class RtTextSync {
     _lastVisible = visible;
     _lastRaw = v.text;
     _wasComposing = false;
+    _lastQueuedVisible = visible;
     _base = '';
   }
 
@@ -321,13 +326,27 @@ class RtTextSync {
       _lastVisible = visible;
       _composingTimer?.cancel();
       _composingTimer = Timer(const Duration(milliseconds: 1500), () {
+        if (_disposed) return;
         final vv = controller.value;
-        if (_disposed || vv.composing == TextRange.empty) return;
-        if (_hasCjk(vv.composing.textInside(vv.text))) {
-          _lastVisible = rtVisibleText(vv.text);
-          _lastRaw = vv.text;
-          scheduleSync();
+        final latest = rtVisibleText(vv.text);
+        final stillComposing = vv.composing != TextRange.empty;
+        if (stillComposing) {
+          // 语音听写常把已识别汉字长期留在合成区：合成区已是成形内容（非纯拼音）
+          // 且还没排过同步才补发，纯拼音中间态继续等合成结束。
+          final composingText = vv.composing.textInside(vv.text);
+          if (_isPinyinLike(composingText) || latest == _lastQueuedVisible) {
+            return;
+          }
+        } else if (latest == _lastQueuedVisible) {
+          // 合成已在计时器触发前静默结束（部分输入法 finishComposingText 不改
+          // 文本、也不触发监听）：只有这段文本还没排过同步才补发，避免漏同步。
+          return;
+        } else {
+          _wasComposing = false;
         }
+        _lastVisible = latest;
+        _lastRaw = vv.text;
+        scheduleSync();
       });
       return;
     }
@@ -341,14 +360,15 @@ class RtTextSync {
     }
   }
 
-  /// 是否含 CJK 统表汉字（语音识别中间结果；拼音拼写中间态只含 ASCII）
-  static bool _hasCjk(String s) {
+  /// 纯拼音拼写中间态（只有拉丁字母 / 分隔撇号）；其余（汉字 / 空格 / 标点 /
+  /// 数字）视为已成形内容。与原生 RtBarView.isPinyinLike 同源。
+  static bool _isPinyinLike(String s) {
+    if (s.isEmpty) return true;
     for (final r in s.runes) {
-      if ((r >= 0x4E00 && r <= 0x9FFF) || (r >= 0x3400 && r <= 0x4DBF)) {
-        return true;
-      }
+      final latin = (r >= 0x41 && r <= 0x5A) || (r >= 0x61 && r <= 0x7A) || r == 0x27;
+      if (!latin) return false;
     }
-    return false;
+    return true;
   }
 
   /// 立即排一笔同步（输入合成收尾、切发送模式、历史回填共用入口）。
@@ -356,6 +376,7 @@ class RtTextSync {
     if (_disposed) return;
     final session = resolveSession();
     if (session == null) return;
+    _lastQueuedVisible = rtVisibleText(controller.text);
     // 端到端未确认：延迟 10s 仍无 ACK 才提示一次（正常 ACK 往返 < 1s；
     // 2s 的 ackTimeout / 断线重连各有独立事件负责提示，这里只做最后兜底，
     // 主要覆盖「两边 key 不一致、PC 解不开所以永远不回 ACK」的情况）

@@ -7,6 +7,12 @@
 
 ---
 
+## 2026-12-31
+
+### 远程输入（remotetype）
+
+- **fix** **悬浮窗语音听写文字不自动同步、需敲一下键盘才触发（任务 #46 第 3 轮）**：根因在原生横条 `RtBarView` —— 旧逻辑只在 `TextWatcher.afterTextChanged` 里上报文本，而输入法自带语音听写时识别文本常整段留在合成区，说完后输入法只清合成区（`finishComposingText`）不改文本内容，`afterTextChanged` 不会触发；旧的 1.5s 合成兜底又写了 `if (!isComposing) return` 直接丢弃「合成已静默结束」这一帧，并且 `lastVisible` 在合成期已被推进，导致后续再也判不出「这段文本还没上报」，只能等用户键盘再敲一下（触发一次文本变化）才整段补发；同时兜底只看合成区是否含 CJK，英文/数字语音听写也发不出去。修复：① 原生横条新增 `lastNotifiedVisible`（与观测用的 `lastVisible` 分开）记录最后真正上报给 Dart 的文本，`setExternalText` 双向记账避免回声；② 统一 `flushPendingText()` 对账补发——合成区消失（含静默结束）即上报，仍在合成中则仅在看门狗（1.5s）/提交/收起时上报，且合成区为成形内容（非纯拼音）或合成区外已有新提交文本才发，纯拼音中间态不把半截拼音推给电脑；③ 新增 400ms 周期监控 `monitorRunnable`（随视图 attach/detach 启停，按文本静默时长判定），即使 `TextWatcher` 某帧没回调也能兜底；④ 输入法发送键 / 回车提交前、收起失焦前、横条窗口移除前各补发一次；⑤ `RtTextSync` 的 Dart 侧 1.5s 合成兜底同步改为同一规则（新增 `_lastQueuedVisible`、放开非拼音合成与静默结束补发、纯拼音仍不发）。验证：`rt_text_sync_test` 新增 2 条（语音汉字滞留合成区 1.5s 兜底补发且不重复、纯拼音超 1.5s 不发、追加识别文本再补发；带空格/标点的非汉字听写同样兜底上传）；`flutter test test/core/remotetype` 276 条全过、`flutter analyze lib/core/remotetype` 0 issues、`:app:compileDebugKotlin` BUILD SUCCESSFUL。仍需真机配合输入法自带语音听写复验（本环境无法模拟真实 IME 语音会话）。
+
 ## 2026-12-30
 
 ### 远程输入（remotetype）

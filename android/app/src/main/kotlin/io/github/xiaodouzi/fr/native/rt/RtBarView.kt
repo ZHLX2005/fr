@@ -84,12 +84,38 @@ class RtBarView(
 
     private var state = initialState
     private var e2eOk = initialE2eOk
+    // 最近一次观测到的 EditText 可见文本（合成中间态也会推进它）
     private var lastVisible = RtTextRules.visible(initialText)
     private var lastRaw = RtTextRules.VIRTUAL_CHAR + lastVisible
-    private var wasComposing = false
+    // 最近一次真正上报给 Dart 的可见文本。必须与 lastVisible 分开：合成期
+    // 文本变化只推进 lastVisible、不立刻上报，若二者共用一个字段，语音听写
+    // 清合成区（不改文本）后就再也判不出「这段还没上报」。
+    private var lastNotifiedVisible = lastVisible
     private var settingText = false
+    private var attached = false
     private var composingRunnable: Runnable? = null
     private var noticeRunnable: Runnable? = null
+
+    // 周期对账监控：TextWatcher 只在文本内容变化时回调，部分输入法（自带语音
+    // 听写）结束合成只清合成区、不改文本内容，afterTextChanged 不会触发；
+    // 定时按「最后已上报文本」对账，把漏报的文本补发出去。合成区里的文本则
+    // 等到静默满 COMPOSING_FALLBACK_MS 再发（等价于无 watcher 也生效的看门狗）。
+    private var monitorLastRaw = ""
+    private var monitorIdleAt = 0L
+    private val monitorRunnable = object : Runnable {
+        override fun run() {
+            if (!attached) return
+            val raw = edit.text?.toString() ?: ""
+            val now = android.os.SystemClock.uptimeMillis()
+            if (raw != monitorLastRaw) {
+                monitorLastRaw = raw
+                monitorIdleAt = now
+            }
+            val idle = now - monitorIdleAt
+            flushPendingText(allowComposing = idle >= COMPOSING_FALLBACK_MS)
+            handler.postDelayed(this, MONITOR_INTERVAL_MS)
+        }
+    }
 
     private val surface = RtSurfaceLayout(context, palette)
     private val row: LinearLayout
@@ -150,20 +176,20 @@ class RtBarView(
             filters = arrayOf(InputFilter.LengthFilter(MAX_VISIBLE + 1))
             setOnEditorActionListener { _, actionId, _ ->
                 if (actionId == EditorInfo.IME_ACTION_SEND) {
-                    listener.onSubmit()
+                    submit()
                     true
                 } else {
                     false
                 }
             }
             // 多行输入框里部分输入法 / 外接键盘会把回车当按键事件发来：
-            // 统一走 onSubmit（由 Dart 决定发送还是补换行），不直接插 \n。
+            // 统一走 submit（由 Dart 决定发送还是补换行），不直接插 \n。
             setOnKeyListener { _, keyCode, event ->
                 val isEnter = keyCode == KeyEvent.KEYCODE_ENTER ||
                     keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
                 if (!isEnter) return@setOnKeyListener false
                 if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
-                    listener.onSubmit()
+                    submit()
                 }
                 // DOWN/UP 都消费，避免 TextView 在多行模式下再补一个换行。
                 true
@@ -281,6 +307,8 @@ class RtBarView(
     }
 
     fun blurAndHideIme() {
+        // 收起 / 失焦前把还没上报的文本补发，别让语音听写内容跟着横条一起藏起来。
+        flushPendingText(allowComposing = true)
         try {
             edit.clearFocus()
             val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
@@ -289,21 +317,34 @@ class RtBarView(
         }
     }
 
+    /** 提交（输入法发送键 / 回车）：先把挂起的文本补发，Dart 再在最新文本后补换行。 */
+    private fun submit() {
+        flushPendingText(allowComposing = true)
+        listener.onSubmit()
+    }
+
+    /** 窗口即将移除（隐藏 / 收起 / 服务停止）前，把还没上报的文本补发一次。 */
+    fun flushPendingTextNow() {
+        flushPendingText(allowComposing = true)
+    }
+
     /** Dart 共享控制器 → 原生输入框：可见文本镜像。同文本跳过，避免回显。 */
     fun setExternalText(text: String, force: Boolean = false) {
         val clamped = if (text.length > MAX_VISIBLE) text.substring(0, MAX_VISIBLE) else text
         val currentEditable = edit.text
         val currentVisible = RtTextRules.visible(currentEditable?.toString() ?: "")
-        if (!force && currentVisible == clamped) return
-        val composing = currentEditable != null && isComposing(currentEditable)
-        if (!force && composing && currentVisible == clamped) return
+        if (!force && currentVisible == clamped) {
+            // 文本本来就一致（Dart 已知这份内容）：同步记账，避免监控把它回声回去。
+            lastNotifiedVisible = clamped
+            return
+        }
         settingText = true
         try {
             changeEditText(RtTextRules.VIRTUAL_CHAR + clamped)
             edit.setSelection((edit.text?.length ?: 0).coerceAtLeast(1))
             lastRaw = RtTextRules.VIRTUAL_CHAR + clamped
             lastVisible = clamped
-            wasComposing = false
+            lastNotifiedVisible = clamped
             composingRunnable?.let { handler.removeCallbacks(it) }
             composingRunnable = null
         } finally {
@@ -343,7 +384,18 @@ class RtBarView(
         if (oldh > 0 && h != oldh) listener.onBarHeightChanged(h)
     }
 
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        attached = true
+        monitorLastRaw = edit.text?.toString() ?: ""
+        monitorIdleAt = android.os.SystemClock.uptimeMillis()
+        handler.removeCallbacks(monitorRunnable)
+        handler.postDelayed(monitorRunnable, MONITOR_INTERVAL_MS)
+    }
+
     override fun onDetachedFromWindow() {
+        attached = false
+        handler.removeCallbacks(monitorRunnable)
         composingRunnable?.let { handler.removeCallbacks(it) }
         noticeRunnable?.let { handler.removeCallbacks(it) }
         composingRunnable = null
@@ -363,10 +415,27 @@ class RtBarView(
         }
     }
 
-    private fun isComposing(s: Editable): Boolean {
-        val start = BaseInputConnection.getComposingSpanStart(s)
-        val end = BaseInputConnection.getComposingSpanEnd(s)
-        return start >= 0 && end >= 0
+    /** 合成区（真实存在的非空 COMPOSING span）；无合成区 / 空合成区都返回 null。 */
+    private fun composingSpan(s: Editable): IntArray? {
+        val a = BaseInputConnection.getComposingSpanStart(s)
+        val b = BaseInputConnection.getComposingSpanEnd(s)
+        if (a < 0 || b < 0) return null
+        val start = minOf(a, b).coerceIn(0, s.length)
+        val end = maxOf(a, b).coerceIn(0, s.length)
+        if (end <= start) return null
+        return intArrayOf(start, end)
+    }
+
+    private fun isComposing(s: Editable): Boolean = composingSpan(s) != null
+
+    /** 纯拼音拼写中间态（只有拉丁字母 / 分隔撇号）；其余（汉字 / 空格 / 标点 / 数字）视为已成形。 */
+    private fun isPinyinLike(s: String): Boolean {
+        if (s.isEmpty()) return true
+        for (ch in s) {
+            if (ch in 'a'..'z' || ch in 'A'..'Z' || ch == '\'') continue
+            return false
+        }
+        return true
     }
 
     private fun visibleOffset(raw: String, offset: Int): Int {
@@ -394,6 +463,60 @@ class RtBarView(
         }
     }
 
+    /**
+     * 把 EditText 里「还没上报给 Dart」的可见文本补发出去（幂等，重复调用无副作用）。
+     *
+     * 任务 #46 第 3 轮根因：输入法自带语音听写时，识别文本往往整段待在合成区里，
+     * 说完后输入法只清合成区（finishComposingText）、不改文本内容——Android 的
+     * TextWatcher 只在文本内容变化时回调 afterTextChanged，清合成区不会触发它；
+     * 旧的 1.5s 兜底又写了 `if (!isComposing) return`，把「合成已静默结束」的
+     * 情况直接丢掉，于是长段语音文字一直停在输入框里、PC 端收不到，直到用户
+     * 再敲一下键盘触发一次文本变化才整段补发。
+     *
+     * 现在统一按「最后已上报的可见文本 lastNotifiedVisible」对账：
+     *   · 合成区消失（含静默结束）或本来就不在合成 → 文本有变化就立刻上报；
+     *   · 仍在合成中且 [allowComposing] = true（看门狗 / 提交 / 收起）→ 合成区
+     *     已是成形内容（非纯拼音），或合成区外已有新的已提交文本时上报；
+     *     纯拼音中间态继续等，不把半截拼音推给电脑；
+     *   · [allowComposing] = false（周期监控）只补发已确定提交的文本。
+     */
+    private fun flushPendingText(allowComposing: Boolean = true) {
+        if (settingText) return
+        val editable = edit.text ?: return
+        val raw = editable.toString()
+        val visible = RtTextRules.visible(raw)
+        val span = composingSpan(editable)
+        if (visible == lastNotifiedVisible) {
+            return
+        }
+        if (span != null) {
+            if (!allowComposing) return
+            val composingText = raw.substring(span[0], span[1])
+            val outsideRaw = raw.substring(0, span[0]) + raw.substring(span[1])
+            val outside = RtTextRules.visible(outsideRaw)
+            val composedLooksDone = !isPinyinLike(composingText)
+            // 合成区里可能只剩拼音，但语音听写结果已被输入法提交到合成区之外。
+            val outsideChanged = outside != lastNotifiedVisible
+            if (!composedLooksDone && !outsideChanged) return
+        }
+        lastVisible = visible
+        lastRaw = raw
+        lastNotifiedVisible = visible
+        listener.onTextChanged(visible)
+    }
+
+    private fun scheduleComposingCheck() {
+        composingRunnable?.let { handler.removeCallbacks(it) }
+        val runnable = object : Runnable {
+            override fun run() {
+                composingRunnable = null
+                flushPendingText(allowComposing = true)
+            }
+        }
+        composingRunnable = runnable
+        handler.postDelayed(runnable, COMPOSING_FALLBACK_MS)
+    }
+
     private fun attachWatcher() {
         edit.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
@@ -414,6 +537,7 @@ class RtBarView(
                     }
                     lastRaw = RtTextRules.VIRTUAL_CHAR
                     lastVisible = ""
+                    lastNotifiedVisible = ""
                     listener.onEmptyBackspace()
                     return
                 }
@@ -423,43 +547,18 @@ class RtBarView(
                 val visible = RtTextRules.visible(normalizedRaw)
                 val visibleChanged = visible != lastVisible
                 lastRaw = normalizedRaw
+                lastVisible = visible
 
                 if (composing) {
-                    wasComposing = true
-                    if (!visibleChanged) return
-                    lastVisible = visible
-                    composingRunnable?.let { handler.removeCallbacks(it) }
-                    val runnable = object : Runnable {
-                        override fun run() {
-                            composingRunnable = null
-                            val text = edit.text ?: return
-                            if (!isComposing(text)) return
-                            val start = BaseInputConnection.getComposingSpanStart(text)
-                            val end = BaseInputConnection.getComposingSpanEnd(text)
-                            val composingText = if (start in 0..end && end <= text.length) {
-                                text.subSequence(start, end).toString()
-                            } else {
-                                ""
-                            }
-                            if (RtTextRules.hasCjk(composingText)) {
-                                val v = RtTextRules.visible(text.toString())
-                                lastVisible = v
-                                lastRaw = text.toString()
-                                listener.onTextChanged(v)
-                            }
-                        }
-                    }
-                    composingRunnable = runnable
-                    handler.postDelayed(runnable, 1500)
+                    if (visibleChanged) scheduleComposingCheck()
                     return
                 }
 
                 composingRunnable?.let { handler.removeCallbacks(it) }
                 composingRunnable = null
-                val was = wasComposing
-                wasComposing = false
-                if (visibleChanged || was) {
-                    lastVisible = visible
+                // 文本没变过（例如只是合成区静默清掉）：看门狗 / 监控已上报过就不重复发。
+                if (visible != lastNotifiedVisible) {
+                    lastNotifiedVisible = visible
                     listener.onTextChanged(visible)
                 }
             }
@@ -467,11 +566,17 @@ class RtBarView(
     }
 
     init {
-    attachWatcher()
-  }
+        attachWatcher()
+    }
 
     companion object {
         const val MAX_VISIBLE = 5000
+
+        /** 合成区长时间不结束时兜底上报（语音听写常长期占着合成区）。 */
+        const val COMPOSING_FALLBACK_MS = 1500L
+
+        /** 周期对账监控间隔：捕捉「文本变了但 TextWatcher 没回调」的输入法行为。 */
+        const val MONITOR_INTERVAL_MS = 400L
     }
 }
 
