@@ -55,6 +55,10 @@ class _FakePlayer implements TtsAudioPlayer {
   final List<int> consumed = [];
   StreamSubscription<List<int>>? _sourceSub;
 
+  /// 记录每次 source.request() 返回的响应（用于断言长度 / Range 语义）。
+  final List<StreamAudioResponse> responses = [];
+  StreamAudioSource? lastSource;
+
   @override
   ProcessingState get processingState => _state;
 
@@ -81,8 +85,8 @@ class _FakePlayer implements TtsAudioPlayer {
   @override
   Future<void> setAudioSource(AudioSource source, {bool preload = true}) async {
     setAudioSourceCalls++;
-    // 原生 load() 第一步 Player.stop()：ExoPlayer 的 playWhenReady 被置 false。
-    // Dart 侧 playing 不会跟着变——这正是第二句起播不出来的原因。
+    // 原生 load() 第一步 Player.stop()：ExoPlayer 的 playWhenReady 被置 false；
+    // Dart 侧 playing 不跟着变（仍可能是上一段留下的 true）。
     playWhenReady = false;
     await _sourceSub?.cancel();
     _sourceSub = null;
@@ -98,7 +102,9 @@ class _FakePlayer implements TtsAudioPlayer {
     }
     _emit(ProcessingState.loading);
     if (source is StreamAudioSource) {
+      lastSource = source;
       final resp = await source.request();
+      responses.add(resp);
       _sourceSub = resp.stream.listen(consumed.addAll, onDone: () {
         _sourceDone = true;
         _emitCompletedIfDone();
@@ -170,6 +176,7 @@ class _FakePlayer implements TtsAudioPlayer {
 class _FakeTtsClient extends MiniMaxTtsClient {
   final Map<String, StreamController<Uint8List>> streams = {};
   final List<String> spoken = [];
+  final List<String> cancelled = [];
 
   _FakeTtsClient()
       : super(client: MockClient((_) async => http.Response('{}', 200)));
@@ -180,7 +187,11 @@ class _FakeTtsClient extends MiniMaxTtsClient {
   @override
   Stream<Uint8List> synthesizeStream(String text, TtsConfig config) async* {
     spoken.add(text);
-    yield* streamOf(text).stream;
+    try {
+      yield* streamOf(text).stream;
+    } finally {
+      cancelled.add(text);
+    }
   }
 }
 
@@ -367,6 +378,64 @@ void main() {
       expect(speech.isSpeaking, isFalse);
     });
 
+    test('整句合成结束后才应答，并给出精确的 contentLength / sourceLength', () async {
+      final player = _FakePlayer(initial: ProcessingState.idle);
+      final sink = JustAudioTtsSink(createPlayer: () => player);
+      final c = StreamController<List<int>>();
+      final fut = sink.playStream(c.stream, format: 'mp3');
+      await _pump();
+      c.add([1, 2, 3]);
+      await _pump();
+      // 合成流还没结束：总长未知，不能应答（未知总长会让 media3 走 IndexSeeker，
+      // 播到末尾后反复重载、永远不到 completed——第 4 轮真机复现的根因）。
+      expect(player.responses, isEmpty, reason: '合成未结束前不应给播放器响应');
+
+      await c.close();
+      await fut.timeout(const Duration(seconds: 1));
+      expect(player.responses, hasLength(1));
+      final resp = player.responses.single;
+      expect(resp.sourceLength, 3);
+      expect(resp.contentLength, 3);
+      expect(resp.offset, 0);
+      expect(resp.rangeRequestsSupported, isTrue);
+      expect(player.consumed, [1, 2, 3]);
+    });
+
+    test('Range 续读（bytes=621-）只回该偏移之后的一段，不会从头再吐整段', () async {
+      final player = _FakePlayer(initial: ProcessingState.idle);
+      final sink = JustAudioTtsSink(createPlayer: () => player);
+      final bytes = List<int>.generate(1000, (i) => i & 0xFF);
+      final c = StreamController<List<int>>();
+      final fut = sink.playStream(c.stream, format: 'mp3');
+      await _pump();
+      c.add(bytes.sublist(0, 600));
+      c.add(bytes.sublist(600));
+      await c.close();
+      await fut.timeout(const Duration(seconds: 1));
+
+      // 模拟 media3 末尾发出的 Range: bytes=621-
+      final src = player.lastSource!;
+      final resp = await src.request(621, null);
+      expect(resp.offset, 621);
+      expect(resp.contentLength, 1000 - 621);
+      expect(resp.sourceLength, 1000);
+      final got = <int>[];
+      await for (final chunk in resp.stream) {
+        got.addAll(chunk);
+      }
+      expect(got, bytes.sublist(621));
+
+      // 带 end 的半开区间同样精确
+      final mid = await src.request(10, 20);
+      expect(mid.offset, 10);
+      expect(mid.contentLength, 10);
+      final midBytes = <int>[];
+      await for (final chunk in mid.stream) {
+        midBytes.addAll(chunk);
+      }
+      expect(midBytes, bytes.sublist(10, 20));
+    });
+
     test('上游合成流报错时抛出原始错误', () async {
       final player = _FakePlayer(initial: ProcessingState.idle);
       final sink = JustAudioTtsSink(createPlayer: () => player);
@@ -392,7 +461,7 @@ void main() {
       );
     });
 
-    test('stop 打断当前播放，并作废排队中的下一次播放', () async {
+    test('stop 打断当前插播，并作废排队中的下一次播放', () async {
       final player = _FakePlayer(initial: ProcessingState.idle);
       final sink = JustAudioTtsSink(createPlayer: () => player);
       final c1 = StreamController<List<int>>();
@@ -401,13 +470,14 @@ void main() {
       c1.add([1]);
       await _pump();
 
+      // 整句还没合成完（source 在等 buffer.done），此时第二段已经在排队。
       final c2 = StreamController<List<int>>();
       final f2 = sink.playStream(c2.stream, format: 'mp3');
       await sink.stop();
       await f1.timeout(const Duration(seconds: 1));
       await f2.timeout(const Duration(seconds: 1));
       expect(player.setAudioSourceCalls, 1, reason: '排队中的第二段应被 stop 作废');
-      expect(player.playCalls, 1, reason: '被打断的那一段不应再补一次 play()');
+      expect(player.playCalls, 0, reason: '合成没结束就被打断，不应再起播');
       expect(player.stopCalls, 1);
       await c1.close();
       // c2 从未被监听（任务被作废），close 的 Future 不会完成，不能 await。
@@ -464,6 +534,47 @@ void main() {
       expect(sink.finishedBytes, [3]);
       expect(player.isSpeaking, isFalse);
       await tts.streamOf('第一句。').close();
+    });
+
+    test('下一句在当前句播放期间就提前开始合成（预取，避免句间空档）', () async {
+      final tts = _FakeTtsClient();
+      final sink = _InterruptibleSink();
+      final player = VoiceSpeechPlayer(client: tts, sink: sink);
+
+      player.enqueue('第一句。', _tts);
+      player.enqueue('第二句。', _tts);
+      await _pump();
+      expect(
+        tts.spoken,
+        ['第一句。', '第二句。'],
+        reason: '第二句应在第一句播放期间就开始预取合成',
+      );
+
+      tts.streamOf('第一句。').add(Uint8List.fromList([1, 2]));
+      await tts.streamOf('第一句。').close();
+      await _pump();
+      tts.streamOf('第二句。').add(Uint8List.fromList([3, 4, 5]));
+      await tts.streamOf('第二句。').close();
+      await player.flush().timeout(const Duration(seconds: 1));
+
+      expect(sink.maxActive, 1);
+      expect(sink.finishedBytes, [2, 3]);
+    });
+
+    test('stop 会取消预取中的合成流（不留后台合成）', () async {
+      final tts = _FakeTtsClient();
+      final sink = _InterruptibleSink();
+      final player = VoiceSpeechPlayer(client: tts, sink: sink);
+      player.enqueue('第一句。', _tts);
+      player.enqueue('第二句。', _tts);
+      await _pump();
+      expect(tts.spoken, ['第一句。', '第二句。']);
+
+      await player.stop();
+      await _pump();
+      expect(tts.cancelled.toSet(), {'第一句。', '第二句。'});
+      await tts.streamOf('第一句。').close();
+      await tts.streamOf('第二句。').close();
     });
 
     test('stop 后 flush 立即返回', () async {

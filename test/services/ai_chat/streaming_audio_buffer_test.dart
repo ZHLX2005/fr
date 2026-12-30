@@ -73,4 +73,46 @@ void main() {
     await done.future.timeout(const Duration(seconds: 1));
     expect(got, [1, 2]);
   });
+
+  test('done 在 close / addError 后完成', () async {
+    final a = GrowingAudioBuffer();
+    var finished = false;
+    unawaited(a.done.then((_) => finished = true));
+    await _tick();
+    expect(finished, isFalse);
+    a.close();
+    await a.done.timeout(const Duration(seconds: 1));
+    expect(finished, isTrue);
+
+    final b = GrowingAudioBuffer();
+    unawaited(b.done);
+    b.addError(StateError('boom'));
+    await b.done.timeout(const Duration(seconds: 1));
+    expect(b.error, isA<StateError>());
+  });
+
+  test('readRange 只吐出 [start, end) 区间，跨块也精确', () async {
+    final buffer = GrowingAudioBuffer();
+    buffer.add([0, 1, 2, 3]);
+    buffer.add([4, 5, 6, 7]);
+    buffer.close();
+    final got = <int>[];
+    await for (final c in buffer.readRange(2, 6)) {
+      got.addAll(c);
+    }
+    expect(got, [2, 3, 4, 5]);
+  });
+
+  test('readRange 在数据边到达边追加时也能按区间截断', () async {
+    final buffer = GrowingAudioBuffer();
+    buffer.add([0, 1]);
+    final got = <int>[];
+    final done = Completer<void>();
+    buffer.readRange(1, 4).listen(got.addAll, onDone: done.complete);
+    await _tick();
+    expect(got, [1]);
+    buffer.add([2, 3, 4, 5]);
+    await done.future.timeout(const Duration(seconds: 1));
+    expect(got, [1, 2, 3]);
+  });
 }

@@ -10,6 +10,7 @@ import 'dart:typed_data';
 class GrowingAudioBuffer {
   final List<Uint8List> _chunks = [];
   final List<StreamController<List<int>>> _readers = [];
+  final Completer<void> _done = Completer<void>();
   int _length = 0;
   bool _closed = false;
   Object? _error;
@@ -22,6 +23,10 @@ class GrowingAudioBuffer {
 
   /// 上游错误（正常结束时为 null）。
   Object? get error => _error;
+
+  /// 生产方结束（[close] 或 [addError]）后完成。播放器需要知道总长才能给出
+  /// 精确的 Content-Length / Range 响应，所以会等这个 Future。
+  Future<void> get done => _done.future;
 
   /// 追加一块音频字节（空块 / 已关闭后忽略）。
   void add(List<int> data) {
@@ -46,6 +51,7 @@ class GrowingAudioBuffer {
       }
     }
     _readers.clear();
+    if (!_done.isCompleted) _done.complete();
   }
 
   /// 上游正常结束。
@@ -56,6 +62,7 @@ class GrowingAudioBuffer {
       if (!reader.isClosed) unawaited(reader.close());
     }
     _readers.clear();
+    if (!_done.isCompleted) _done.complete();
   }
 
   /// 从 [offset] 开始读取：先吐出已缓冲的字节，再转发后续追加的块。
@@ -81,6 +88,48 @@ class GrowingAudioBuffer {
         _readers.remove(controller);
       },
     );
+    return controller.stream;
+  }
+
+  /// 读取 `[start, end)` 区间的字节（[end] 为排他终点，缓冲不足时读到实际末尾为止）。
+  ///
+  /// 用于 Range 响应：播放器按 `Range: bytes=N-` 续读时只回这一段，而不是把
+  /// 整个缓冲从 0 再吐一遍。已缓冲的部分立刻吐出，后续到达的继续转发到 [end]。
+  Stream<List<int>> readRange(int start, int end) {
+    final from = start.clamp(0, _length);
+    if (end <= from) return const Stream<List<int>>.empty();
+    final target = end - from;
+    final controller = StreamController<List<int>>();
+    StreamSubscription<List<int>>? sub;
+    var emitted = 0;
+    controller.onListen = () {
+      sub = readFrom(from).listen(
+        (chunk) {
+          if (emitted >= target) return;
+          final remaining = target - emitted;
+          final part = chunk.length <= remaining
+              ? chunk
+              : chunk.sublist(0, remaining);
+          emitted += part.length;
+          controller.add(part);
+          if (emitted >= target) {
+            final s = sub;
+            sub = null;
+            unawaited(s?.cancel());
+            if (!controller.isClosed) unawaited(controller.close());
+          }
+        },
+        onError: controller.addError,
+        onDone: () {
+          if (!controller.isClosed) unawaited(controller.close());
+        },
+      );
+    };
+    controller.onCancel = () {
+      final s = sub;
+      sub = null;
+      return s?.cancel();
+    };
     return controller.stream;
   }
 

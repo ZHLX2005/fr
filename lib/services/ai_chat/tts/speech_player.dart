@@ -86,19 +86,15 @@ class _JustAudioPlayerAdapter implements TtsAudioPlayer {
   Future<void> dispose() => _player.dispose();
 }
 
-/// 起播前把 just_audio 的 `playing` 标志复位成 false。
+/// 起播前把 just_audio 的 `playing` 标志复位成 false（防御性复位）。
 ///
-/// 为什么必须做（第 4 轮反馈「只能读取第一句话」的根因）：
-///  - `AudioPlayer.play()` 会让 Dart 侧的 `playing` 一直保持 true，直到显式
-///    `pause()` / `stop()`；一段播完进入 `completed` 后它**不会**自动变回 false。
-///  - 下一段 `setAudioSource` → `load()` 时，原生 `load()` 先 `player.stop()`
-///    把 playWhenReady 置 false（ExoPlayer 停播），但 Dart 侧 `playing` 仍是 true。
-///  - 随后 `player.play()` 命中 just_audio 的 `if (playing) return;` 直接空返回，
-///    不会向原生发 play 请求：第二句起永远停在「已加载、未播放」，直到 5 分钟
-///    超时被停掉——用户听到的就是「只读第一句」。
-///
-/// 每段起播前先 `pause()`（只有 playing 为 true 时才真的向原生发 pause），把两边
-/// 状态都复位，后面的 `play()` 才会重新下发播放请求。
+/// just_audio 的 `AudioPlayer.play()` 会让 Dart 侧 `playing` 一直保持 true，
+/// 直到显式 `pause()` / `stop()`；一段播完进入 `completed` 后它不会自动变回
+/// false。换新 source 时原生 `load()` 会先 `player.stop()`，但 Dart 侧 `playing`
+/// 仍是 true，随后的 `player.play()` 会命中 just_audio 的 `if (playing) return;`
+/// 空返回、不再向原生下发 play 请求——这一段能否自动起播就取决于原生侧是否
+/// 还保留 playWhenReady（Android ExoPlayer 会保留并自动起播，其他平台不一定）。
+/// 每段起播前显式 `pause()` 把两边状态都复位，`play()` 就一定真正下发。
 Future<void> _resetPlayingFlag(TtsAudioPlayer player) async {
   try {
     await player.pause();
@@ -137,9 +133,9 @@ class PlaybackCompletionGate {
 /// 基于 just_audio 的播放器。
 ///
 /// - [play]：音频字节落临时文件后播放，播完即删（非流式兜底）。
-/// - [playStream]：音频块持续写入 [GrowingAudioBuffer]，通过 just_audio 的
-///   [StreamAudioSource] + 本地代理以 chunked HTTP 喂给播放器，边合成边播，
-///   不落盘、不等整段合成完成。
+/// - [playStream]：音频块写入 [GrowingAudioBuffer]，合成结束后通过 just_audio 的
+///   [StreamAudioSource] + 本地代理以「已知总长」的响应喂给播放器（不落盘；
+///   详见 [_GrowingStreamAudioSource] 为何必须等整句合成结束再应答）。
 ///
 /// 所有播放任务在同一个播放器上串行执行（[_runExclusive]）；[stop] 会立刻
 /// 打断正在播的那一段并作废还没开始的排队任务。
@@ -377,15 +373,20 @@ class JustAudioTtsSink implements TtsAudioSink {
   }
 }
 
-/// just_audio 流式音频源：通过本地代理返回一个「尚未结束」的 chunked 响应。
+/// just_audio 流式音频源：把 [GrowingAudioBuffer] 里已合成的整句音频喂给播放器。
 ///
-/// `rangeRequestsSupported: false` 让 ExoPlayer 按完整 200 响应从头顺序读取
-/// （TTS 短音频不需要 seek）；[GrowingAudioBuffer.readFrom] 会在新块到达时
-/// 继续吐出字节，直到合成流结束。
-///
-/// 不支持 Range 时响应是整段 200（从偏移 0 开始），所以这里始终 `readFrom(0)`：
-/// 即使客户端带了 `Range: bytes=N-`，按 HTTP 语义 200 响应仍是从头的完整
-/// 内容，由客户端自己跳过前 N 字节。
+/// 第 4 轮真机实测（Android media3 1.9.2 ExoPlayer）确定的约束：
+///  - 不能对「总长未知」的 progressive MP3 返回 chunked 响应（`contentLength`
+///    为 null）。总长未知时 Extractor 会走 `IndexSeeker`：播到末尾读到 EOF 后
+///    才回填精确时长、更新 seekMap，播放器随即按新的 seek 点（MP3 跳过第一帧
+///    后的偏移，实测为 621 字节）重新加载，并把整段音频从头再播一遍，随后
+///    又回到同样的状态——实测每 ~8s 循环一次，`completed` 永远不来，用户听到
+///    的就是「只读第一句 / 第一句反复循环」。
+///  - 因此这里先 `await buffer.done`（整句合成结束），再用精确的
+///    `sourceLength` / `contentLength` 应答（Range 请求按 `offset` + 区间长度
+///    回 206），ExoPlayer 就能正常播完并发出 `completed`。
+///  - 代价是单句要等合成结束才起播；下一句的合成由 [VoiceSpeechPlayer] 提前
+///    预取，句与句之间仍能无缝衔接。
 class _GrowingStreamAudioSource extends StreamAudioSource {
   final GrowingAudioBuffer _buffer;
   final String contentType;
@@ -394,13 +395,25 @@ class _GrowingStreamAudioSource extends StreamAudioSource {
 
   @override
   Future<StreamAudioResponse> request([int? start, int? end]) async {
+    // 等整句合成结束：只有此时才知道总长，才能给 ExoPlayer 一个「已知长度」的
+    // 完整响应（见类注释，未知长度会让 ExoPlayer 进入反复重载的循环）。
+    await _buffer.done;
+    final error = _buffer.error;
+    if (error != null) throw error;
+
+    final total = _buffer.length;
+    final from = (start ?? 0).clamp(0, total);
+    final to = end == null ? total : end.clamp(from, total);
+    final length = to - from;
+    debugPrint('[tts-sink] source request start=$start end=$end '
+        '=> offset=$from length=$length total=$total');
     return StreamAudioResponse(
-      rangeRequestsSupported: false,
-      sourceLength: null,
-      contentLength: null,
-      offset: null,
+      rangeRequestsSupported: true,
+      sourceLength: total,
+      contentLength: length,
+      offset: from,
       contentType: contentType,
-      stream: _buffer.readFrom(0),
+      stream: _buffer.readRange(from, to),
     );
   }
 }
@@ -409,12 +422,49 @@ class _SpeechItem {
   final String text;
   final TtsConfig config;
 
+  StreamController<Uint8List>? _audio;
+  StreamSubscription<Uint8List>? _sub;
+
   _SpeechItem(this.text, this.config);
+
+  /// 开始预取（幂等）：立刻订阅合成流，把到达的分片先缓冲在 controller 里，
+  /// 轮到这句播放时直接消费。播放器要等整句合成结束才起播（见
+  /// [_GrowingStreamAudioSource]），所以提前把下一句合好，句间就不会有空档。
+  Stream<Uint8List> prefetch(MiniMaxTtsClient client) {
+    final existing = _audio;
+    if (existing != null) return existing.stream;
+    final controller = StreamController<Uint8List>();
+    _audio = controller;
+    _sub = client.synthesizeStream(text, config).listen(
+      controller.add,
+      onError: controller.addError,
+      onDone: controller.close,
+      cancelOnError: true,
+    );
+    return controller.stream;
+  }
+
+  /// 取消预取并关闭缓冲（[stop] 清队列时调用）。
+  Future<void> disposePrefetch() async {
+    final sub = _sub;
+    _sub = null;
+    if (sub != null) {
+      try {
+        await sub.cancel();
+      } catch (_) {
+        // 取消失败不影响停止
+      }
+    }
+    final c = _audio;
+    _audio = null;
+    if (c != null && !c.isClosed) unawaited(c.close());
+  }
 }
 
-/// 回复语音播报队列：句子按到达顺序排队，逐句调 MiniMax **流式合成**并
-/// 边合成边播放（首包音频到达即出声）。
+/// 回复语音播报队列：句子按到达顺序排队，逐句调 MiniMax **流式合成**再播放。
 ///
+///  - 每句的合成在轮到它之前就先开始（预取）：当前句播放时下一句已经合成完毕，
+///    弥补「播放器要等整句合成结束才起播」带来的空档
 ///  - 每次合成使用句子入队时绑定的 [TtsConfig] 快照（配置靠参数/ctx 传递）
 ///  - [stop] 可随时打断（客户端发新消息 / 用户点停止），并等被打断的那一段
 ///    真正收尾后才允许下一段开始（同一个播放器不能并发换 source）
@@ -428,6 +478,9 @@ class VoiceSpeechPlayer {
 
   final List<_SpeechItem> _items = [];
   int _nextPlay = 0;
+
+  /// 正在播放的那一句（[stop] 时连同它一起取消预取）。
+  _SpeechItem? _current;
 
   /// 代际：每次 [stop] 自增；旧代的 drain 循环发现代际变了就退出，
   /// 且不再改 speaking 状态。
@@ -455,7 +508,12 @@ class VoiceSpeechPlayer {
   void enqueue(String sentence, TtsConfig config) {
     final text = sentence.trim();
     if (text.isEmpty || !config.canSynthesize) return;
-    _items.add(_SpeechItem(text, config));
+    final item = _SpeechItem(text, config);
+    _items.add(item);
+    // 正在播上一句时，新入队的这句就是「下一句」：立刻开始预取。
+    if (_drainingGen == _generation && _nextPlay == _items.length - 1) {
+      item.prefetch(_client);
+    }
     _kick();
   }
 
@@ -470,11 +528,20 @@ class VoiceSpeechPlayer {
   /// 下一段。
   Future<void> stop() async {
     _generation++;
+    final pending = <_SpeechItem>[
+      ..._items,
+      if (_current != null) _current!,
+    ];
     _items.clear();
+    _current = null;
     _nextPlay = 0;
     _setSpeaking(false);
     final active = _activePlay;
+    // 先打断播放，再收掉预取中的合成流（正在播的那句的音频流也在这里被取消）。
     await _sink.stop();
+    for (final item in pending) {
+      unawaited(item.disposePrefetch());
+    }
     if (active != null) {
       try {
         await active;
@@ -502,16 +569,25 @@ class VoiceSpeechPlayer {
     unawaited(_drain(_generation));
   }
 
+  /// 预取队里下一句（当前句播放期间把下一句合成好）。
+  void _prefetchNext() {
+    if (_nextPlay < _items.length) {
+      _items[_nextPlay].prefetch(_client);
+    }
+  }
+
   Future<void> _drain(int gen) async {
     if (_drainingGen == gen) return;
     _drainingGen = gen;
     try {
       while (gen == _generation && _nextPlay < _items.length) {
         final item = _items[_nextPlay++];
+        _current = item;
         _setSpeaking(true);
+        _prefetchNext();
         Future<void>? playFuture;
         try {
-          final stream = _client.synthesizeStream(item.text, item.config);
+          final stream = item.prefetch(_client);
           playFuture = _sink.playStream(stream, format: 'mp3');
           _activePlay = playFuture;
           await playFuture;
@@ -524,6 +600,7 @@ class VoiceSpeechPlayer {
     } finally {
       if (_drainingGen == gen) _drainingGen = null;
       if (gen == _generation && _nextPlay >= _items.length) {
+        _current = null;
         _setSpeaking(false);
       }
     }
