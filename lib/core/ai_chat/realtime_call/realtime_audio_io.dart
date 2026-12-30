@@ -159,3 +159,21 @@ RealtimeSpeaker defaultRealtimeSpeaker() {
   }
   return UnsupportedRealtimeSpeaker();
 }
+
+/// 通话进行中按返回键“退出 App”时，让 Android 主 Activity 退到后台但**不销毁**
+/// （保留 Flutter 引擎 → WebSocket、帧泵、录音/播放都继续跑；前台保活服务由
+/// 原生 `RealtimeCallService` 维持）。
+///
+/// 若直接 `SystemNavigator.pop()` finish Activity，FlutterActivity 会销毁引擎，
+/// 实时通话立刻断连。返回 true 表示已切到后台；非 Android 或调用失败返回 false。
+Future<bool> minimizeAppForBackgroundCall() async {
+  if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return false;
+  try {
+    final ok = await const MethodChannel('io.github.xiaodouzi.fr/realtime_audio')
+        .invokeMethod<bool>('minimizeApp');
+    return ok ?? false;
+  } catch (e) {
+    debugPrint('实时通话切后台失败: $e');
+    return false;
+  }
+}

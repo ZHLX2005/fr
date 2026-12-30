@@ -203,8 +203,10 @@ class MainActivity : FlutterActivity() {
         // Novel Reader Volume Key Channel
         novelVolumeKeyChannel = NovelVolumeKeyChannel(messenger)
 
-        // 实时通话下行 PCM 播放通道（Android AudioTrack）
-        realtimeAudioChannel = RealtimeAudioChannel(messenger)
+        // 实时通话下行 PCM 播放通道（Android AudioTrack）+ 通话前台保活 + 退后台而不销毁
+        realtimeAudioChannel = RealtimeAudioChannel(messenger, applicationContext) {
+            moveTaskToBack(true)
+        }
     }
 
     private fun notifyFlutter(method: String, args: Any?) {

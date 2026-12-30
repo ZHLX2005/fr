@@ -8,6 +8,7 @@ import 'package:provider/provider.dart' as classic_provider;
 import '../../core/ai_chat/ai_chat_format/format_compatibility_page.dart';
 import '../../core/ai_chat/ai_chat_sports/agent_chat_page.dart';
 import '../../core/ai_chat/assistant_shell_scope.dart';
+import '../../core/ai_chat/realtime_call/realtime_audio_io.dart';
 import '../../core/ai_chat/realtime_call/realtime_call_page.dart';
 import '../../core/ai_chat/realtime_call/realtime_call_provider.dart';
 import '../../core/ai_chat/realtime_call/realtime_call_settings_page.dart';
@@ -338,7 +339,32 @@ class HomePageState extends ConsumerState<HomePage> {
       ref.read(navSelectionRequestProvider.notifier).request(homeId);
       return;
     }
+    // 实时通话进行中：返回键只把 App 退到后台（不 finish Activity、不销毁
+    // Flutter 引擎），配合麦克风类型前台服务让通话在后台/锁屏继续；挂断后
+    // 再按返回才是真正退出应用。
+    final realtimeCall = classic_provider.Provider.of<RealtimeCallProvider>(
+      context,
+      listen: false,
+    );
+    if (realtimeCall.isInCall) {
+      unawaited(_minimizeAppKeepingCall());
+      return;
+    }
     unawaited(SystemNavigator.pop());
+  }
+
+  /// 通话中退到后台：Android 走 moveTaskToBack 保留引擎；失败且已不在通话中
+  /// 则按原逻辑退出，仍在通话中则留在前台，避免直接中断通话。
+  Future<void> _minimizeAppKeepingCall() async {
+    final minimized = await minimizeAppForBackgroundCall();
+    if (minimized || !mounted) return;
+    final stillInCall = classic_provider.Provider.of<RealtimeCallProvider>(
+      context,
+      listen: false,
+    ).isInCall;
+    if (!stillInCall) {
+      unawaited(SystemNavigator.pop());
+    }
   }
 
   Widget _buildMain(

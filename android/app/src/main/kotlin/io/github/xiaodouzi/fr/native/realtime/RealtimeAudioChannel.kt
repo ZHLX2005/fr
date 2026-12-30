@@ -1,5 +1,6 @@
 package io.github.xiaodouzi.fr.native.realtime
 
+import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioManager
@@ -25,8 +26,17 @@ import java.util.ArrayDeque
  * 使用 USAGE_VOICE_COMMUNICATION / CONTENT_TYPE_SPEECH：与 record 的
  * voiceCommunication 录音源 + MODE_IN_COMMUNICATION + 扬声器外放配合，
  * 让系统的声学回声消除（AEC）拿到正确的参考信号，减少外放时模型听到自己。
+ *
+ * 通话保活：start() 成功开启播放后同步拉起 [RealtimeCallService]（麦克风类型
+ * 前台服务 + PARTIAL_WAKE_LOCK），stop() 时关闭——App 退到后台/锁屏后仍能
+ * 保持 WebSocket 连接并继续采集麦克风；minimizeApp 供 Dart 在通话中按返回键
+ * 时把任务切到后台而不销毁 Flutter 引擎。
  */
-class RealtimeAudioChannel(messenger: BinaryMessenger) : MethodChannel.MethodCallHandler {
+class RealtimeAudioChannel(
+    messenger: BinaryMessenger,
+    private val context: Context? = null,
+    private val onMinimizeApp: (() -> Boolean)? = null,
+) : MethodChannel.MethodCallHandler {
 
     companion object {
         const val NAME = "io.github.xiaodouzi.fr/realtime_audio"
@@ -55,6 +65,7 @@ class RealtimeAudioChannel(messenger: BinaryMessenger) : MethodChannel.MethodCal
                 "start" -> {
                     val sampleRate = call.argument<Int>("sampleRate") ?: 24000
                     start(sampleRate)
+                    context?.let { RealtimeCallService.start(it) }
                     result.success(true)
                 }
                 "write" -> {
@@ -72,7 +83,11 @@ class RealtimeAudioChannel(messenger: BinaryMessenger) : MethodChannel.MethodCal
                 }
                 "stop" -> {
                     stop()
+                    context?.let { RealtimeCallService.stop(it) }
                     result.success(true)
+                }
+                "minimizeApp" -> {
+                    result.success(onMinimizeApp?.invoke() ?: false)
                 }
                 else -> result.notImplemented()
             }
