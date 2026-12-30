@@ -43,7 +43,9 @@
 //
 // ## 封顶（参考 Skribbl config + drawguess 归一化）
 //
-//   - 单 stroke 点数 ≤ MAX_STROKE_POINTS（客户端已按 200/批预裁剪）
+//   - 单次 action 点数 ≤ MAX_STROKE_POINTS（客户端已按 200/批预裁剪）；
+//     #172 r1 起同一笔（stroke_id 相同）的多个批次**追加进同一条 path**，
+//     path 的总点数可超过该上限，总量仍受 MAX_TOTAL_POINTS 约束；
 //   - 历史 stroke 数 ≤ MAX_STROKES；总点数 ≤ MAX_TOTAL_POINTS（超限从最旧整条丢弃）
 //   - 猜词 feed 环缓冲 ≤ 20；点/词均服务端洗牌避免泄漏
 //
@@ -313,14 +315,20 @@ end
 
 on_init = function(c, p)
   math.randomseed(os.time())
-  c.host_id = p.device_id
+  -- #172 r1：线上 relay 的 on_init 只收到 initial_params（不含身份字段），
+  -- 身份是 on_join 才给的（alias/device_id）→ 房主改由「首个 join 者」担任。
+  -- 老服务端若仍在 on_init 传 device_id/alias → 沿用旧口径（向后兼容）。
+  local host = p.device_id
+  c.host_id = host
   c.players = {}
-  c.players[p.device_id] = p.alias
   c.order = {}
-  table.insert(c.order, p.device_id)
+  if host ~= nil then
+    c.players[host] = p.alias
+    table.insert(c.order, host)
+  end
   c.ready = {}
   c.scores = {}
-  c.scores[p.device_id] = 0
+  if host ~= nil then c.scores[host] = 0 end
   c.max_players = p.max_players or 8
   c.action_permissions = {
     ACK           = "any",
@@ -346,6 +354,10 @@ on_init = function(c, p)
 end
 
 on_join = function(c, p)
+  -- #172 r1：on_init 没拿到身份时（线上 relay 口径）→ 首个 join 者即房主。
+  if c.host_id == nil then
+    c.host_id = p.device_id
+  end
   if c.players[p.device_id] ~= nil then
     c.players[p.device_id] = p.alias
     return c
@@ -433,10 +445,43 @@ on_action_DRAW = function(c, p)
   if type(width) ~= "number" then width = 4 end
   if width < 1 then width = 1 end
   if width > 24 then width = 24 end
+  -- #172 r1：同一笔的增量批次（stroke_id 相同）追加进同一条 path。
+  -- 客户端按时间窗/点数窗分批上报 → 对端在作画过程中就能看到笔迹增长；
+  -- 撤销仍按「整条 path」撤 → 撤一笔而不是撤最后一批。
+  -- 旧客户端不带 stroke_id → 走下面的「每批一条 path」旧语义（向后兼容）。
+  local sid = p.stroke_id
+  if type(sid) ~= "number" then sid = nil end
   c.paths = c.paths or {}
   c.total_points = c.total_points or 0
+  if sid ~= nil then
+    -- #172 r1：回溯匹配同一条 path（**不只看最后一条**）。
+    -- 为什么要回溯：
+    --   · 旧客户端的「每批一条 path」path 可能夹在两批之间；
+    --   · 客户端分批上报时，到达顺序不保证（HTTP 各自独立往返）。
+    -- 匹配键 = stroke_id + 画手 + 颜色 + 宽度（换色/换宽视为新的一笔）。
+    -- 注意 sid ~= nil 是硬门槛：老 path 没有 stroke_id 字段，
+    -- 若不判空，`path.stroke_id == nil` 会把老 path 误判成同一条。
+    local target = nil
+    for i = #c.paths, 1, -1 do
+      local path = c.paths[i]
+      if path.stroke_id == sid and path.from == p.device_id
+         and path.color == color and path.width == width then
+        target = path
+        break
+      end
+    end
+    if target ~= nil then
+      local base = #target.points
+      for i = 1, n do
+        target.points[base + i] = flat[i]
+      end
+      c.total_points = c.total_points + (n / 2)
+      refresh_mask(c)
+      return c
+    end
+  end
   c.total_points = c.total_points + (n / 2)
-  table.insert(c.paths, { points = flat, color = color, width = width, from = p.device_id })
+  table.insert(c.paths, { points = flat, color = color, width = width, from = p.device_id, stroke_id = sid })
   while c.total_points > MAX_TOTAL_POINTS and #c.paths > 0 do
     local first = table.remove(c.paths, 1)
     c.total_points = c.total_points - (#first.points / 2)

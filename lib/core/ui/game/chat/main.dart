@@ -77,6 +77,13 @@ class BoardChatOverlay extends StatefulWidget {
   /// 发送节流
   final Duration sendThrottle;
 
+  /// #172 r1：composer 面板最大高度（null = 不限，沿用原尺寸）。
+  ///
+  /// 只给「画板下方对话区」这类**可用高度受键盘挤压**的宿主用：把面板压到
+  /// 画板下沿与键盘上沿之间 → 面板既不遮画板、也不被键盘盖住。
+  /// 默认 null → 国际象棋 / 跳棋 / 象棋的浮层行为完全不变。
+  final double? composerMaxHeight;
+
   const BoardChatOverlay({
     super.key,
     required this.events,
@@ -88,6 +95,7 @@ class BoardChatOverlay extends StatefulWidget {
     this.enabled = true,
     this.previewDuration = const Duration(milliseconds: 3000),
     this.sendThrottle = const Duration(milliseconds: 800),
+    this.composerMaxHeight,
   });
 
   @override
@@ -367,6 +375,7 @@ class _BoardChatOverlayState extends State<BoardChatOverlay> {
               // 双 tab 记录面板：本局 ChatEvent 列表（去重显示）
               events: _historyEvents,
               myDeviceId: widget.myDeviceId,
+              maxHeight: widget.composerMaxHeight,
             ),
           ),
       ],

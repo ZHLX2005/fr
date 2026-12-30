@@ -6,8 +6,10 @@
 // word / mask / turn_phase / round_no / total_rounds / winner / order。
 // 客户端只做两件「自我事实」：自己正在画的那一笔（乐观渲染）、自己的 deviceId。
 
+import 'package:flutter/foundation.dart';
 import 'package:xiaodouzi_fr/core/net_engine/relay_v3/relay_v3_transport.dart';
 import '../../../core/game_kit/snapshot/main.dart';
+import 'draw_guess_constants.dart';
 
 export 'draw_guess_script.dart' show kDrawGuessScript;
 export 'draw_guess_constants.dart'
@@ -16,7 +18,9 @@ export 'draw_guess_constants.dart'
         kDrawGuessMaxPlayers,
         kDrawGuessMinPlayers,
         kDgMaxStrokePoints,
-        kDgBatchPoints,
+        kDgStrokeFlushIntervalMs,
+        kDgStrokeMinChunkPoints,
+        kDgStrokeMaxChunkPoints,
         kDgMaxPendingStrokes,
         kDgRoundSeconds,
         kDgTurnEndSeconds,
@@ -39,12 +43,25 @@ class DgStroke {
   final double width;
   final List<double> points; // [x0, y0, x1, y1, ...] 归一化 0..1
 
-  const DgStroke({required this.color, required this.width, required this.points});
+  /// #172 r1：笔画 id（同一笔的增量批次共用一个 id）。
+  ///
+  /// 服务端据此把同一笔的多个批次**追加进同一条 path**（对端作画过程中就能
+  /// 看到笔迹增长），撤销时也只撤掉整笔而不是最后一批。
+  /// 旧客户端 / 旧脚本不带该字段 → null → 服务端按「每批一条 path」旧语义处理。
+  final int? strokeId;
+
+  const DgStroke({
+    required this.color,
+    required this.width,
+    required this.points,
+    this.strokeId,
+  });
 
   Map<String, dynamic> toJson() => {
         'color': color,
         'width': width,
         'points': points,
+        if (strokeId != null) 'stroke_id': strokeId,
       };
 
   factory DgStroke.fromJson(Map<String, dynamic> j) {
@@ -55,10 +72,12 @@ class DgStroke {
         if (v is num) pts.add(v.toDouble());
       }
     }
+    final rawId = j['stroke_id'];
     return DgStroke(
       color: (j['color'] as num?)?.toInt() ?? 0xFF000000,
       width: (j['width'] as num?)?.toDouble() ?? 4.0,
       points: pts,
+      strokeId: rawId is num ? rawId.toInt() : null,
     );
   }
 
@@ -93,6 +112,70 @@ List<DgStroke> dgStrokesFromSnapshot(Snapshot? s) {
     } catch (_) {}
   }
   return out;
+}
+
+/// 画手「正在画」的这一笔（本地乐观渲染，**像素**坐标）。
+///
+/// #172 r1 为什么不是 `ValueNotifier<List<double>>`：
+/// `ValueNotifier` 用 `==` 比较新旧值，而 `List` 的 `==` 是**同一性**比较。
+/// 旧实现原地 `add` 再把同一个实例赋回去 → `old == new` 成立 → **不通知** →
+/// 指针移动时画板层完全不重绘，笔迹看起来「不跟手 / 有延迟」。
+/// 改用 `ChangeNotifier` + 显式 `notifyListeners()`：每次指针移动恰好一次
+/// 重绘通知，且重绘范围仍被 `RepaintBoundary` 限制在画板层。
+class DgLiveStroke extends ChangeNotifier {
+  /// 像素坐标扁平点数组 [x0, y0, x1, y1, ...]（画板本地坐标系）。
+  final List<double> pixels = <double>[];
+
+  /// 当前笔刷颜色（乐观渲染用真实颜色，避免回包后「变色」闪一下）。
+  int color = kDgDefaultColor;
+
+  /// 当前笔刷宽度。
+  double width = kDgDefaultWidth;
+
+  /// #172 r1：这一笔的前缀里，已经被服务端确认的点数。
+  ///
+  /// 实时层只画「未确认段」（已确认前缀交给静态层的权威 path 画）→ 两层
+  /// 不重叠，既不重影也不变粗。
+  int confirmedPoints = 0;
+
+  bool get isEmpty => pixels.isEmpty;
+
+  /// 已落点数量（= pixels.length ~/ 2）。
+  int get pointCount => pixels.length ~/ 2;
+
+  /// 重绘通知计数（#172 r1 测量用：一次手势触发多少次画板重绘）。
+  int repaintCount = 0;
+
+  /// 开始一笔（丢弃上一笔的残留点）。
+  void begin(double x, double y, {required int color, required double width}) {
+    this.color = color;
+    this.width = width;
+    confirmedPoints = 0;
+    pixels
+      ..clear()
+      ..add(x)
+      ..add(y);
+    _notify();
+  }
+
+  /// 追加一个点（每次都通知 → 画板层重绘）。
+  void add(double x, double y) {
+    pixels.add(x);
+    pixels.add(y);
+    _notify();
+  }
+
+  /// 清空（抬手取消 / 已上报完毕）。
+  void clear() {
+    if (pixels.isEmpty) return;
+    pixels.clear();
+    _notify();
+  }
+
+  void _notify() {
+    repaintCount += 1;
+    notifyListeners();
+  }
 }
 
 // ══════════════════════════════════════════════════════════════

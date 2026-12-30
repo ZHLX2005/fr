@@ -20,6 +20,10 @@ class _Composer extends StatefulWidget {
   final List<ChatEvent> events;
   final String myDeviceId;
 
+  /// #172 r1：面板最大高度（null = 不限）。给「画板下方对话区」用：
+  /// 可用高度被键盘挤压时把表情网格压扁，面板整体不越界。
+  final double? maxHeight;
+
   const _Composer({
     required this.emojiBundle,
     required this.fileResolver,
@@ -33,6 +37,7 @@ class _Composer extends StatefulWidget {
     required this.onClose,
     required this.events,
     required this.myDeviceId,
+    this.maxHeight,
   });
 
   @override
@@ -75,6 +80,9 @@ class _ComposerState extends State<_Composer> {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final maxH = widget.maxHeight;
+    final tabContent =
+        _tab == 'emoji' ? _buildEmojiGrid(scheme) : _buildHistoryList(scheme);
     return Material(
       color: Colors.white,
       shape: RoundedRectangleBorder(
@@ -86,7 +94,13 @@ class _ComposerState extends State<_Composer> {
       elevation: 8,
       shadowColor: Colors.black.withValues(alpha: 0.14),
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 240),
+        constraints: BoxConstraints(
+          maxWidth: 240,
+          // #172 r1：宿主给高度上限时把表情/记录区压扁（Flexible），
+          // 面板整体不越界 → 不遮画板、不被键盘盖住。
+          // null = 不限（沿用原尺寸）。
+          maxHeight: maxH ?? double.infinity,
+        ),
         child: Padding(
           // mock: padding: 8px 4px 8px 8px (LTRB) — top 从 4 → 8
           padding: const EdgeInsets.fromLTRB(8, 8, 4, 8),
@@ -98,10 +112,10 @@ class _ComposerState extends State<_Composer> {
               _buildHead(scheme),
               const SizedBox(height: 6),
               // tab 内容区
-              if (_tab == 'emoji')
-                _buildEmojiGrid(scheme)
+              if (maxH != null)
+                Flexible(child: tabContent)
               else
-                _buildHistoryList(scheme),
+                tabContent,
               const SizedBox(height: 6),
               // 文字输入 + 发送（底部固定）
               _buildInputRow(scheme),

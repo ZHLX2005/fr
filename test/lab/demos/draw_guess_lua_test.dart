@@ -208,8 +208,48 @@ void main() {
       expect('c.private_viewers ='.allMatches(script), hasLength(2));
     });
 
-    test('#153 对话系统：共享 EMOJI/CHAT 段已拼入，旧 EMOTE 退役', () {
+    test('#172 r1 DRAW：stroke_id 增量批次追加进同一条 path，旧语义向后兼容', () {
       final script = kDrawGuessScript;
+      // stroke_id 读取 + 同笔追加分支
+      expect(script, contains('local sid = p.stroke_id'));
+      expect(script, contains('path.stroke_id == sid'));
+      expect(script, contains('stroke_id = sid'));
+      // 追加分支提前 return（不再 insert 新 path）
+      final draw = script.substring(
+        script.indexOf('on_action_DRAW = function'),
+        script.indexOf('on_action_CLEAR = function'),
+      );
+      expect(draw, contains('target.points[base + i] = flat[i]'));
+      // sid 为 nil（老客户端）时不得进入匹配：老 path 没有 stroke_id 字段，
+      // 不判空会把 `path.stroke_id == nil` 误判成同一条。
+      expect(draw, contains('if sid ~= nil then'));
+      expect(draw, isNot(contains('if sid ~= nil and #c.paths > 0 then')));
+      // 回溯匹配（不只看最后一条 path）：老 path 可能夹在批次之间
+      expect(draw, contains('for i = #c.paths, 1, -1 do'));
+    });
+
+    test('#172 r1 建房身份兜底：on_init 无身份时由首个 join 者当房主', () {
+      final script = kDrawGuessScript;
+      final init = script.substring(
+        script.indexOf('on_init = function'),
+        script.indexOf('on_join = function'),
+      );
+      // 线上 relay 的 on_init 只给 initial_params（无 device_id/alias）
+      expect(init, contains('local host = p.device_id'));
+      expect(init, contains('if host ~= nil then'));
+      // 不得再有裸用 p.device_id 的建表（否则线上建房 422）
+      expect(init, isNot(contains('c.players[p.device_id] = p.alias')));
+      expect(init, isNot(contains('table.insert(c.order, p.device_id)')));
+      // on_join 兜底设房主
+      final join = script.substring(
+        script.indexOf('on_join = function'),
+        script.indexOf('on_leave = function'),
+      );
+      expect(join, contains('if c.host_id == nil then'));
+      expect(join, contains('c.host_id = p.device_id'));
+    });
+
+    test('#153 对话系统：共享 EMOJI/CHAT 段已拼入，旧 EMOTE 退役', () {      final script = kDrawGuessScript;
       // 与国际象棋同一套共享段（assembleLuaScript 拼装）
       expect(script, contains('on_action_EMOJI = function'));
       expect(script, contains('on_action_CHAT = function'));
