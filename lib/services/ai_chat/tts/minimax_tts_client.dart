@@ -59,10 +59,23 @@ class TtsException implements Exception {
       'TtsException(${statusCode ?? '-'}): $message';
 }
 
+/// 一次流式合成响应行里解析出的片段（`data: {...}`）。
+class TtsStreamLine {
+  /// 本帧音频的 hex 字符串（可能为空）。
+  final String? hex;
+
+  /// 1=增量分片；2=结尾帧（audio 是带元数据的完整音频，若前面已收到增量分片
+  /// 则丢弃，避免把整段音频重复播一遍）。
+  final int? status;
+
+  const TtsStreamLine({this.hex, this.status});
+}
+
 /// MiniMax 语音合成客户端（客户端直连，密钥全部来自传入的 [TtsConfig]）。
 ///
 /// 接口与 `voice/minimax_voice.py` 对齐：
-///  - `POST {baseUrl}/v1/t2a_v2` 同步合成，`output_format=hex` 返回 hex 音频
+///  - `POST {baseUrl}/v1/t2a_v2` 同步合成（stream=false，返回整段 hex）或
+///    流式合成（stream=true，SSE 帧 `data: {"data":{"audio":"<hex>","status":1}}`）
 ///  - 密钥回退顺序：TokenPlan 订阅 Key → 按量付费 API Key
 ///  - `POST {baseUrl}/v1/get_voice` 查询可用音色（设置页选音色用）
 ///
@@ -119,24 +132,7 @@ class MiniMaxTtsClient {
       throw const TtsException('未选择音色 voiceId');
     }
 
-    final body = {
-      'model': config.normalizedModel,
-      'text': trimmed,
-      'stream': false,
-      'voice_setting': {
-        'voice_id': voiceId,
-        'speed': 1.0,
-        'vol': 1.0,
-        'pitch': 0,
-      },
-      'audio_setting': {
-        'sample_rate': 32000,
-        'bitrate': 128000,
-        'format': 'mp3',
-        'channel': 1,
-      },
-      'output_format': 'hex',
-    };
+    final body = _buildRequestBody(config, trimmed, stream: false);
 
     TtsException? lastErr;
     for (var i = 0; i < keys.length; i++) {
@@ -158,6 +154,161 @@ class MiniMaxTtsClient {
       }
     }
     throw lastErr ?? const TtsException('MiniMax 合成失败');
+  }
+
+  /// 流式合成一段文本：`stream=true` 请求，逐帧产出音频字节（mp3 分片）。
+  ///
+  /// 与 [synthesize] 的区别是音频边合成边到达，调用方可以立刻开始播放。
+  /// 密钥回退只在**还没产出任何音频**时发生（鉴权/额度类错误可以换下一把
+  /// Key 重来；已经播出去的音频无法撤回，中途出错直接抛出）。
+  ///
+  /// MiniMax 流式帧格式（2026-12-30 实测）：
+  ///  - `data: {"data":{"audio":"<hex>","status":1}}` 若干帧，依次拼接就是
+  ///    带 ID3 头的完整 mp3；
+  ///  - 最后一帧 `status:2` 的 `audio` 是「元数据头 + 整段音频」的完整文件
+  ///    （长度比增量拼接多出一个 ID3/AIGC 头），前面已有增量分片时直接忽略，
+  ///    只有短文本只返回单帧 status=2 时才用它兜底。
+  Stream<Uint8List> synthesizeStream(String text, TtsConfig config) async* {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) {
+      throw const TtsException('合成文本为空');
+    }
+    final keys = config.orderedKeys;
+    if (keys.isEmpty) {
+      throw const TtsException('未配置 MiniMax 密钥（TokenPlan Key 或 API Key）');
+    }
+    final voiceId = config.voiceId.trim();
+    if (voiceId.isEmpty) {
+      throw const TtsException('未选择音色 voiceId');
+    }
+
+    TtsException? lastErr;
+    for (final key in keys) {
+      var emitted = false;
+      try {
+        await for (final chunk in _streamSynthesizeOnce(config, key, trimmed)) {
+          if (chunk.isEmpty) continue;
+          emitted = true;
+          yield chunk;
+        }
+      } on TtsException catch (e) {
+        if (emitted) rethrow;
+        if (!e.shouldTryNextKey) rethrow;
+        lastErr = e;
+        continue;
+      } catch (e) {
+        if (emitted) rethrow;
+        lastErr = TtsException('请求 MiniMax 失败: $e');
+        continue;
+      }
+      if (emitted) return;
+      // 请求成功但没有产出任何音频：不是 Key 的问题，直接报错。
+      throw const TtsException('MiniMax 返回的音频为空');
+    }
+    throw lastErr ?? const TtsException('MiniMax 合成失败');
+  }
+
+  /// 单把 Key 的流式合成（不负责回退）。
+  Stream<Uint8List> _streamSynthesizeOnce(
+    TtsConfig config,
+    String key,
+    String text,
+  ) async* {
+    final req = http.Request(
+      'POST',
+      Uri.parse('${config.normalizedBaseUrl}/v1/t2a_v2'),
+    );
+    req.headers['Authorization'] = 'Bearer $key';
+    req.headers['Content-Type'] = 'application/json';
+    req.headers['Accept'] = 'text/event-stream';
+    req.body = jsonEncode(_buildRequestBody(config, text, stream: true));
+
+    final resp = await _client.send(req).timeout(const Duration(seconds: 60));
+    if (resp.statusCode != 200) {
+      final body = await resp.stream.bytesToString();
+      final summary = body.length > 200 ? body.substring(0, 200) : body;
+      throw TtsException('HTTP ${resp.statusCode}: $summary',
+          statusCode: resp.statusCode);
+    }
+
+    var emittedAny = false;
+    // 个别帧的 hex 可能在字节边界外多出一个半字节：留到下一帧拼起来再解码，
+    // 避免因为 odd-length 直接抛 FormatException 中断整段流。
+    var carry = '';
+    await for (final line in resp.stream
+        .transform(utf8.decoder)
+        .transform(const LineSplitter())) {
+      final parsed = parseTtsStreamLine(line);
+      if (parsed == null) continue;
+      final rawHex = parsed.hex?.trim() ?? '';
+      if (rawHex.isEmpty) continue;
+      // status=2 的 audio 是完整音频（含元数据重复）；已发过增量分片时丢弃。
+      if (parsed.status == 2 && emittedAny) continue;
+      var hex = carry + rawHex;
+      if (hex.length.isOdd) {
+        carry = hex.substring(hex.length - 1);
+        hex = hex.substring(0, hex.length - 1);
+      } else {
+        carry = '';
+      }
+      if (hex.isEmpty) continue;
+      final bytes = decodeHex(hex);
+      if (bytes.isEmpty) continue;
+      emittedAny = true;
+      yield bytes;
+    }
+  }
+
+  Map<String, dynamic> _buildRequestBody(
+    TtsConfig config,
+    String text, {
+    required bool stream,
+  }) {
+    return {
+      'model': config.normalizedModel,
+      'text': text,
+      'stream': stream,
+      'voice_setting': {
+        'voice_id': config.voiceId.trim(),
+        'speed': 1.0,
+        'vol': 1.0,
+        'pitch': 0,
+      },
+      'audio_setting': {
+        'sample_rate': 32000,
+        'bitrate': 128000,
+        'format': 'mp3',
+        'channel': 1,
+      },
+      'output_format': 'hex',
+    };
+  }
+
+  /// 解析 MiniMax 流式响应的一行：兼容 `data: {json}` 与裸 JSON 行；注释/心跳
+  /// 行返回 null；`base_resp.status_code != 0` 直接抛 [TtsException]。
+  static TtsStreamLine? parseTtsStreamLine(String line) {
+    final s = line.trim();
+    if (s.isEmpty) return null;
+    String payload;
+    if (s.startsWith('data:')) {
+      payload = s.substring(5).trim();
+    } else if (s.startsWith('{')) {
+      payload = s;
+    } else {
+      return null;
+    }
+    if (payload.isEmpty || payload == '[DONE]') return null;
+    final decoded = jsonDecode(payload);
+    if (decoded is! Map<String, dynamic>) return null;
+    _throwIfBaseError(decoded);
+    final data = decoded['data'];
+    if (data is! Map) return null;
+    final hex = data['audio'];
+    final status = data['status'];
+    return TtsStreamLine(
+      hex: hex is String ? hex : null,
+      status: status is num ? status.toInt() : null,
+    );
   }
 
   /// 查询账号下可用音色（system / voice_cloning / voice_generation）。

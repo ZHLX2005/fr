@@ -5,6 +5,7 @@ import '../../api/goframe/ai/voice_chat_sse.dart';
 import 'tts/minimax_tts_client.dart';
 import 'tts/sentence_splitter.dart';
 import 'tts/speech_player.dart';
+import 'tts/tts_config.dart';
 import 'voice_chat_request.dart';
 
 /// 流式事件源工厂（主 isolate 可注入带 401 静默重铸的 endpoint.chatStream）。
@@ -50,11 +51,7 @@ class VoiceChatPipeline {
     _current = completer;
     final splitter = SentenceSplitter();
 
-    final player = speechPlayer ??
-        (_ownedPlayer ??= VoiceSpeechPlayer(
-          client: ttsClient,
-          onError: (e) => onEvent({'type': 'tts_error', 'error': '$e'}),
-        ));
+    final player = _resolvePlayer();
 
     void emitSplit(List<String> sentences) {
       if (!req.tts.canSynthesize) return;
@@ -137,6 +134,27 @@ class VoiceChatPipeline {
     return completer.future;
   }
 
+  /// 朗读一段已有文本（回复下方工具栏「朗读」）：按句切分后走同一条
+  /// 流式合成 / 播放队列，事件与对话播报同源（speaking / tts_error）。
+  Future<void> speak(String text, TtsConfig config) async {
+    final content = text.trim();
+    if (content.isEmpty || !config.canSynthesize) return;
+    final player = _resolvePlayer();
+    await player.stop();
+    final splitter = SentenceSplitter();
+    final sentences = <String>[
+      ...splitter.add(content),
+      ...splitter.flush(),
+    ];
+    if (sentences.isEmpty) return;
+    onEvent({'type': 'speaking', 'speaking': true});
+    for (final s in sentences) {
+      player.enqueue(s, config);
+    }
+    await player.flush();
+    onEvent({'type': 'speaking', 'speaking': false});
+  }
+
   /// 停止当前对话与语音播报（下一次 [run] 可复用同一实例）。
   Future<void> stop() async {
     _cancelled = true;
@@ -147,6 +165,14 @@ class VoiceChatPipeline {
     await player?.stop();
     final c = _current;
     if (c != null && !c.isCompleted) c.complete();
+  }
+
+  VoiceSpeechPlayer _resolvePlayer() {
+    return speechPlayer ??
+        (_ownedPlayer ??= VoiceSpeechPlayer(
+          client: ttsClient,
+          onError: (e) => onEvent({'type': 'tts_error', 'error': '$e'}),
+        ));
   }
 
   Future<void> dispose() async {

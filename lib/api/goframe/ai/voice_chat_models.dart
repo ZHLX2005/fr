@@ -68,7 +68,17 @@ class VoiceChatSession {
 class VoiceChatSessionListResponse {
   final List<VoiceChatSession> sessions;
 
-  const VoiceChatSessionListResponse({required this.sessions});
+  /// 下一页游标；空 = 没有更多（服务端 keyset 游标分页）。
+  final String nextCursor;
+
+  /// 是否还有下一页。
+  final bool hasMore;
+
+  const VoiceChatSessionListResponse({
+    required this.sessions,
+    this.nextCursor = '',
+    this.hasMore = false,
+  });
 
   factory VoiceChatSessionListResponse.fromJson(Map<String, dynamic> json) {
     final raw = json['sessions'];
@@ -78,7 +88,12 @@ class VoiceChatSessionListResponse {
             .map((e) => VoiceChatSession.fromJson(Map<String, dynamic>.from(e)))
             .toList()
         : <VoiceChatSession>[];
-    return VoiceChatSessionListResponse(sessions: list);
+    final nextCursor = json['nextCursor'] as String? ?? '';
+    return VoiceChatSessionListResponse(
+      sessions: list,
+      nextCursor: nextCursor,
+      hasMore: json['hasMore'] as bool? ?? nextCursor.isNotEmpty,
+    );
   }
 }
 

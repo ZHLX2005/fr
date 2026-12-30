@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../api/goframe/ai/voice_chat_endpoint.dart';
 import '../background/voice_background_bridge.dart';
 import 'ai_chat_models.dart';
+import 'tts/speech_player.dart';
 import 'tts/tts_config.dart';
 import 'voice_chat_pipeline.dart';
 import 'voice_chat_request.dart';
@@ -24,7 +25,12 @@ class AgentChatProvider with ChangeNotifier {
   static const String _ttsKey = 'ai_tts_settings'; // TTS 配置
   static const String _sessionIdKey = 'agent_session_id';
 
+  static const int _sessionsPageSize = 30;
+
   final VoiceChatEndpoint? _endpoint;
+
+  /// 可注入的语音播报器（测试用；生产为 null，由 pipeline 按需创建）。
+  final VoiceSpeechPlayer? _speechPlayer;
 
   List<AIChatMessage> _messages = [];
   AISettings _settings = AISettings();
@@ -35,10 +41,23 @@ class AgentChatProvider with ChangeNotifier {
   String _sessionId = '';
   bool _settingsLoaded = false;
 
+  // 服务端会话列表（游标分页：首屏 + 加载更多）
+  List<VoiceChatSession> _sessions = [];
+  String _sessionsNextCursor = '';
+  bool _sessionsHasMore = false;
+  bool _sessionsLoading = false;
+  bool _sessionsLoadingMore = false;
+  String? _sessionsError;
+
+  /// 当前正在朗读的助手消息 id（工具栏点「朗读」后置上，播完清空）。
+  String? _speakingMessageId;
+
   VoiceChatPipeline? _pipeline;
   StreamSubscription<Map<String, dynamic>>? _bgSub;
 
-  AgentChatProvider({VoiceChatEndpoint? endpoint}) : _endpoint = endpoint {
+  AgentChatProvider({VoiceChatEndpoint? endpoint, VoiceSpeechPlayer? speechPlayer})
+      : _endpoint = endpoint,
+        _speechPlayer = speechPlayer {
     _loadSettings();
     _loadTtsSettings();
     _loadMessages();
@@ -54,6 +73,188 @@ class AgentChatProvider with ChangeNotifier {
   bool get isConfigured => _settings.isConfigured;
   String get sessionId => _sessionId;
   bool get settingsLoaded => _settingsLoaded;
+
+  // ---- 会话列表（游标分页）----
+
+  List<VoiceChatSession> get sessions => _sessions;
+  bool get hasMoreSessions => _sessionsHasMore;
+  bool get sessionsLoading => _sessionsLoading;
+  bool get sessionsLoadingMore => _sessionsLoadingMore;
+  String? get sessionsError => _sessionsError;
+
+  /// 该消息是否正在被朗读（工具栏扬声器按钮的选中态）。
+  bool isSpeakingMessage(String messageId) =>
+      _speakingMessageId == messageId && _isSpeaking;
+
+  /// 刷新会话列表首页（最近活跃倒序）。
+  Future<void> refreshSessions() async {
+    final ep = _endpoint;
+    if (ep == null || _sessionsLoading) return;
+    _sessionsLoading = true;
+    notifyListeners();
+    try {
+      final res = await ep.listSessions(limit: _sessionsPageSize);
+      if (res.isSuccess && res.data != null) {
+        _sessions = res.data!.sessions;
+        _sessionsNextCursor = res.data!.nextCursor;
+        _sessionsHasMore = res.data!.hasMore;
+        _sessionsError = null;
+      } else {
+        _sessionsError = res.message.isNotEmpty ? res.message : '加载会话列表失败';
+      }
+    } catch (e) {
+      _sessionsError = '$e';
+      debugPrint('[voice-chat] refresh sessions failed: $e');
+    } finally {
+      _sessionsLoading = false;
+      notifyListeners();
+    }
+  }
+
+  /// 按游标加载下一页会话，追加到列表尾部（按 id 去重）。
+  Future<void> loadMoreSessions() async {
+    final ep = _endpoint;
+    if (ep == null ||
+        !_sessionsHasMore ||
+        _sessionsLoading ||
+        _sessionsLoadingMore) {
+      return;
+    }
+    _sessionsLoadingMore = true;
+    notifyListeners();
+    try {
+      final res = await ep.listSessions(
+        limit: _sessionsPageSize,
+        cursor: _sessionsNextCursor,
+      );
+      if (res.isSuccess && res.data != null) {
+        final existing = _sessions.map((s) => s.id).toSet();
+        _sessions = [
+          ..._sessions,
+          ...res.data!.sessions.where((s) => !existing.contains(s.id)),
+        ];
+        _sessionsNextCursor = res.data!.nextCursor;
+        _sessionsHasMore = res.data!.hasMore;
+        _sessionsError = null;
+      } else {
+        _sessionsError = res.message.isNotEmpty ? res.message : '加载更多会话失败';
+      }
+    } catch (e) {
+      _sessionsError = '$e';
+      debugPrint('[voice-chat] load more sessions failed: $e');
+    } finally {
+      _sessionsLoadingMore = false;
+      notifyListeners();
+    }
+  }
+
+  /// 进入某个历史会话：从服务端拉取消息并替换本地列表，后续续聊沿用该 sessionId。
+  Future<void> openSession(int sessionId) async {
+    final ep = _endpoint;
+    if (ep == null) return;
+    if (_isLoading) await stop();
+    await _stopAudio();
+    try {
+      final res = await ep.messages(sessionId);
+      if (!res.isSuccess || res.data == null) {
+        _error = res.message.isNotEmpty ? res.message : '加载会话失败';
+        notifyListeners();
+        return;
+      }
+      _sessionId = '$sessionId';
+      await _saveSessionId();
+      _messages = [
+        for (final m in res.data!.messages)
+          AIChatMessage(
+            id: 'srv-${m.id}',
+            role: m.role == 'user' ? 'user' : 'assistant',
+            content: m.content,
+            timestamp: DateTime.tryParse(m.createdAt)?.toLocal() ?? DateTime.now(),
+          ),
+      ];
+      _error = null;
+      await _saveMessages();
+      notifyListeners();
+    } catch (e) {
+      _error = '$e';
+      debugPrint('[voice-chat] open session failed: $e');
+      notifyListeners();
+    }
+  }
+
+  /// 新建空白会话（左上角「新建会话」）：保留服务端旧会话在列表里，只切到新会话。
+  Future<void> newSession() async {
+    await stop();
+    _messages.clear();
+    _sessionId = '';
+    _error = null;
+    await _saveSessionId();
+    await _saveMessages();
+    notifyListeners();
+  }
+
+  /// 删除一条服务端会话；若删的是当前会话则同时清空当前对话。
+  Future<void> deleteSession(int sessionId) async {
+    final ep = _endpoint;
+    if (ep == null) return;
+    if (_sessionId == '$sessionId') {
+      await stop();
+      _messages.clear();
+      _sessionId = '';
+      await _saveSessionId();
+      await _saveMessages();
+    }
+    try {
+      await ep.deleteSession(sessionId);
+    } catch (e) {
+      debugPrint('[voice-chat] delete session failed: $e');
+    }
+    _sessions.removeWhere((s) => s.id == sessionId);
+    notifyListeners();
+    unawaited(refreshSessions());
+  }
+
+  /// 工具栏「朗读」：朗读某条助手回复；再点同一按钮则停止播报。
+  Future<void> speakMessage(String messageId) async {
+    final idx = _messages.indexWhere((m) => m.id == messageId);
+    if (idx < 0) return;
+    final content = _messages[idx].content.trim();
+    if (content.isEmpty) return;
+    if (isSpeakingMessage(messageId)) {
+      await _stopAudio();
+      _speakingMessageId = null;
+      _setSpeaking(false);
+      notifyListeners();
+      return;
+    }
+    if (_isLoading) {
+      _error = '正在生成回复，请稍候';
+      notifyListeners();
+      return;
+    }
+    if (!_ttsSettings.canSynthesize) {
+      _error = '请先在设置中开启语音合成并配置音色与密钥';
+      notifyListeners();
+      return;
+    }
+    await _stopAudio();
+    _speakingMessageId = messageId;
+    final pipeline = _ensurePipeline();
+    unawaited(() async {
+      try {
+        await pipeline.speak(content, _ttsSettings);
+      } catch (e) {
+        debugPrint('[voice-chat] speak message failed: $e');
+        _error = '$e';
+      } finally {
+        if (_speakingMessageId == messageId) {
+          _speakingMessageId = null;
+          _setSpeaking(false);
+          notifyListeners();
+        }
+      }
+    }());
+  }
 
   // ---- 配置加载 ----
 
@@ -211,6 +412,7 @@ class AgentChatProvider with ChangeNotifier {
       _messages[loading] = m.copyWith(isLoading: false);
     }
     _isLoading = false;
+    _speakingMessageId = null;
     _setSpeaking(false);
     notifyListeners();
     await _saveMessages();
@@ -308,7 +510,7 @@ class AgentChatProvider with ChangeNotifier {
   VoiceChatPipeline _ensurePipeline() {
     return _pipeline ??= VoiceChatPipeline(
       onEvent: _onVoiceEvent,
-      speechPlayer: null,
+      speechPlayer: _speechPlayer,
       streamFactory: (req) {
         final ep = _endpoint;
         if (ep == null) {
@@ -348,7 +550,9 @@ class AgentChatProvider with ChangeNotifier {
         _completeReply(error: e['error'] as String? ?? '请求失败');
         break;
       case 'speaking':
-        _setSpeaking(e['speaking'] == true);
+        final speaking = e['speaking'] == true;
+        _setSpeaking(speaking);
+        if (!speaking) _speakingMessageId = null;
         break;
       case 'tts_error':
         debugPrint('[voice-chat] tts error: ${e['error']}');
@@ -388,6 +592,9 @@ class AgentChatProvider with ChangeNotifier {
     }
     notifyListeners();
     unawaited(_saveMessages());
+    if (error == null) {
+      unawaited(refreshSessions());
+    }
   }
 
   void _setSpeaking(bool v) {
@@ -407,6 +614,8 @@ class AgentChatProvider with ChangeNotifier {
       _bgSub?.cancel();
       _bgSub = null;
     }
+    _speakingMessageId = null;
+    _setSpeaking(false);
     await _pipeline?.stop();
   }
 
@@ -437,6 +646,7 @@ class AgentChatProvider with ChangeNotifier {
     await _saveSessionId();
     await _saveMessages();
     notifyListeners();
+    unawaited(refreshSessions());
   }
 
   Future<void> deleteMessage(String id) async {

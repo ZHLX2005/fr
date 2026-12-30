@@ -94,6 +94,7 @@ class _AgentChatPageState extends State<AgentChatPage> {
   Future<void> _scrollToBottom() async {
     if (_scrollController.hasClients) {
       await Future.delayed(const Duration(milliseconds: 100));
+      if (!mounted || !_scrollController.hasClients) return;
       final position = _scrollController.position;
       if (position.maxScrollExtent.isFinite) {
         _scrollController.animateTo(
@@ -423,6 +424,7 @@ class _AssistantToolbar extends StatelessWidget {
   Widget build(BuildContext context) {
     final agent = context.read<AgentChatProvider>();
     final feedback = message.feedback;
+    final speaking = agent.isSpeakingMessage(message.id);
 
     return Row(
       mainAxisSize: MainAxisSize.min,
@@ -435,6 +437,14 @@ class _AssistantToolbar extends StatelessWidget {
             AppNotification.show(context, '已复制到剪贴板',
                 type: AppNotificationType.success);
           },
+        ),
+        const SizedBox(width: 8),
+        _ToolChip(
+          icon: speaking ? Icons.volume_up_rounded : Icons.volume_up_outlined,
+          tooltip: speaking ? '停止朗读' : '朗读',
+          selected: speaking,
+          enabled: !agent.isLoading,
+          onTap: () => agent.speakMessage(message.id),
         ),
         const SizedBox(width: 8),
         _ToolChip(
