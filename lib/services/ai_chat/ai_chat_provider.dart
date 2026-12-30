@@ -1,25 +1,31 @@
 import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
+
 import '../api_client.dart';
 import 'ai_chat_models.dart';
+import 'tts/tts_config.dart';
 
 /// AI Chat Provider - 管理 AI 聊天的状态和本地存储
 class AIChatProvider with ChangeNotifier {
   static const String _messagesKey = 'ai_chat_messages';
   static const String _settingsKey = 'ai_chat_settings';
+  static const String _ttsSettingsKey = 'ai_tts_settings';
 
   List<AIChatMessage> _messages = [];
   AISettings _settings = AISettings();
+  TtsConfig _ttsSettings = const TtsConfig();
   bool _isLoading = false;
   bool _isLoadingSettings = true; // 设置加载状态
   String? _error;
 
   List<AIChatMessage> get messages => _messages;
   AISettings get settings => _settings;
+  TtsConfig get ttsSettings => _ttsSettings;
   bool get isLoading => _isLoading;
-  bool get isLoadingSettings => _isLoadingSettings; // 新增
+  bool get isLoadingSettings => _isLoadingSettings;
   String? get error => _error;
   bool get isConfigured => _settings.isConfigured;
 
@@ -52,13 +58,17 @@ class AIChatProvider with ChangeNotifier {
     }
   }
 
-  // 加载设置
+  // 加载设置（LLM 配置 + TTS 配置）
   Future<void> _loadSettings() async {
     try {
       final prefs = await SharedPreferences.getInstance();
       final jsonString = prefs.getString(_settingsKey);
       if (jsonString != null && jsonString.isNotEmpty) {
         _settings = AISettings.decode(jsonString);
+      }
+      final ttsJson = prefs.getString(_ttsSettingsKey);
+      if (ttsJson != null && ttsJson.isNotEmpty) {
+        _ttsSettings = TtsConfig.decode(ttsJson);
       }
     } catch (e) {
       debugPrint('加载 AI 设置失败: $e');
@@ -78,6 +88,15 @@ class AIChatProvider with ChangeNotifier {
     }
   }
 
+  Future<void> _saveTtsSettings() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_ttsSettingsKey, TtsConfig.encode(_ttsSettings));
+    } catch (e) {
+      debugPrint('保存 TTS 设置失败: $e');
+    }
+  }
+
   // 更新设置
   Future<void> updateSettings(AISettings newSettings) async {
     _settings = newSettings;
@@ -85,161 +104,39 @@ class AIChatProvider with ChangeNotifier {
     notifyListeners();
   }
 
+  /// 更新 TTS 配置（MiniMax，全部由客户端保存并随请求上传）。
+  Future<void> updateTtsSettings(TtsConfig config) async {
+    _ttsSettings = config;
+    await _saveTtsSettings();
+    notifyListeners();
+  }
+
   // 直接更新单个字段（响应式）
   void updateApiKey(String value) {
-    _settings = AISettings(
-      apiKey: value,
-      model: _settings.model,
-      baseURL: _settings.baseURL,
-      type: _settings.type,
-      dbHost: _settings.dbHost,
-      dbPort: _settings.dbPort,
-      dbName: _settings.dbName,
-      dbUser: _settings.dbUser,
-      dbPassword: _settings.dbPassword,
-      dbType: _settings.dbType,
-    );
+    _settings = _settings.copyWith(apiKey: value);
     _saveSettings();
     notifyListeners();
   }
 
   void updateModel(String value) {
-    _settings = AISettings(
-      apiKey: _settings.apiKey,
-      model: value,
-      baseURL: _settings.baseURL,
-      type: _settings.type,
-      dbHost: _settings.dbHost,
-      dbPort: _settings.dbPort,
-      dbName: _settings.dbName,
-      dbUser: _settings.dbUser,
-      dbPassword: _settings.dbPassword,
-      dbType: _settings.dbType,
-    );
+    _settings = _settings.copyWith(model: value);
     _saveSettings();
     notifyListeners();
   }
 
   void updateBaseURL(String value) {
-    _settings = AISettings(
-      apiKey: _settings.apiKey,
-      model: _settings.model,
-      baseURL: value,
-      type: _settings.type,
-      dbHost: _settings.dbHost,
-      dbPort: _settings.dbPort,
-      dbName: _settings.dbName,
-      dbUser: _settings.dbUser,
-      dbPassword: _settings.dbPassword,
-      dbType: _settings.dbType,
-    );
+    _settings = _settings.copyWith(baseURL: value);
     _saveSettings();
     notifyListeners();
   }
 
   void updateType(String value) {
-    _settings = AISettings(
-      apiKey: _settings.apiKey,
-      model: _settings.model,
-      baseURL: _settings.baseURL,
-      type: value,
-      dbHost: _settings.dbHost,
-      dbPort: _settings.dbPort,
-      dbName: _settings.dbName,
-      dbUser: _settings.dbUser,
-      dbPassword: _settings.dbPassword,
-      dbType: _settings.dbType,
-    );
+    _settings = _settings.copyWith(type: value);
     _saveSettings();
     notifyListeners();
   }
 
-  void updateDbHost(String value) {
-    _settings = AISettings(
-      apiKey: _settings.apiKey,
-      model: _settings.model,
-      baseURL: _settings.baseURL,
-      type: _settings.type,
-      dbHost: value,
-      dbPort: _settings.dbPort,
-      dbName: _settings.dbName,
-      dbUser: _settings.dbUser,
-      dbPassword: _settings.dbPassword,
-      dbType: _settings.dbType,
-    );
-    _saveSettings();
-    notifyListeners();
-  }
-
-  void updateDbPort(String value) {
-    _settings = AISettings(
-      apiKey: _settings.apiKey,
-      model: _settings.model,
-      baseURL: _settings.baseURL,
-      type: _settings.type,
-      dbHost: _settings.dbHost,
-      dbPort: value,
-      dbName: _settings.dbName,
-      dbUser: _settings.dbUser,
-      dbPassword: _settings.dbPassword,
-      dbType: _settings.dbType,
-    );
-    _saveSettings();
-    notifyListeners();
-  }
-
-  void updateDbName(String value) {
-    _settings = AISettings(
-      apiKey: _settings.apiKey,
-      model: _settings.model,
-      baseURL: _settings.baseURL,
-      type: _settings.type,
-      dbHost: _settings.dbHost,
-      dbPort: _settings.dbPort,
-      dbName: value,
-      dbUser: _settings.dbUser,
-      dbPassword: _settings.dbPassword,
-      dbType: _settings.dbType,
-    );
-    _saveSettings();
-    notifyListeners();
-  }
-
-  void updateDbUser(String value) {
-    _settings = AISettings(
-      apiKey: _settings.apiKey,
-      model: _settings.model,
-      baseURL: _settings.baseURL,
-      type: _settings.type,
-      dbHost: _settings.dbHost,
-      dbPort: _settings.dbPort,
-      dbName: _settings.dbName,
-      dbUser: value,
-      dbPassword: _settings.dbPassword,
-      dbType: _settings.dbType,
-    );
-    _saveSettings();
-    notifyListeners();
-  }
-
-  void updateDbPassword(String value) {
-    _settings = AISettings(
-      apiKey: _settings.apiKey,
-      model: _settings.model,
-      baseURL: _settings.baseURL,
-      type: _settings.type,
-      dbHost: _settings.dbHost,
-      dbPort: _settings.dbPort,
-      dbName: _settings.dbName,
-      dbUser: _settings.dbUser,
-      dbPassword: value,
-      dbType: _settings.dbType,
-    );
-    _saveSettings();
-    notifyListeners();
-  }
-
-  // 发送消息并获取 AI 响应
+  // 发送消息并获取 AI 响应（传统单轮 /ai/chat 接口）
   Future<void> sendMessage(String content) async {
     if (_isLoading) return; // 防止重复发送
 

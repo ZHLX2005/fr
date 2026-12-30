@@ -50,6 +50,8 @@ test/*
 !test/api/**
 !test/app_lifecycle/
 !test/app_lifecycle/**
+!test/services/
+!test/services/**
 
 # Symbolication related
 app.*.symbols

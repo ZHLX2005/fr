@@ -171,11 +171,12 @@
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
 
-        <!-- flutter_background_service 后台下载前台服务（dataSync 类型） -->
+        <!-- flutter_background_service 共享前台服务：
+             dataSync=APK 下载保活；mediaPlayback=语音聊天后台播报（退出 App 继续） -->
         <service
             android:name="id.flutter.flutter_background_service.BackgroundService"
             android:exported="false"
-            android:foregroundServiceType="dataSync"
+            android:foregroundServiceType="dataSync|mediaPlayback"
             tools:replace="android:exported,android:foregroundServiceType" />
 
         <!-- Don't delete the meta-data below.

@@ -26,7 +26,7 @@ class AiAssistantSettingsHub extends StatelessWidget {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final body = _HubPane(
-      hint: 'Agent、Format 共用此配置',
+      hint: '语音助手、Format 共用此配置',
       child: const AIChatSettingsPage(embedded: true),
     );
 

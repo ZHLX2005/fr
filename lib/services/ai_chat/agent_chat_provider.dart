@@ -1,56 +1,116 @@
-import 'dart:convert';
+import 'dart:async';
 import 'package:flutter/foundation.dart';
-import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
-import '../api_client.dart';
-import 'ai_chat_models.dart';
 
-/// Agent 聊天 Provider - 管理事件记录 Agent 的状态
+import '../../api/goframe/ai/voice_chat_endpoint.dart';
+import '../background/voice_background_bridge.dart';
+import 'ai_chat_models.dart';
+import 'tts/tts_config.dart';
+import 'voice_chat_pipeline.dart';
+import 'voice_chat_request.dart';
+
+/// 语音聊天 Provider（原 Agent 页面背后的状态机，已彻底重构为普通多轮聊天）。
+///
+/// 职责：
+///  - 本地持久化消息（展示用），服务端持久化会话与历史（续聊依据）
+///  - SSE 流式接收助手回复，边收边渲染
+///  - 助手回复按句切分 → MiniMax TTS 合成 → 顺序播报（配置由客户端持有并随
+///    每次请求传入，服务端不接触 TTS 密钥）
+///  - 后台语音输出开关：开启后把整轮流水线交给 Android 前台服务 isolate，
+///    退出 App 后仍会继续播报当前回复
 class AgentChatProvider with ChangeNotifier {
   static const String _messagesKey = 'agent_chat_messages';
-  static const String _settingsKey = 'ai_chat_settings'; // 复用 AI Chat 的设置
+  static const String _settingsKey = 'ai_chat_settings'; // 复用 AI 聊天设置
+  static const String _ttsKey = 'ai_tts_settings'; // TTS 配置
   static const String _sessionIdKey = 'agent_session_id';
+
+  final VoiceChatEndpoint? _endpoint;
 
   List<AIChatMessage> _messages = [];
   AISettings _settings = AISettings();
+  TtsConfig _ttsSettings = const TtsConfig();
   bool _isLoading = false;
+  bool _isSpeaking = false;
   String? _error;
   String _sessionId = '';
+  bool _settingsLoaded = false;
 
-  List<AIChatMessage> get messages => _messages;
-  AISettings get settings => _settings;
-  bool get isLoading => _isLoading;
-  String? get error => _error;
-  bool get isConfigured => _settings.isConfigured;
-  String get sessionId => _sessionId;
+  VoiceChatPipeline? _pipeline;
+  StreamSubscription<Map<String, dynamic>>? _bgSub;
 
-  AgentChatProvider() {
+  AgentChatProvider({VoiceChatEndpoint? endpoint}) : _endpoint = endpoint {
     _loadSettings();
+    _loadTtsSettings();
     _loadMessages();
     _loadSessionId();
   }
 
-  // 加载设置（复用 AIChatProvider 的设置）
+  List<AIChatMessage> get messages => _messages;
+  AISettings get settings => _settings;
+  TtsConfig get ttsSettings => _ttsSettings;
+  bool get isLoading => _isLoading;
+  bool get isSpeaking => _isSpeaking;
+  String? get error => _error;
+  bool get isConfigured => _settings.isConfigured;
+  String get sessionId => _sessionId;
+  bool get settingsLoaded => _settingsLoaded;
+
+  // ---- 配置加载 ----
+
   Future<void> _loadSettings() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final jsonString = prefs.getString(_settingsKey);
-      if (jsonString != null && jsonString.isNotEmpty) {
-        _settings = AISettings.decode(jsonString);
-        notifyListeners();
+      final raw = prefs.getString(_settingsKey);
+      if (raw != null && raw.isNotEmpty) {
+        _settings = AISettings.decode(raw);
       }
     } catch (e) {
       debugPrint('加载 Agent 设置失败: $e');
+    } finally {
+      _settingsLoaded = true;
+      notifyListeners();
     }
   }
 
-  // 加载保存的消息
+  Future<void> _loadTtsSettings() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_ttsKey);
+      if (raw != null && raw.isNotEmpty) {
+        _ttsSettings = TtsConfig.decode(raw);
+        notifyListeners();
+      }
+    } catch (e) {
+      debugPrint('加载 TTS 设置失败: $e');
+    }
+  }
+
+  /// 设置页保存后刷新（AIChatProvider 更新了 SharedPreferences）。
+  Future<void> refreshSettings() async {
+    await _loadSettings();
+    await _loadTtsSettings();
+  }
+
+  /// 更新 TTS 配置（设置页或快捷开关调用）。
+  Future<void> updateTtsSettings(TtsConfig config) async {
+    _ttsSettings = config;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_ttsKey, TtsConfig.encode(config));
+    } catch (e) {
+      debugPrint('保存 TTS 设置失败: $e');
+    }
+    notifyListeners();
+  }
+
+  // ---- 本地消息 / 会话持久化 ----
+
   Future<void> _loadMessages() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final jsonString = prefs.getString(_messagesKey);
-      if (jsonString != null && jsonString.isNotEmpty) {
-        _messages = AIChatMessage.decodeList(jsonString);
+      final raw = prefs.getString(_messagesKey);
+      if (raw != null && raw.isNotEmpty) {
+        _messages = AIChatMessage.decodeList(raw);
         notifyListeners();
       }
     } catch (e) {
@@ -58,7 +118,6 @@ class AgentChatProvider with ChangeNotifier {
     }
   }
 
-  // 保存消息到本地
   Future<void> _saveMessages() async {
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -68,108 +127,55 @@ class AgentChatProvider with ChangeNotifier {
     }
   }
 
-  // 加载或生成会话ID
   Future<void> _loadSessionId() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      var sessionId = prefs.getString(_sessionIdKey) ?? '';
-      if (sessionId.isEmpty) {
-        sessionId = _generateSessionId();
-        await prefs.setString(_sessionIdKey, sessionId);
+      final sid = prefs.getString(_sessionIdKey) ?? '';
+      if (sid.isNotEmpty) {
+        _sessionId = sid;
+        notifyListeners();
       }
-      _sessionId = sessionId;
-      debugPrint('Agent sessionId: $_sessionId');
     } catch (e) {
-      _sessionId = _generateSessionId();
+      debugPrint('加载 sessionId 失败: $e');
     }
   }
 
-  // 手动设置会话ID
-  Future<void> setSessionId(String sessionId) async {
+  Future<void> _saveSessionId() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      if (sessionId.isEmpty) {
-        sessionId = _generateSessionId();
-      }
-      await prefs.setString(_sessionIdKey, sessionId);
-      _sessionId = sessionId;
-      notifyListeners();
-      debugPrint('Agent sessionId 更新为: $_sessionId');
+      await prefs.setString(_sessionIdKey, _sessionId);
     } catch (e) {
       debugPrint('保存 sessionId 失败: $e');
     }
   }
 
-  String _generateSessionId() {
-    final now = DateTime.now().millisecondsSinceEpoch;
-    return 'agent_${now}_${_messages.length}';
-  }
+  // ---- 发送 / 生成 ----
 
-  // 发送事件并获取 Agent 响应
-  Future<void> sendEvent(String eventDescription) async {
+  Future<void> sendEvent(String content) async {
+    final text = content.trim();
+    if (text.isEmpty || _isLoading) return;
     if (!_settings.isConfigured) {
       _error = '请先配置 API Key';
       notifyListeners();
       return;
     }
+    await _stopAudio();
 
-    // 添加用户消息
-    final userMessage = AIChatMessage.user(eventDescription);
+    final userMessage = AIChatMessage.user(text);
     _messages.add(userMessage);
     notifyListeners();
     await _saveMessages();
 
-    await _requestReply(eventDescription);
+    await _requestReply(
+      prompt: text,
+      regenerate: false,
+    );
   }
 
-  /// 发起一次 Agent 请求：追加 loading 气泡 → 调 API → 用响应（或错误文案）
-  /// 替换 loading 气泡。sendEvent 与 [regenerate] 共用这条通路。
-  Future<void> _requestReply(String content) async {
-    // 添加 loading 消息
-    final loadingMessage = AIChatMessage.loading();
-    _messages.add(loadingMessage);
-
-    _isLoading = true;
-    _error = null;
-    notifyListeners();
-
-    await _saveMessages();
-
-    try {
-      // 调用后端 Event Record API
-      final response = await _callEventRecordAPI(content);
-
-      // 移除 loading 消息
-      _messages.remove(loadingMessage);
-
-      if (response != null) {
-        // 添加 Agent 响应消息
-        final assistantMessage = AIChatMessage.assistant(response);
-        _messages.add(assistantMessage);
-      } else {
-        // 添加错误消息
-        final errorMessage = AIChatMessage.assistant(
-          '抱歉，请求失败，请检查 API Key 或网络设置',
-        );
-        _messages.add(errorMessage);
-      }
-    } catch (e) {
-      // 移除 loading 消息
-      _messages.remove(loadingMessage);
-
-      final errorMessage = AIChatMessage.assistant('请求出错: $e');
-      _messages.add(errorMessage);
-      _error = e.toString();
-    }
-
-    _isLoading = false;
-    notifyListeners();
-    await _saveMessages();
-  }
-
-  /// 重新生成指定助手回复（对齐 pi 第 17 次复评 P-5 的招牌动作）：
-  /// 删掉该助手气泡，复用它前一条用户消息的原文重新请求——**不**重复追加
-  /// 一条一模一样的用户气泡。
+  /// 重新生成指定助手回复：删掉该气泡及其后的消息，复用它前面那条用户消息。
+  ///
+  /// 有服务端会话时走 `regenerate=true`（服务端重答最后一条用户消息，不重复
+  /// 落库用户消息）；没有会话（纯本地旧消息）时按普通新消息重发。
   Future<void> regenerate(String assistantId) async {
     if (_isLoading) return;
     final idx = _messages.indexWhere((m) => m.id == assistantId);
@@ -183,90 +189,266 @@ class AgentChatProvider with ChangeNotifier {
       }
     }
     if (prompt == null) return;
-    _messages.removeAt(idx);
+
+    await _stopAudio();
+    _messages.removeRange(idx, _messages.length);
     notifyListeners();
     await _saveMessages();
-    await _requestReply(prompt);
+
+    final canRegenerateOnServer = _sessionId.isNotEmpty;
+    await _requestReply(
+      prompt: canRegenerateOnServer ? '' : prompt,
+      regenerate: canRegenerateOnServer,
+    );
   }
 
-  /// 点赞/点踩助手回复（反馈第 11 轮：气泡工具栏）。再点同值即取消；
-  /// null 直接清空。评价随消息一起持久化。
+  /// 停止生成 + 停止朗读。
+  Future<void> stop() async {
+    final loading = _messages.lastIndexWhere((m) => m.isLoading);
+    await _stopAudio();
+    if (loading >= 0) {
+      final m = _messages[loading];
+      _messages[loading] = m.copyWith(isLoading: false);
+    }
+    _isLoading = false;
+    _setSpeaking(false);
+    notifyListeners();
+    await _saveMessages();
+  }
+
+  Future<void> _requestReply({
+    required String prompt,
+    required bool regenerate,
+  }) async {
+    if (_endpoint == null) {
+      _error = '未连接语音聊天服务';
+      final msg = AIChatMessage.assistant('请求失败：未连接语音聊天服务');
+      _messages.add(msg);
+      notifyListeners();
+      await _saveMessages();
+      return;
+    }
+
+    final loadingMessage = AIChatMessage.loading();
+    _messages.add(loadingMessage);
+    _isLoading = true;
+    _error = null;
+    notifyListeners();
+    await _saveMessages();
+
+    _cancelSubscriptions();
+
+    final useBackground = _shouldUseBackground();
+    if (useBackground) {
+      final ok = await _startBackgroundReply(
+        prompt: prompt,
+        regenerate: regenerate,
+      );
+      if (ok) return;
+      // 后台服务起不来 → 退化为进程内对话（仍会播报，只是不防杀进程）
+    }
+
+    final pipeline = _ensurePipeline();
+    final req = VoiceChatRequest(
+      baseUrl: _endpoint.baseUrl,
+      token: '',
+      prompt: prompt,
+      sessionId: _sessionId.isEmpty ? null : _sessionId,
+      regenerate: regenerate,
+      apiKey: _settings.apiKey,
+      model: _settings.model,
+      llmBaseUrl: _settings.baseURL,
+      type: _settings.type,
+      tts: _ttsSettings,
+    );
+    unawaited(pipeline.run(req).catchError((Object e) {
+      _onVoiceEvent({'type': 'error', 'error': '$e'});
+    }));
+  }
+
+  bool _shouldUseBackground() {
+    if (kIsWeb) return false;
+    if (defaultTargetPlatform != TargetPlatform.android) return false;
+    final t = _ttsSettings;
+    return t.enabled && t.backgroundOutput && t.canSynthesize;
+  }
+
+  Future<bool> _startBackgroundReply({
+    required String prompt,
+    required bool regenerate,
+  }) async {
+    final ep = _endpoint;
+    if (ep == null) return false;
+    try {
+      await VoiceBackgroundBridge.instance.ensureReady(const Duration(seconds: 10));
+      final token = await ep.readAccessToken() ?? '';
+      final req = VoiceChatRequest(
+        baseUrl: ep.baseUrl,
+        token: token,
+        prompt: prompt,
+        sessionId: _sessionId.isEmpty ? null : _sessionId,
+        regenerate: regenerate,
+        apiKey: _settings.apiKey,
+        model: _settings.model,
+        llmBaseUrl: _settings.baseURL,
+        type: _settings.type,
+        tts: _ttsSettings,
+      );
+      _bgSub = VoiceBackgroundBridge.instance.events.listen(_onVoiceEvent);
+      await VoiceBackgroundBridge.instance.start(req);
+      return true;
+    } catch (e) {
+      debugPrint('[voice-chat] 后台语音启动失败，降级为前台: $e');
+      _bgSub?.cancel();
+      _bgSub = null;
+      return false;
+    }
+  }
+
+  VoiceChatPipeline _ensurePipeline() {
+    return _pipeline ??= VoiceChatPipeline(
+      onEvent: _onVoiceEvent,
+      speechPlayer: null,
+      streamFactory: (req) {
+        final ep = _endpoint;
+        if (ep == null) {
+          return Stream<VoiceChatStreamEvent>.error(StateError('未配置语音聊天端点'));
+        }
+        return ep.chatStream(
+          prompt: req.prompt,
+          sessionId: req.sessionId,
+          regenerate: req.regenerate,
+          apiKey: req.apiKey,
+          model: req.model,
+          baseUrl: req.llmBaseUrl,
+          type: req.type,
+        );
+      },
+    );
+  }
+
+  /// 统一处理前台流水线与后台 isolate 回传的事件。
+  void _onVoiceEvent(Map<String, dynamic> e) {
+    final type = e['type'] as String? ?? '';
+    switch (type) {
+      case 'session':
+        final sid = e['sessionId']?.toString() ?? '';
+        if (sid.isNotEmpty && sid != _sessionId) {
+          _sessionId = sid;
+          unawaited(_saveSessionId());
+        }
+        break;
+      case 'delta':
+        _appendDelta(e['delta'] as String? ?? '');
+        break;
+      case 'done':
+        _completeReply(error: null);
+        break;
+      case 'error':
+        _completeReply(error: e['error'] as String? ?? '请求失败');
+        break;
+      case 'speaking':
+        _setSpeaking(e['speaking'] == true);
+        break;
+      case 'tts_error':
+        debugPrint('[voice-chat] tts error: ${e['error']}');
+        break;
+    }
+  }
+
+  void _appendDelta(String delta) {
+    if (delta.isEmpty) return;
+    final idx = _messages.lastIndexWhere((m) => m.isLoading);
+    if (idx >= 0) {
+      final m = _messages[idx];
+      _messages[idx] = m.copyWith(content: m.content + delta);
+    } else {
+      _messages.add(AIChatMessage.assistant(delta));
+    }
+    notifyListeners();
+  }
+
+  void _completeReply({String? error}) {
+    final idx = _messages.lastIndexWhere((m) => m.isLoading);
+    if (idx >= 0) {
+      final m = _messages[idx];
+      var content = m.content;
+      if (content.isEmpty && error != null) {
+        content = '请求失败: $error';
+      }
+      _messages[idx] = m.copyWith(content: content, isLoading: false);
+    } else if (error != null) {
+      _messages.add(AIChatMessage.assistant('请求失败: $error'));
+    }
+    _error = error;
+    _isLoading = false;
+    if (error != null) {
+      _bgSub?.cancel();
+      _bgSub = null;
+    }
+    notifyListeners();
+    unawaited(_saveMessages());
+  }
+
+  void _setSpeaking(bool v) {
+    if (_isSpeaking == v) return;
+    _isSpeaking = v;
+    notifyListeners();
+  }
+
+  void _cancelSubscriptions() {
+    _bgSub?.cancel();
+    _bgSub = null;
+  }
+
+  Future<void> _stopAudio() async {
+    if (_bgSub != null) {
+      VoiceBackgroundBridge.instance.stop();
+      _bgSub?.cancel();
+      _bgSub = null;
+    }
+    await _pipeline?.stop();
+  }
+
+  /// 点赞/点踩（再点同值即取消）。
   Future<void> setFeedback(String messageId, String? value) async {
     final idx = _messages.indexWhere((m) => m.id == messageId);
     if (idx < 0) return;
     final current = _messages[idx];
     final next = value != null && current.feedback == value ? null : value;
-    _messages[idx] = AIChatMessage(
-      id: current.id,
-      role: current.role,
-      content: current.content,
-      timestamp: current.timestamp,
-      feedback: next,
-    );
+    _messages[idx] = current.copyWith(feedback: next, clearFeedback: next == null);
     notifyListeners();
     await _saveMessages();
   }
 
-  // 调用后端 Event Record API
-  Future<String?> _callEventRecordAPI(String eventDescription) async {
-    try {
-      final url = Uri.parse('${ApiService.baseUrl}/api/v1/ai/event/record');
-
-      final body = {
-        'apiKey': _settings.apiKey,
-        'eventDescription': eventDescription,
-        'sessionId': _sessionId,
-        'db': {
-          'host': _settings.dbHost,
-          'port': _settings.dbPort,
-          'database': _settings.dbName,
-          'user': _settings.dbUser,
-          'password': _settings.dbPassword,
-          'type': _settings.dbType,
-        },
-      };
-
-      final response = await http
-          .post(
-            url,
-            headers: {'Content-Type': 'application/json'},
-            body: jsonEncode(body),
-          )
-          .timeout(const Duration(seconds: 180));
-
-      if (response.statusCode == 200) {
-        final json = jsonDecode(response.body) as Map<String, dynamic>;
-        if (json['data'] != null) {
-          return json['data']['content'] as String?;
-        }
-      }
-
-      debugPrint(
-        'Event Record API 响应: ${response.statusCode} - ${response.body}',
-      );
-      return null;
-    } catch (e) {
-      debugPrint('Event Record API 调用失败: $e');
-      return null;
-    }
-  }
-
-  // 清空聊天记录
+  /// 清空聊天记录：同时开始一个新服务端会话（旧会话尽力删除）。
   Future<void> clearMessages() async {
+    await stop();
+    final oldSession = int.tryParse(_sessionId);
+    if (oldSession != null && oldSession > 0 && _endpoint != null) {
+      try {
+        await _endpoint.deleteSession(oldSession);
+      } catch (e) {
+        debugPrint('删除服务端会话失败: $e');
+      }
+    }
     _messages.clear();
+    _sessionId = '';
+    await _saveSessionId();
     await _saveMessages();
     notifyListeners();
   }
 
-  // 删除单条消息
   Future<void> deleteMessage(String id) async {
     _messages.removeWhere((m) => m.id == id);
     await _saveMessages();
     notifyListeners();
   }
 
-  // 刷新设置（当 AIChatProvider 设置更新时调用）
-  Future<void> refreshSettings() async {
-    await _loadSettings();
+  @override
+  void dispose() {
+    _cancelSubscriptions();
+    _pipeline?.dispose();
+    super.dispose();
   }
 }
