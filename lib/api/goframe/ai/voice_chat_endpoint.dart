@@ -90,12 +90,18 @@ class VoiceChatEndpoint {
 
   Future<ApiResponse<VoiceChatSessionListResponse>> listSessions({
     int limit = 50,
-  }) =>
-      _client.request<VoiceChatSessionListResponse>(
-        method: 'GET',
-        path: '/api/v1/ai/voice/sessions?limit=$limit',
-        fromJson: (json) => VoiceChatSessionListResponse.fromJson(json),
-      );
+    String? cursor,
+  }) {
+    final query = <String>['limit=$limit'];
+    if (cursor != null && cursor.isNotEmpty) {
+      query.add('cursor=${Uri.encodeQueryComponent(cursor)}');
+    }
+    return _client.request<VoiceChatSessionListResponse>(
+      method: 'GET',
+      path: '/api/v1/ai/voice/sessions?${query.join('&')}',
+      fromJson: (json) => VoiceChatSessionListResponse.fromJson(json),
+    );
+  }
 
   Future<ApiResponse<VoiceChatMessagesResponse>> messages(
     int sessionId, {

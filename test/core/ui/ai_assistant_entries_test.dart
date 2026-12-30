@@ -70,5 +70,17 @@ void main() {
       expect(system.inSidebarList, isTrue);
       expect(system.menu.map((m) => m.id), contains('clear-system'));
     });
+
+    test('用户登录是隐藏条目，不在侧栏列表里（由底栏左下角用户入口进入）', () {
+      final login = assistantEntryById(kAssistantLoginId);
+      expect(login.id, kAssistantLoginId);
+      expect(login.inSidebarList, isFalse);
+      expect(login.title, '用户登录');
+      final sidebar = kAssistantEntries
+          .where((e) => e.inSidebarList)
+          .map((e) => e.id)
+          .toList();
+      expect(sidebar, isNot(contains(kAssistantLoginId)));
+    });
   });
 }

@@ -382,4 +382,169 @@ void main() {
       expect(auths.length, 4);
     });
   });
+
+  group('MiniMaxTtsClient 流式合成（stream=true）', () {
+    http.StreamedResponse sse(List<String> lines, {int status = 200}) {
+      return http.StreamedResponse(
+        Stream<List<int>>.value(utf8.encode('${lines.join('\n')}\n')),
+        status,
+        headers: {'content-type': 'text/event-stream'},
+      );
+    }
+
+    String frame(String audio, {int status = 1}) =>
+        'data: ${jsonEncode({
+          'data': {'audio': audio, 'status': status},
+          'base_resp': {'status_code': 0, 'status_msg': ''},
+        })}';
+
+    test('发 stream:true，拼接增量帧并丢弃结尾 status=2 的整段重复音频', () async {
+      final bodies = <Map<String, dynamic>>[];
+      final mock = MockClient.streaming((req, bodyStream) async {
+        final body =
+            jsonDecode(await bodyStream.bytesToString()) as Map<String, dynamic>;
+        bodies.add(body);
+        return sse([
+          frame('0102'),
+          frame('0304'),
+          frame(''),
+          frame('aabbccdd', status: 2),
+        ]);
+      });
+      final client = MiniMaxTtsClient(client: mock);
+      const config = TtsConfig(
+        enabled: true,
+        apiKey: 'api',
+        voiceId: 'v1',
+        model: 'speech-2.8-hd',
+      );
+      final chunks = await client.synthesizeStream('你好', config).toList();
+      expect(chunks.map((c) => c.toList()).toList(), [
+        [1, 2],
+        [3, 4],
+      ]);
+      expect(bodies.single['stream'], true);
+      expect(bodies.single['output_format'], 'hex');
+      expect(bodies.single['text'], '你好');
+      expect(bodies.single['voice_setting']['voice_id'], 'v1');
+    });
+
+    test('跨帧奇数字节边界：半字节留到下一帧拼起来再解码', () async {
+      final mock = MockClient.streaming((req, bodyStream) async {
+        await bodyStream.bytesToString();
+        return sse([frame('010'), frame('203')]);
+      });
+      final client = MiniMaxTtsClient(client: mock);
+      final chunks = await client
+          .synthesizeStream('hi', const TtsConfig(enabled: true, apiKey: 'k', voiceId: 'v'))
+          .toList();
+      final all = chunks.expand((c) => c).toList();
+      expect(all, [1, 2, 3]);
+    });
+
+    test('只有 status=2 单帧（短文本）时用整段音频兜底', () async {
+      final mock = MockClient.streaming((req, bodyStream) async {
+        await bodyStream.bytesToString();
+        return sse([frame('0a0b', status: 2)]);
+      });
+      final client = MiniMaxTtsClient(client: mock);
+      final chunks = await client
+          .synthesizeStream('嗯', const TtsConfig(enabled: true, apiKey: 'k', voiceId: 'v'))
+          .toList();
+      expect(chunks.map((c) => c.toList()).toList(), [
+        [10, 11]
+      ]);
+    });
+
+    test('首帧前 TokenPlan 额度用尽(2056)回退到 API Key', () async {
+      final auths = <String?>[];
+      final mock = MockClient.streaming((req, bodyStream) async {
+        await bodyStream.bytesToString();
+        auths.add(req.headers['Authorization']);
+        if (req.headers['Authorization'] == 'Bearer cp-quota') {
+          return sse([
+            'data: ${jsonEncode({
+              'base_resp': {'status_code': 2056, 'status_msg': '已达上限'}
+            })}',
+          ]);
+        }
+        return sse([frame('0a0b')]);
+      });
+      final client = MiniMaxTtsClient(client: mock);
+      final chunks = await client
+          .synthesizeStream(
+            'hi',
+            const TtsConfig(
+              enabled: true,
+              tokenPlanKey: 'cp-quota',
+              apiKey: 'api-ok',
+              voiceId: 'v',
+            ),
+          )
+          .toList();
+      expect(auths, ['Bearer cp-quota', 'Bearer api-ok']);
+      expect(chunks.single.toList(), [10, 11]);
+    });
+
+    test('已经产出音频后出错不换 Key 重来，直接抛出', () async {
+      var calls = 0;
+      final mock = MockClient.streaming((req, bodyStream) async {
+        await bodyStream.bytesToString();
+        calls++;
+        return sse([
+          frame('0a0b'),
+          'data: ${jsonEncode({
+            'base_resp': {'status_code': 2056, 'status_msg': 'quota'}
+          })}',
+        ]);
+      });
+      final client = MiniMaxTtsClient(client: mock);
+      await expectLater(
+        client
+            .synthesizeStream(
+              'hi',
+              const TtsConfig(
+                enabled: true,
+                tokenPlanKey: 'cp',
+                apiKey: 'api',
+                voiceId: 'v',
+              ),
+            )
+            .toList(),
+        throwsA(isA<TtsException>().having((e) => e.statusCode, 'code', 2056)),
+      );
+      expect(calls, 1);
+    });
+
+    test('参数错误 2013 不换 Key，直接抛真实原因', () async {
+      var calls = 0;
+      final mock = MockClient.streaming((req, bodyStream) async {
+        await bodyStream.bytesToString();
+        calls++;
+        return sse([
+          'data: ${jsonEncode({
+            'base_resp': {'status_code': 2013, 'status_msg': 'invalid params'}
+          })}',
+        ]);
+      });
+      final client = MiniMaxTtsClient(client: mock);
+      await expectLater(
+        client
+            .synthesizeStream(
+              'hi',
+              const TtsConfig(
+                enabled: true,
+                tokenPlanKey: 'cp',
+                apiKey: 'api',
+                voiceId: 'v',
+              ),
+            )
+            .toList(),
+        throwsA(isA<TtsException>()
+            .having((e) => e.statusCode, 'code', 2013)
+            .having((e) => e.message, 'message', contains('invalid params'))),
+      );
+      expect(calls, 1);
+    });
+  });
 }

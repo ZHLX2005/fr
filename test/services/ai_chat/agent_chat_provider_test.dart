@@ -1,7 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:xiaodouzi_fr/api/api_client.dart';
 import 'package:xiaodouzi_fr/api/api_config.dart';
@@ -11,6 +14,39 @@ import 'package:xiaodouzi_fr/api/token/token_manager.dart';
 import 'package:xiaodouzi_fr/api/token/token_storage.dart';
 import 'package:xiaodouzi_fr/services/ai_chat/agent_chat_provider.dart';
 import 'package:xiaodouzi_fr/services/ai_chat/ai_chat_models.dart';
+import 'package:xiaodouzi_fr/services/ai_chat/tts/minimax_tts_client.dart';
+import 'package:xiaodouzi_fr/services/ai_chat/tts/speech_player.dart';
+import 'package:xiaodouzi_fr/services/ai_chat/tts/tts_config.dart';
+
+class _FakeTtsClient extends MiniMaxTtsClient {
+  final List<String> spoken = [];
+  _FakeTtsClient()
+      : super(client: MockClient((_) async => http.Response('{}', 200)));
+  @override
+  Stream<Uint8List> synthesizeStream(String text, TtsConfig config) async* {
+    spoken.add(text);
+    yield Uint8List.fromList([1, 2, 3]);
+  }
+}
+
+class _FakeSink implements TtsAudioSink {
+  final List<String> played = [];
+  @override
+  Future<void> play(Uint8List bytes, {required String format}) async =>
+      played.add('${bytes.length}:$format');
+  @override
+  Future<void> playStream(Stream<List<int>> audio, {required String format}) async {
+    final bytes = <int>[];
+    await for (final c in audio) {
+      bytes.addAll(c);
+    }
+    played.add('${bytes.length}:$format');
+  }
+  @override
+  Future<void> stop() async {}
+  @override
+  Future<void> dispose() async {}
+}
 
 class _MemTokenStorage implements TokenStorage {
   String? _token;
@@ -27,6 +63,12 @@ class _FakeVoiceChatEndpoint extends VoiceChatEndpoint {
   int deleted = 0;
   List<String> nextDeltas = ['你好。', '世界'];
 
+  // 会话列表 / 历史消息的桩数据
+  final List<Map<String, dynamic>> listCalls = [];
+  final List<int> messageCalls = [];
+  VoiceChatSessionListResponse Function(String? cursor)? listSessionsHandler;
+  final Map<int, List<VoiceChatMessage>> messagesBySession = {};
+
   _FakeVoiceChatEndpoint()
       : super(
           config: const ApiConfig(baseUrl: 'http://localhost:1'),
@@ -36,6 +78,34 @@ class _FakeVoiceChatEndpoint extends VoiceChatEndpoint {
           ),
           tokens: TokenManager(storage: _MemTokenStorage()),
         );
+
+  @override
+  Future<ApiResponse<VoiceChatSessionListResponse>> listSessions({
+    int limit = 50,
+    String? cursor,
+  }) async {
+    listCalls.add({'limit': limit, 'cursor': cursor});
+    final data = listSessionsHandler != null
+        ? listSessionsHandler!(cursor)
+        : const VoiceChatSessionListResponse(sessions: []);
+    return ApiResponse(code: 0, message: '', data: data);
+  }
+
+  @override
+  Future<ApiResponse<VoiceChatMessagesResponse>> messages(
+    int sessionId, {
+    int limit = 200,
+  }) async {
+    messageCalls.add(sessionId);
+    return ApiResponse(
+      code: 0,
+      message: '',
+      data: VoiceChatMessagesResponse(
+        sessionId: sessionId,
+        messages: messagesBySession[sessionId] ?? const [],
+      ),
+    );
+  }
 
   @override
   Stream<VoiceChatStreamEvent> chatStream({
@@ -192,6 +262,122 @@ void main() {
     expect(endpoint.calls, isEmpty);
     expect(provider.error, '请先配置 API Key');
     expect(provider.messages, isEmpty);
+  });
+
+  test('newSession 只清空当前对话并切新会话，不删服务端旧会话', () async {
+    final endpoint = _FakeVoiceChatEndpoint();
+    final provider = AgentChatProvider(endpoint: endpoint);
+    await _settle();
+    await provider.sendEvent('hi');
+    await _settle();
+    expect(provider.sessionId, '5');
+
+    await provider.newSession();
+    await _settle();
+
+    expect(provider.messages, isEmpty);
+    expect(provider.sessionId, '');
+    expect(endpoint.deleted, 0);
+  });
+
+  test('openSession 拉取服务端历史消息并替换本地列表', () async {
+    final endpoint = _FakeVoiceChatEndpoint();
+    endpoint.messagesBySession[7] = const [
+      VoiceChatMessage(id: 11, role: 'user', content: '旧问题', createdAt: ''),
+      VoiceChatMessage(id: 12, role: 'assistant', content: '旧回答', createdAt: ''),
+    ];
+    final provider = AgentChatProvider(endpoint: endpoint);
+    await _settle();
+
+    await provider.openSession(7);
+
+    expect(endpoint.messageCalls, [7]);
+    expect(provider.sessionId, '7');
+    expect(provider.messages.map((m) => m.content).toList(), ['旧问题', '旧回答']);
+    expect(provider.messages.map((m) => m.role).toList(), ['user', 'assistant']);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getString('agent_session_id'), '7');
+  });
+
+  test('refreshSessions / loadMoreSessions 按游标翻页并去重追加', () async {
+    final endpoint = _FakeVoiceChatEndpoint();
+    endpoint.listSessionsHandler = (cursor) {
+      if (cursor == null) {
+        return const VoiceChatSessionListResponse(
+          sessions: [
+            VoiceChatSession(id: 2, title: '二', createdAt: '', updatedAt: ''),
+            VoiceChatSession(id: 1, title: '一', createdAt: '', updatedAt: ''),
+          ],
+          nextCursor: 'cur-1',
+          hasMore: true,
+        );
+      }
+      if (cursor == 'cur-1') {
+        return const VoiceChatSessionListResponse(
+          sessions: [
+            VoiceChatSession(id: 1, title: '一', createdAt: '', updatedAt: ''),
+            VoiceChatSession(id: 0, title: '零', createdAt: '', updatedAt: ''),
+          ],
+        );
+      }
+      return const VoiceChatSessionListResponse(sessions: []);
+    };
+    final provider = AgentChatProvider(endpoint: endpoint);
+    await _settle();
+
+    await provider.refreshSessions();
+    expect(provider.sessions.map((s) => s.id).toList(), [2, 1]);
+    expect(provider.hasMoreSessions, isTrue);
+
+    await provider.loadMoreSessions();
+    expect(provider.sessions.map((s) => s.id).toList(), [2, 1, 0]);
+    expect(provider.hasMoreSessions, isFalse);
+    expect(endpoint.listCalls.map((c) => c['cursor']).toList(), [null, 'cur-1']);
+  });
+
+  test('speakMessage 未配置 TTS 时给出提示且不播报', () async {
+    final endpoint = _FakeVoiceChatEndpoint();
+    final tts = _FakeTtsClient();
+    final sink = _FakeSink();
+    final provider = AgentChatProvider(
+      endpoint: endpoint,
+      speechPlayer: VoiceSpeechPlayer(client: tts, sink: sink),
+    );
+    await _settle();
+    await provider.sendEvent('你好');
+    await _settle();
+    await provider.speakMessage(provider.messages.last.id);
+    expect(tts.spoken, isEmpty);
+    expect(provider.error, contains('语音合成'));
+  });
+
+  test('speakMessage 用流式 TTS 朗读指定回复', () async {
+    SharedPreferences.setMockInitialValues({
+      'ai_chat_settings': AISettings.encode(AISettings(apiKey: 'sk-test')),
+    });
+    final endpoint = _FakeVoiceChatEndpoint();
+    final tts = _FakeTtsClient();
+    final sink = _FakeSink();
+    final provider = AgentChatProvider(
+      endpoint: endpoint,
+      speechPlayer: VoiceSpeechPlayer(client: tts, sink: sink),
+    );
+    await _settle(100);
+    await provider.sendEvent('你好');
+    await _settle();
+    final assistantId = provider.messages.last.id;
+    expect(tts.spoken, isEmpty);
+
+    await provider.updateTtsSettings(
+      const TtsConfig(enabled: true, voiceId: 'v1', apiKey: 'k1'),
+    );
+    await provider.speakMessage(assistantId);
+    await _settle(100);
+
+    expect(tts.spoken, ['你好。', '世界']);
+    expect(sink.played, ['3:mp3', '3:mp3']);
+    expect(provider.isSpeaking, isFalse);
+    expect(provider.isSpeakingMessage(assistantId), isFalse);
   });
 }
 

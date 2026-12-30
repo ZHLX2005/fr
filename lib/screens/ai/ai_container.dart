@@ -20,8 +20,10 @@ import '../../core/nav/nav_selection_request.dart';
 import '../../core/ui/global/dialog/main.dart';
 import '../../core/ui/global/nav/main.dart';
 import '../../core/ui/global/swipe_shell/main.dart';
+import '../../services/ai_chat/agent_chat_provider.dart';
 import 'ai_assistant_settings_hub.dart';
 import 'ai_assistant_sidebar.dart';
+import 'user_login_page.dart';
 
 // ============================================================================
 // 数据模型：侧栏与正文同源
@@ -90,6 +92,9 @@ const String kAssistantSettingsId = 'settings';
 
 /// 正文页里「小助手」的条目 id：侧栏底栏通知钮直达。
 const String kAssistantSystemId = 'system';
+
+/// 正文页里「用户登录」的条目 id：侧栏最左下角用户入口直达。
+const String kAssistantLoginId = 'user_login';
 
 /// 功能列表单一数据源。加第 N 个功能 = 在此追加一项。
 ///
@@ -164,6 +169,16 @@ final List<AssistantEntry> kAssistantEntries = [
       },
     ),
     menu: const [AssistantMenuAction('clear-system', '清空全部')],
+  ),
+  // 用户登录：只进正文主卡，不在侧栏列表里重复出现（由底栏左下角用户入口进入）。
+  AssistantEntry(
+    id: kAssistantLoginId,
+    icon: Icons.person_outline,
+    title: '用户登录',
+    subtitle: '统一登录 / 扫码批准 / 退出登录',
+    color: (context) => Theme.of(context).colorScheme.primary,
+    builder: (context) => const UserLoginPage(),
+    inSidebarList: false,
   ),
   // 设置：只进正文主卡，不在侧栏列表里重复出现（由底栏齿轮进入）。
   AssistantEntry(
@@ -288,10 +303,19 @@ class HomePageState extends ConsumerState<HomePage> {
         body: SwipeRevealShell(
           controller: _shell,
           style: _style,
-          // 侧栏：功能列表 + 底栏动作，全部通过回调交给宿主。
+          // 侧栏：功能列表 + 最近会话 + 底栏动作，全部通过回调交给宿主。
           sideBuilder: (context, controller) => AiAssistantSidebar(
             activeId: activeEntry.id,
             onSelectEntry: _selectEntry,
+            onSelectSession: (sessionId) {
+              _selectEntry(assistantEntryById('agent'));
+              classic_provider.Provider.of<AgentChatProvider>(
+                context,
+                listen: false,
+              ).openSession(sessionId);
+            },
+            onOpenLogin: () =>
+                _selectEntry(assistantEntryById(kAssistantLoginId)),
             onBackToMain: () => _selectEntry(kAssistantEntries.first),
             onOpenSettings: () =>
                 _selectEntry(assistantEntryById(kAssistantSettingsId)),
@@ -377,20 +401,54 @@ class HomePageState extends ConsumerState<HomePage> {
     return Column(
       children: [
         AppNavBar.floating(
+          // 左上角：菜单钮 + 语音助手页的「新建会话」（对齐豆包顶栏）。
           leading: AnimatedBuilder(
             animation: controller,
-            builder: (context, _) => IconButton(
-              icon: const Icon(Icons.menu),
-              tooltip: controller.isOpen ? '收起菜单' : '展开菜单',
-              onPressed: controller.toggle,
+            builder: (context, _) => Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                IconButton(
+                  icon: const Icon(Icons.menu),
+                  tooltip: controller.isOpen ? '收起菜单' : '展开菜单',
+                  onPressed: controller.toggle,
+                ),
+                if (entry.id == 'agent')
+                  IconButton(
+                    icon: const Icon(Icons.edit_square),
+                    tooltip: '新建会话',
+                    onPressed: () => classic_provider.Provider.of<AgentChatProvider>(
+                      context,
+                      listen: false,
+                    ).newSession(),
+                  ),
+              ],
             ),
           ),
-          title: Text(
-            entry.title,
-            style: theme.textTheme.titleMedium?.copyWith(
-              fontWeight: FontWeight.w600,
-            ),
-          ),
+          title: entry.id == 'agent'
+              ? Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      entry.title,
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    Text(
+                      'AI 生成可能有误 注意核实',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                        fontSize: 10,
+                      ),
+                    ),
+                  ],
+                )
+              : Text(
+                  entry.title,
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
           centerTitleSlot: true,
           floatingActions: [
             // 顶栏右侧动作跟随当前条目（数据在 AssistantEntry.menu 里）。

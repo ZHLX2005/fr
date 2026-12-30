@@ -17,6 +17,9 @@ class _FakeTtsClient extends MiniMaxTtsClient {
   final Duration delay;
   Object? failWith;
 
+  /// 自定义每句产出的流式音频块（默认 [1,2,3] 一块）。
+  Stream<Uint8List> Function(String text)? streamFor;
+
   _FakeTtsClient({this.delay = Duration.zero})
       : super(client: MockClient((_) async => http.Response('{}', 200)));
 
@@ -31,6 +34,19 @@ class _FakeTtsClient extends MiniMaxTtsClient {
       usedKeyType: 'tokenPlan',
     );
   }
+
+  @override
+  Stream<Uint8List> synthesizeStream(String text, TtsConfig config) async* {
+    if (streamFor != null) {
+      spoken.add(text);
+      yield* streamFor!(text);
+      return;
+    }
+    if (delay != Duration.zero) await Future<void>.delayed(delay);
+    if (failWith != null) throw failWith!;
+    spoken.add(text);
+    yield Uint8List.fromList([1, 2, 3]);
+  }
 }
 
 class _FakeSink implements TtsAudioSink {
@@ -43,6 +59,19 @@ class _FakeSink implements TtsAudioSink {
     if (gate != null) await gate!.future;
     played.add('${bytes.length}:$format');
   }
+
+  @override
+  Future<void> playStream(Stream<List<int>> audio, {required String format}) async {
+    if (gate != null) await gate!.future;
+    final bytes = <int>[];
+    await for (final chunk in audio) {
+      bytes.addAll(chunk);
+      onChunk?.call(bytes.length);
+    }
+    played.add('${bytes.length}:$format');
+  }
+
+  void Function(int totalBytes)? onChunk;
 
   @override
   Future<void> stop() async {
@@ -200,5 +229,56 @@ void main() {
     expect(events.any((e) => e['type'] == 'tts_error'), isTrue);
     expect(events.any((e) => e['type'] == 'done'), isTrue);
     expect(sink.played, isEmpty);
+  });
+
+  test('流式合成：首块音频到达即开始播放（不等整段合成结束）', () async {
+    final ctrl = StreamController<VoiceChatStreamEvent>();
+    final audioCtrl = StreamController<Uint8List>();
+    final fakeTts = _FakeTtsClient()..streamFor = (_) => audioCtrl.stream;
+    final sink = _FakeSink();
+    final firstChunkPlayed = Completer<int>();
+    sink.onChunk = (n) {
+      if (!firstChunkPlayed.isCompleted) firstChunkPlayed.complete(n);
+    };
+    final pipeline = VoiceChatPipeline(
+      onEvent: (_) {},
+      ttsClient: fakeTts,
+      streamFactory: (_) => ctrl.stream,
+      speechPlayer: VoiceSpeechPlayer(client: fakeTts, sink: sink),
+    );
+    final fut = pipeline.run(_req());
+    ctrl.add(const VoiceChatStreamEvent(type: 'delta', delta: '你好。'));
+    ctrl.add(const VoiceChatStreamEvent(type: 'done', sessionId: 1, messageId: 2));
+    await ctrl.close();
+
+    // 合成流还没结束，第一块音频已经进入播放器（边合成边播）。
+    audioCtrl.add(Uint8List.fromList([1, 2]));
+    final got = await firstChunkPlayed.future.timeout(const Duration(seconds: 1));
+    expect(got, 2);
+    expect(sink.played, isEmpty);
+
+    audioCtrl.add(Uint8List.fromList([3, 4, 5]));
+    await audioCtrl.close();
+    await fut.timeout(const Duration(seconds: 2));
+    expect(sink.played, ['5:mp3']);
+  });
+
+  test('speak：工具栏朗读按句切分流式合成并播报', () async {
+    final fakeTts = _FakeTtsClient();
+    final sink = _FakeSink();
+    final events = <Map<String, dynamic>>[];
+    final pipeline = VoiceChatPipeline(
+      onEvent: events.add,
+      ttsClient: fakeTts,
+      speechPlayer: VoiceSpeechPlayer(client: fakeTts, sink: sink),
+    );
+    await pipeline.speak('第一句。第二句', _tts);
+    expect(fakeTts.spoken, ['第一句。', '第二句']);
+    expect(sink.played, ['3:mp3', '3:mp3']);
+    final speaking = events
+        .where((e) => e['type'] == 'speaking')
+        .map((e) => e['speaking'])
+        .toList();
+    expect(speaking, [true, false]);
   });
 }
