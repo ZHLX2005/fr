@@ -12,6 +12,7 @@ import 'core/nav/nav_bootstrap.dart';
 import 'core/nav/nav_pins_notifier.dart';
 import 'services/ai_chat/ai_chat_provider.dart';
 import 'services/ai_chat/agent_chat_provider.dart';
+import 'core/ai_chat/realtime_call/realtime_call_provider.dart';
 import 'api/providers/api_providers.dart';
 import 'lab/lab_bootstrap.dart';
 import 'lab/lab_container.dart' show allDemoIconAssets;
@@ -261,6 +262,9 @@ class MyApp extends ConsumerWidget {
         ),
         classic_provider.ChangeNotifierProvider(
           create: (_) => AgentChatProvider(endpoint: voiceChatEndpoint),
+        ),
+        classic_provider.ChangeNotifierProvider(
+          create: (_) => RealtimeCallProvider(),
         ),
         classic_provider.ChangeNotifierProvider(
           create: (_) => FocusProvider()..init(),

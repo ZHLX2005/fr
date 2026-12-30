@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:xiaodouzi_fr/screens/ai/ai_container.dart';
+import 'package:xiaodouzi_fr/core/ai_chat/assistant_shell_scope.dart';
 
 /// AI 外壳的「侧栏 / 正文」数据模型契约。
 ///
@@ -18,8 +19,29 @@ void main() {
           .where((e) => e.inSidebarList)
           .map((e) => e.id)
           .toList();
-      expect(sidebar, ['agent', 'format', kAssistantSystemId]);
+      expect(sidebar, ['agent', 'format', kRealtimeCallId, kAssistantSystemId]);
       expect(sidebar, isNot(contains(kAssistantSettingsId)));
+      expect(sidebar, isNot(contains(kRealtimeCallSettingsId)));
+    });
+
+    test('实时通话条目在侧栏列表里，与 format 并列，位于系统消息之前', () {
+      final entry = assistantEntryById(kRealtimeCallId);
+      expect(entry.id, kRealtimeCallId);
+      expect(entry.inSidebarList, isTrue);
+      expect(entry.title, '实时通话');
+      expect(entry.menu.map((m) => m.id), ['realtime-settings', 'realtime-clear']);
+      final order = kAssistantEntries
+          .where((e) => e.inSidebarList)
+          .map((e) => e.id)
+          .toList();
+      expect(order.indexOf(kRealtimeCallId), order.indexOf('format') + 1);
+    });
+
+    test('实时通话设置是隐藏条目，不在侧栏列表里', () {
+      final settings = assistantEntryById(kRealtimeCallSettingsId);
+      expect(settings.id, kRealtimeCallSettingsId);
+      expect(settings.inSidebarList, isFalse);
+      expect(settings.title, '实时通话设置');
     });
 
     test('设置是正文里的一页（不再 push 路由），按 id 能取到', () {

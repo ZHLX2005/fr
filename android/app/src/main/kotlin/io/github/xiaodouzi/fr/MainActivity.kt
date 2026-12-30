@@ -16,6 +16,7 @@ import io.github.xiaodouzi.fr.native.crash.CrashLogHandler
 import io.github.xiaodouzi.fr.native.overlay.FloatingChannel
 import io.github.xiaodouzi.fr.native.overlay.FloatingWindowManager
 import io.github.xiaodouzi.fr.native.pigment.PigmentFloatingManager
+import io.github.xiaodouzi.fr.native.realtime.RealtimeAudioChannel
 import io.github.xiaodouzi.fr.native.system.SystemChannel
 import io.github.xiaodouzi.fr.native.novel.NovelVolumeKeyChannel
 import io.github.xiaodouzi.fr.native.volume.VolumeChannel
@@ -36,6 +37,7 @@ class MainActivity : FlutterActivity() {
     private lateinit var floatingChannel: FloatingChannel
     private lateinit var volumeChannel: VolumeChannel
     private lateinit var novelVolumeKeyChannel: NovelVolumeKeyChannel
+    private lateinit var realtimeAudioChannel: RealtimeAudioChannel
 
     private var mediaProjectionManager: MediaProjectionManager? = null
     private var regionCaptureReceiver: BroadcastReceiver? = null
@@ -200,6 +202,9 @@ class MainActivity : FlutterActivity() {
 
         // Novel Reader Volume Key Channel
         novelVolumeKeyChannel = NovelVolumeKeyChannel(messenger)
+
+        // 实时通话下行 PCM 播放通道（Android AudioTrack）
+        realtimeAudioChannel = RealtimeAudioChannel(messenger)
     }
 
     private fun notifyFlutter(method: String, args: Any?) {

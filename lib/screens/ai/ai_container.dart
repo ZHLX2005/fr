@@ -3,9 +3,14 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:provider/provider.dart' as classic_provider;
 
 import '../../core/ai_chat/ai_chat_format/format_compatibility_page.dart';
 import '../../core/ai_chat/ai_chat_sports/agent_chat_page.dart';
+import '../../core/ai_chat/assistant_shell_scope.dart';
+import '../../core/ai_chat/realtime_call/realtime_call_page.dart';
+import '../../core/ai_chat/realtime_call/realtime_call_provider.dart';
+import '../../core/ai_chat/realtime_call/realtime_call_settings_page.dart';
 import '../../core/ai_chat/system_messages/system_events_controller.dart';
 import '../../core/ai_chat/system_messages/system_messages_panel.dart';
 import '../../core/nav/nav_catalog.dart';
@@ -112,6 +117,21 @@ final List<AssistantEntry> kAssistantEntries = [
     builder: (context) => const FormatCompatibilityPage(embedded: true),
     menu: const [AssistantMenuAction('reset', '重置面板')],
   ),
+  // 实时通话：火山引擎豆包实时语音 3.0（Seeduplex 全双工）直连。
+  // 配置入口在顶栏「更多 → 设置」以及通话页内的设置钮，打开隐藏条目
+  // [kRealtimeCallSettingsId]（不进侧栏列表）。
+  AssistantEntry(
+    id: kRealtimeCallId,
+    icon: Icons.phone_in_talk_rounded,
+    title: '实时通话',
+    subtitle: '火山 Seeduplex 全双工语音对话',
+    color: (context) => Theme.of(context).colorScheme.tertiary,
+    builder: (context) => const RealtimeCallPage(embedded: true),
+    menu: const [
+      AssistantMenuAction('realtime-settings', '设置'),
+      AssistantMenuAction('realtime-clear', '清空对话'),
+    ],
+  ),
   AssistantEntry(
     id: kAssistantSystemId,
     icon: Icons.smart_toy,
@@ -152,6 +172,17 @@ final List<AssistantEntry> kAssistantEntries = [
     subtitle: 'Agent、Format 共用的模型配置',
     color: (context) => Theme.of(context).colorScheme.onSurfaceVariant,
     builder: (context) => const AiAssistantSettingsHub(embedded: true),
+    inSidebarList: false,
+  ),
+  // 实时通话设置：独立于上面的共用模型配置（火山 API Key / 音色 / SP 等），
+  // 只从实时通话条目的菜单或通话页内的设置钮进入，不进侧栏列表。
+  AssistantEntry(
+    id: kRealtimeCallSettingsId,
+    icon: Icons.tune_rounded,
+    title: '实时通话设置',
+    subtitle: '火山引擎 Seeduplex 配置',
+    color: (context) => Theme.of(context).colorScheme.tertiary,
+    builder: (context) => const RealtimeCallSettingsPage(embedded: true),
     inSidebarList: false,
   ),
 ];
@@ -359,9 +390,12 @@ class HomePageState extends ConsumerState<HomePage> {
         // 不再包底栏占位 Padding（反馈第 11 轮：底栏已隐）——内嵌页各自的
         // SafeArea / 底部内边距直接贴到系统底部。
         Expanded(
-          child: IndexedStack(
-            index: _activeIndex,
-            children: _entryPages,
+          child: AssistantShellScope(
+            openEntry: (id) => _selectEntry(assistantEntryById(id)),
+            child: IndexedStack(
+              index: _activeIndex,
+              children: _entryPages,
+            ),
           ),
         ),
       ],
@@ -379,6 +413,10 @@ class HomePageState extends ConsumerState<HomePage> {
         FormatCompatibilityPage.resetPanel();
       case 'clear-system':
         _confirmClearSystemMessages(context);
+      case 'realtime-settings':
+        _selectEntry(assistantEntryById(kRealtimeCallSettingsId));
+      case 'realtime-clear':
+        classic_provider.Provider.of<RealtimeCallProvider>(context, listen: false).clearTurns();
     }
   }
 
