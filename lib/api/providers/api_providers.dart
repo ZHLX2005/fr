@@ -14,6 +14,7 @@ import '../goframe/download/download_controller.dart';
 import '../goframe/download/apk_endpoint.dart';
 import '../goframe/article/article_endpoint.dart';
 import '../goframe/ai/ai_endpoint.dart';
+import '../goframe/ai/voice_chat_endpoint.dart';
 import '../goframe/room/room_endpoint.dart';
 import '../notion/database_endpoint.dart';
 import '../notion/page_endpoint.dart';
@@ -77,6 +78,15 @@ final articleEndpointProvider = Provider<ArticleEndpoint>((ref) {
 
 final aiEndpointProvider = Provider<AiEndpoint>((ref) {
   return AiEndpoint(ref.watch(apiClientProvider));
+});
+
+/// AI 语音聊天端点（SSE 流式对话 + 服务端会话管理）。
+final voiceChatEndpointProvider = Provider<VoiceChatEndpoint>((ref) {
+  return VoiceChatEndpoint(
+    config: ref.watch(apiConfigProvider),
+    client: ref.watch(apiClientProvider),
+    tokens: ref.watch(tokenManagerProvider),
+  );
 });
 
 final apkDownloadEndpointProvider = Provider<ApkDownloadEndpoint>((ref) {

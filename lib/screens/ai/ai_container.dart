@@ -92,9 +92,9 @@ const String kAssistantSystemId = 'system';
 final List<AssistantEntry> kAssistantEntries = [
   AssistantEntry(
     id: 'agent',
-    icon: Icons.assistant,
-    title: 'Agent',
-    subtitle: '事件记录与分析',
+    icon: Icons.mic_none_rounded,
+    title: '语音助手',
+    subtitle: '多轮语音对话（SSE 流式）',
     color: (context) => Theme.of(context).colorScheme.primary,
     builder: (context) =>
         const AgentChatPage(title: 'Agent', embedded: true),

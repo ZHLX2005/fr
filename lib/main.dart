@@ -12,6 +12,7 @@ import 'core/nav/nav_bootstrap.dart';
 import 'core/nav/nav_pins_notifier.dart';
 import 'services/ai_chat/ai_chat_provider.dart';
 import 'services/ai_chat/agent_chat_provider.dart';
+import 'api/providers/api_providers.dart';
 import 'lab/lab_bootstrap.dart';
 import 'lab/lab_container.dart' show allDemoIconAssets;
 import 'core/focus/providers/focus_provider.dart';
@@ -243,6 +244,8 @@ class MyApp extends ConsumerWidget {
       });
     }
 
+    // 语音聊天端点（SSE + 会话管理），注入 classic AgentChatProvider。
+    final voiceChatEndpoint = ref.read(voiceChatEndpointProvider);
     return classic_provider.MultiProvider(
       providers: [
         // 主题已迁 Riverpod，这里不再注册 ThemeProvider
@@ -257,7 +260,7 @@ class MyApp extends ConsumerWidget {
           create: (_) => AIChatProvider(),
         ),
         classic_provider.ChangeNotifierProvider(
-          create: (_) => AgentChatProvider(),
+          create: (_) => AgentChatProvider(endpoint: voiceChatEndpoint),
         ),
         classic_provider.ChangeNotifierProvider(
           create: (_) => FocusProvider()..init(),

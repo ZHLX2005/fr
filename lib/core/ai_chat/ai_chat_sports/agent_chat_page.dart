@@ -12,7 +12,7 @@ import '../../ui/global/notification/main.dart';
 import '../../ui/ai_chat/chat/chat_composer.dart';
 import '../ai_chat_settings_page.dart';
 
-/// Agent 聊天页面 - 事件记录 Agent
+/// 语音聊天助手页面（原 Agent 页，已重构为多轮普通聊天 + 实时语音播报）。
 class AgentChatPage extends StatefulWidget {
   final String title;
 
@@ -22,7 +22,7 @@ class AgentChatPage extends StatefulWidget {
 
   const AgentChatPage({
     super.key,
-    this.title = 'Agent',
+    this.title = '语音助手',
     this.embedded = false,
   });
 
@@ -52,10 +52,40 @@ class AgentChatPage extends StatefulWidget {
 class _AgentChatPageState extends State<AgentChatPage> {
   final ScrollController _scrollController = ScrollController();
   final TextEditingController _inputController = TextEditingController();
-  bool _isSending = false;
+
+  AgentChatProvider? _provider;
+  int _lastMsgLen = -1;
+  int _lastContentLen = 0;
+  DateTime _lastAutoScroll = DateTime.fromMillisecondsSinceEpoch(0);
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final p = context.read<AgentChatProvider>();
+    if (!identical(p, _provider)) {
+      _provider?.removeListener(_onProviderChanged);
+      _provider = p..addListener(_onProviderChanged);
+    }
+  }
+
+  /// 流式输出期间消息内容持续增长：内容变化时跟随滚动到底部（按 200ms 节流）。
+  void _onProviderChanged() {
+    final p = _provider;
+    if (p == null || !mounted) return;
+    final len = p.messages.length;
+    final contentLen = p.messages.isEmpty ? 0 : p.messages.last.content.length;
+    if (len == _lastMsgLen && contentLen == _lastContentLen) return;
+    _lastMsgLen = len;
+    _lastContentLen = contentLen;
+    final now = DateTime.now();
+    if (now.difference(_lastAutoScroll).inMilliseconds < 200) return;
+    _lastAutoScroll = now;
+    _scrollToBottom();
+  }
 
   @override
   void dispose() {
+    _provider?.removeListener(_onProviderChanged);
     _scrollController.dispose();
     _inputController.dispose();
     super.dispose();
@@ -76,7 +106,7 @@ class _AgentChatPageState extends State<AgentChatPage> {
   }
 
   Future<void> _handleSend(String content) async {
-    if (content.trim().isEmpty || _isSending) return;
+    if (content.trim().isEmpty) return;
 
     final agentProvider = context.read<AgentChatProvider>();
 
@@ -94,22 +124,9 @@ class _AgentChatPageState extends State<AgentChatPage> {
       return;
     }
 
-    setState(() {
-      _isSending = true;
-    });
-
     _inputController.clear();
-
-    // 发送事件
     await agentProvider.sendEvent(content.trim());
-
     await _scrollToBottom();
-
-    if (mounted) {
-      setState(() {
-        _isSending = false;
-      });
-    }
   }
 
   @override
@@ -133,14 +150,13 @@ class _AgentChatPageState extends State<AgentChatPage> {
                   horizontal: 16,
                   vertical: 8,
                 ),
-                itemCount: messages.length + (agentProvider.isLoading ? 1 : 0),
+                itemCount: messages.length,
                 itemBuilder: (context, index) {
-                  // 如果正在加载，显示加载指示器
-                  if (agentProvider.isLoading && index == messages.length) {
+                  final message = messages[index];
+                  // 流式回复刚开始、还没有任何文本时显示加载指示器
+                  if (message.isLoading && message.content.isEmpty) {
                     return const _LoadingIndicator();
                   }
-
-                  final message = messages[index];
                   return _MessageBubble(
                     message: message,
                     isMe: message.role == 'user',
@@ -150,7 +166,9 @@ class _AgentChatPageState extends State<AgentChatPage> {
             },
           ),
         ),
-        _buildInputArea(),
+        Consumer<AgentChatProvider>(
+          builder: (context, provider, _) => _buildInputArea(provider),
+        ),
       ],
     );
 
@@ -181,7 +199,13 @@ class _AgentChatPageState extends State<AgentChatPage> {
                     builder: (context, provider, _) {
                       if (provider.isLoading) {
                         return const Text(
-                          '处理中...',
+                          '正在回复...',
+                          style: TextStyle(fontSize: 12, color: Colors.blue),
+                        );
+                      }
+                      if (provider.isSpeaking) {
+                        return const Text(
+                          '正在朗读...',
                           style: TextStyle(fontSize: 12, color: Colors.blue),
                         );
                       }
@@ -243,24 +267,23 @@ class _AgentChatPageState extends State<AgentChatPage> {
               radius: 40,
               backgroundColor: Theme.of(context).colorScheme.secondaryContainer,
               child: Icon(
-                Icons.assistant,
+                Icons.mic_none_rounded,
                 size: 40,
                 color: Theme.of(context).colorScheme.secondary,
               ),
             ),
             const SizedBox(height: 16),
-            Text('事件记录 Agent', style: Theme.of(context).textTheme.titleLarge),
+            Text('语音聊天助手', style: Theme.of(context).textTheme.titleLarge),
             const SizedBox(height: 8),
             Text(
-              provider.isConfigured ? '记录你的事件，我会为你生成分析报告' : '请先配置 API Key',
+              provider.isConfigured
+                  ? '随便聊聊吧，回复会流式显示，也可以实时朗读成语音'
+                  : '请先配置 API Key（以及可选的语音合成设置）',
               style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                 color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.5),
               ),
               textAlign: TextAlign.center,
             ),
-            if (!provider.isConfigured) ...[
-              const SizedBox(height: 24),
-            ],
             const SizedBox(height: 32),
             // 快捷提示
             Text(
@@ -276,16 +299,16 @@ class _AgentChatPageState extends State<AgentChatPage> {
               alignment: WrapAlignment.center,
               children: [
                 _QuickReply(
-                  text: '完成了10次深呼吸',
-                  onTap: () => _handleSend('完成了10次深呼吸'),
+                  text: '你好，介绍一下你自己',
+                  onTap: () => _handleSend('你好，介绍一下你自己'),
                 ),
                 _QuickReply(
-                  text: '做了30个深蹲',
-                  onTap: () => _handleSend('做了30个深蹲，感觉很累，出汗了'),
+                  text: '讲个笑话',
+                  onTap: () => _handleSend('讲个笑话'),
                 ),
                 _QuickReply(
-                  text: '跑步5公里',
-                  onTap: () => _handleSend('今天早上跑步5公里，用时30分钟'),
+                  text: '今天适合做什么',
+                  onTap: () => _handleSend('今天适合做什么'),
                 ),
               ],
             ),
@@ -295,17 +318,18 @@ class _AgentChatPageState extends State<AgentChatPage> {
     );
   }
 
-  Widget _buildInputArea() {
-    // 全局 ChatComposer（任务 #65：与 pi 共用一体式胶囊输入条）——
-    // 不再自带底色带/投影，外壳画布直接透出来。
+  Widget _buildInputArea(AgentChatProvider provider) {
+    // 全局 ChatComposer（与 pi 共用一体式胶囊输入条）：生成中发送键变停止键，
+    // 可随时中止流式生成与朗读。
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
       child: SafeArea(
         child: ChatComposer(
           controller: _inputController,
-          hintText: '描述你的事件...',
-          sending: _isSending,
+          hintText: '发消息…',
+          sending: provider.isLoading,
           onSend: () => _handleSend(_inputController.text),
+          onStop: provider.isLoading ? () => provider.stop() : null,
         ),
       ),
     );
@@ -522,7 +546,7 @@ class _LoadingIndicator extends StatelessWidget {
               child: CircularProgressIndicator(strokeWidth: 2),
             ),
             SizedBox(width: 8),
-            Text('Agent 正在处理...'),
+            Text('正在回复...'),
           ],
         ),
       ),

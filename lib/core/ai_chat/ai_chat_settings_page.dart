@@ -1,13 +1,21 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import '../../services/ai_chat/ai_chat_provider.dart';
+
 import '../../services/ai_chat/agent_chat_provider.dart';
 import '../../services/ai_chat/ai_chat_models.dart';
-import '../ui/global/notification/main.dart';
+import '../../services/ai_chat/ai_chat_provider.dart';
+import '../../services/ai_chat/tts/minimax_tts_client.dart';
+import '../../services/ai_chat/tts/tts_config.dart';
 import '../ui/global/button/main.dart';
+import '../ui/global/notification/main.dart';
 import '../ui/global/settings/main.dart';
 
-/// AI 聊天设置页面
+/// AI 聊天设置页面（LLM 供应商配置 + MiniMax TTS 语音合成配置）。
+///
+/// 所有密钥都由客户端保存并随请求上传，服务端不落库；数据库配置（旧的运动
+/// 事件记录 Agent 遗留）已整体移除。
 class AIChatSettingsPage extends StatefulWidget {
   /// true = 不自带 Scaffold/AppBar，只交出滚动主体（灰底由宿主画布负责），
   /// 供「AI 助手」设置聚合页 Tab 内嵌；页尾「保存设置」按钮保留。
@@ -23,17 +31,22 @@ class _AIChatSettingsPageState extends State<AIChatSettingsPage> {
   late TextEditingController _apiKeyController;
   late TextEditingController _modelController;
   late TextEditingController _baseURLController;
-  late TextEditingController _dbHostController;
-  late TextEditingController _dbPortController;
-  late TextEditingController _dbNameController;
-  late TextEditingController _dbUserController;
-  late TextEditingController _dbPasswordController;
+
+  /// TTS（MiniMax）
+  late TextEditingController _ttsTokenPlanController;
+  late TextEditingController _ttsApiKeyController;
+  late TextEditingController _ttsBaseUrlController;
+  late TextEditingController _ttsVoiceIdController;
 
   bool _isInit = false;
   bool _isSaving = false;
+  bool _ttsEnabled = false;
+  bool _ttsBackgroundOutput = false;
+  bool _isLoadingVoices = false;
 
   // 本地状态，跟踪当前选择
   String _selectedType = 'claude';
+  String _selectedTtsModel = TtsConfig.defaultModel;
 
   @override
   void dispose() {
@@ -44,11 +57,10 @@ class _AIChatSettingsPageState extends State<AIChatSettingsPage> {
       _apiKeyController.dispose();
       _modelController.dispose();
       _baseURLController.dispose();
-      _dbHostController.dispose();
-      _dbPortController.dispose();
-      _dbNameController.dispose();
-      _dbUserController.dispose();
-      _dbPasswordController.dispose();
+      _ttsTokenPlanController.dispose();
+      _ttsApiKeyController.dispose();
+      _ttsBaseUrlController.dispose();
+      _ttsVoiceIdController.dispose();
     }
     super.dispose();
   }
@@ -58,15 +70,32 @@ class _AIChatSettingsPageState extends State<AIChatSettingsPage> {
     _isInit = true;
 
     final s = provider.settings;
+    final t = provider.ttsSettings;
     _apiKeyController = TextEditingController(text: s.apiKey);
     _modelController = TextEditingController(text: s.model);
     _baseURLController = TextEditingController(text: s.baseURL);
-    _dbHostController = TextEditingController(text: s.dbHost);
-    _dbPortController = TextEditingController(text: s.dbPort);
-    _dbNameController = TextEditingController(text: s.dbName);
-    _dbUserController = TextEditingController(text: s.dbUser);
-    _dbPasswordController = TextEditingController(text: s.dbPassword);
+    _ttsTokenPlanController = TextEditingController(text: t.tokenPlanKey);
+    _ttsApiKeyController = TextEditingController(text: t.apiKey);
+    _ttsBaseUrlController = TextEditingController(
+      text: t.baseUrl.isEmpty ? TtsConfig.defaultBaseUrl : t.baseUrl,
+    );
+    _ttsVoiceIdController = TextEditingController(text: t.voiceId);
     _selectedType = s.type.isNotEmpty ? s.type : 'claude';
+    _selectedTtsModel = t.model.isNotEmpty ? t.model : TtsConfig.defaultModel;
+    _ttsEnabled = t.enabled;
+    _ttsBackgroundOutput = t.backgroundOutput;
+  }
+
+  TtsConfig _currentTtsFromForm() {
+    return TtsConfig(
+      enabled: _ttsEnabled,
+      backgroundOutput: _ttsBackgroundOutput,
+      tokenPlanKey: _ttsTokenPlanController.text.trim(),
+      apiKey: _ttsApiKeyController.text.trim(),
+      baseUrl: _ttsBaseUrlController.text.trim(),
+      model: _selectedTtsModel,
+      voiceId: _ttsVoiceIdController.text.trim(),
+    );
   }
 
   Future<void> _saveSettings() async {
@@ -80,18 +109,13 @@ class _AIChatSettingsPageState extends State<AIChatSettingsPage> {
         model: _modelController.text,
         baseURL: _baseURLController.text,
         type: _selectedType,
-        dbHost: _dbHostController.text,
-        dbPort: _dbPortController.text,
-        dbName: _dbNameController.text,
-        dbUser: _dbUserController.text,
-        dbPassword: _dbPasswordController.text,
       );
-
       await provider.updateSettings(newSettings);
+      await provider.updateTtsSettings(_currentTtsFromForm());
 
-      // 通知 AgentChatProvider 刷新设置
+      // 通知 AgentChatProvider 刷新设置（LLM + TTS）
       if (mounted) {
-        context.read<AgentChatProvider>().refreshSettings();
+        await context.read<AgentChatProvider>().refreshSettings();
       }
 
       if (mounted) {
@@ -102,6 +126,64 @@ class _AIChatSettingsPageState extends State<AIChatSettingsPage> {
       if (mounted) {
         setState(() => _isSaving = false);
       }
+    }
+  }
+
+  Future<void> _pickVoice() async {
+    if (_isLoadingVoices) return;
+    final candidate = _currentTtsFromForm();
+    if (candidate.orderedKeys.isEmpty) {
+      AppNotification.show(context, '请先填写 TokenPlan Key 或 API Key',
+          type: AppNotificationType.warning);
+      return;
+    }
+    setState(() => _isLoadingVoices = true);
+    try {
+      final client = MiniMaxTtsClient();
+      final voices = await client.listVoices(candidate);
+      client.close();
+      if (!mounted) return;
+      if (voices.isEmpty) {
+        AppNotification.show(context, '没有查到可用音色',
+            type: AppNotificationType.warning);
+        return;
+      }
+      final picked = await showDialog<TtsVoice>(
+        context: context,
+        builder: (ctx) => SimpleDialog(
+          title: const Text('选择音色'),
+          children: [
+            SizedBox(
+              width: double.maxFinite,
+              height: 360,
+              child: ListView.builder(
+                itemCount: voices.length,
+                itemBuilder: (_, i) {
+                  final v = voices[i];
+                  return ListTile(
+                    dense: true,
+                    title: Text(v.voiceId),
+                    subtitle: Text('${v.type} · ${v.name}'),
+                    onTap: () => Navigator.pop(ctx, v),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      );
+      if (picked != null && mounted) {
+        setState(() {
+          _ttsVoiceIdController.text = picked.voiceId;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        AppNotification.show(context, '获取音色失败: $e',
+            type: AppNotificationType.error);
+      }
+    } finally {
+      if (mounted) setState(() => _isLoadingVoices = false);
     }
   }
 
@@ -148,9 +230,7 @@ class _AIChatSettingsPageState extends State<AIChatSettingsPage> {
                   ),
                   items: const [
                     DropdownMenuItem(value: 'claude', child: Text('Claude')),
-                    DropdownMenuItem(value: 'openai', child: Text('OpenAI')),
-                    DropdownMenuItem(value: 'gemini', child: Text('Gemini')),
-                    DropdownMenuItem(value: 'other', child: Text('Other')),
+                    DropdownMenuItem(value: 'chatgpt', child: Text('OpenAI 兼容')),
                   ],
                   onChanged: (value) {
                     if (value != null) {
@@ -185,55 +265,105 @@ class _AIChatSettingsPageState extends State<AIChatSettingsPage> {
               ],
             ),
 
-            // ── 数据库（Agent）──
-            const SettingsSectionHeader('数据库（Agent）'),
+            // ── 语音合成（MiniMax TTS）──
+            const SettingsSectionHeader('语音合成（MiniMax）'),
             SettingsCard(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
               children: [
-                TextField(
-                  controller: _dbHostController,
-                  decoration: const InputDecoration(
-                    labelText: '数据库 Host',
-                    border: OutlineInputBorder(),
-                    prefixIcon: Icon(Icons.dns),
-                  ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('回复语音朗读'),
+                  subtitle: const Text('开启后助手回复会边生成边合成语音并播放'),
+                  value: _ttsEnabled,
+                  onChanged: (v) => setState(() => _ttsEnabled = v),
                 ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: _dbPortController,
-                  decoration: const InputDecoration(
-                    labelText: '端口',
-                    border: OutlineInputBorder(),
-                    prefixIcon: Icon(Icons.numbers),
-                  ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('后台语音输出'),
+                  subtitle: const Text('开启后语音走动全局：退出 App / 锁屏仍会继续播报当前回复（Android 前台服务）'),
+                  value: _ttsBackgroundOutput,
+                  onChanged: (v) => setState(() => _ttsBackgroundOutput = v),
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: 8),
                 TextField(
-                  controller: _dbNameController,
+                  controller: _ttsTokenPlanController,
                   decoration: const InputDecoration(
-                    labelText: '数据库名',
+                    labelText: 'TokenPlan 订阅密钥 (sk-cp-…)',
+                    hintText: '优先使用，走套餐额度',
                     border: OutlineInputBorder(),
-                    prefixIcon: Icon(Icons.storage),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: _dbUserController,
-                  decoration: const InputDecoration(
-                    labelText: '数据库用户名',
-                    border: OutlineInputBorder(),
-                    prefixIcon: Icon(Icons.person),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: _dbPasswordController,
-                  decoration: const InputDecoration(
-                    labelText: '数据库密码',
-                    border: OutlineInputBorder(),
-                    prefixIcon: Icon(Icons.lock),
+                    prefixIcon: Icon(Icons.vpn_key_outlined),
                   ),
                   obscureText: true,
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: _ttsApiKeyController,
+                  decoration: const InputDecoration(
+                    labelText: 'MiniMax API Key (sk-api-…)',
+                    hintText: '订阅密钥不可用时回退',
+                    border: OutlineInputBorder(),
+                    prefixIcon: Icon(Icons.key_outlined),
+                  ),
+                  obscureText: true,
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: _ttsBaseUrlController,
+                  decoration: const InputDecoration(
+                    labelText: 'TTS Base URL',
+                    hintText: TtsConfig.defaultBaseUrl,
+                    border: OutlineInputBorder(),
+                    prefixIcon: Icon(Icons.cloud_outlined),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<String>(
+                  key: ValueKey(_selectedTtsModel),
+                  initialValue: _selectedTtsModel,
+                  decoration: const InputDecoration(
+                    labelText: 'TTS 模型',
+                    border: OutlineInputBorder(),
+                    prefixIcon: Icon(Icons.record_voice_over),
+                  ),
+                  items: [
+                    for (final m in TtsConfig.availableModels)
+                      DropdownMenuItem(value: m, child: Text(m)),
+                    if (!TtsConfig.availableModels.contains(_selectedTtsModel))
+                      DropdownMenuItem(
+                          value: _selectedTtsModel, child: Text(_selectedTtsModel)),
+                  ],
+                  onChanged: (value) {
+                    if (value != null) {
+                      setState(() => _selectedTtsModel = value);
+                    }
+                  },
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _ttsVoiceIdController,
+                        decoration: const InputDecoration(
+                          labelText: '音色 voiceId',
+                          hintText: '如 voiceclone_... 或系统音色',
+                          border: OutlineInputBorder(),
+                          prefixIcon: Icon(Icons.graphic_eq),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    OutlinedButton(
+                      onPressed: _isLoadingVoices ? null : _pickVoice,
+                      child: _isLoadingVoices
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Text('选择音色'),
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -242,14 +372,14 @@ class _AIChatSettingsPageState extends State<AIChatSettingsPage> {
             const SettingsSectionHeader('说明'),
             SettingsCard(
               padding: const EdgeInsets.all(16),
-              children: [
-                const Text('1. 点击右上角保存或下方按钮保存设置',
+              children: const [
+                Text('1. 点击右上角保存或下方按钮保存设置',
                     style: TextStyle(fontSize: 13)),
-                const Text('2. 模型类型默认为 Claude',
+                Text('2. 模型与 TTS 密钥都由客户端上传，服务端不保存',
                     style: TextStyle(fontSize: 13)),
-                const Text('3. 数据库配置用于 Agent 功能',
+                Text('3. 对话会话与历史保存在服务端（需先统一登录）',
                     style: TextStyle(fontSize: 13)),
-                const Text('4. 保存后返回 Agent 页面即可使用',
+                Text('4. 后台语音输出为 Android 专属能力，开启后退出 App 仍会播报',
                     style: TextStyle(fontSize: 13)),
               ],
             ),

@@ -1,0 +1,245 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:xiaodouzi_fr/services/ai_chat/tts/minimax_tts_client.dart';
+import 'package:xiaodouzi_fr/services/ai_chat/tts/tts_config.dart';
+
+void main() {
+  group('TtsConfig', () {
+    test('默认值与归一化', () {
+      const c = TtsConfig();
+      expect(c.baseUrl, 'https://api.minimax.cn');
+      expect(c.model, 'speech-2.8-hd');
+      expect(c.canSynthesize, isFalse);
+      expect(c.orderedKeys, isEmpty);
+
+      const c2 = TtsConfig(baseUrl: 'https://x.test/ ', model: ' ');
+      expect(c2.normalizedBaseUrl, 'https://x.test');
+      expect(c2.normalizedModel, TtsConfig.defaultModel);
+    });
+
+    test('密钥优先级 TokenPlan → API Key，去重', () {
+      const c = TtsConfig(tokenPlanKey: 'cp-1', apiKey: 'api-1');
+      expect(c.orderedKeys, ['cp-1', 'api-1']);
+      const same = TtsConfig(tokenPlanKey: 'k', apiKey: 'k');
+      expect(same.orderedKeys, ['k']);
+      const onlyApi = TtsConfig(apiKey: 'api-1');
+      expect(onlyApi.orderedKeys, ['api-1']);
+    });
+
+    test('canSynthesize 需要开关 + 音色 + 至少一把 Key', () {
+      const base = TtsConfig(enabled: true, voiceId: 'v1', apiKey: 'k');
+      expect(base.canSynthesize, isTrue);
+      expect(base.copyWith(enabled: false).canSynthesize, isFalse);
+      expect(base.copyWith(voiceId: '').canSynthesize, isFalse);
+      expect(base.copyWith(apiKey: '').canSynthesize, isFalse);
+    });
+
+    test('JSON 往返', () {
+      const c = TtsConfig(
+        enabled: true,
+        backgroundOutput: true,
+        tokenPlanKey: 'cp',
+        apiKey: 'api',
+        baseUrl: 'https://m.test',
+        model: 'speech-2.8-turbo',
+        voiceId: 'voice_1',
+      );
+      final back = TtsConfig.decode(TtsConfig.encode(c));
+      expect(back.enabled, isTrue);
+      expect(back.backgroundOutput, isTrue);
+      expect(back.tokenPlanKey, 'cp');
+      expect(back.apiKey, 'api');
+      expect(back.baseUrl, 'https://m.test');
+      expect(back.model, 'speech-2.8-turbo');
+      expect(back.voiceId, 'voice_1');
+    });
+  });
+
+  group('MiniMaxTtsClient 纯解析', () {
+    test('decodeHex 解码合法 hex', () {
+      expect(MiniMaxTtsClient.decodeHex('00ff10'), Uint8List.fromList([0, 255, 16]));
+      expect(MiniMaxTtsClient.decodeHex(' 0A0b '), Uint8List.fromList([10, 11]));
+    });
+
+    test('decodeHex 非法输入抛 FormatException', () {
+      expect(() => MiniMaxTtsClient.decodeHex('abc'), throwsFormatException);
+      expect(() => MiniMaxTtsClient.decodeHex('zz'), throwsFormatException);
+    });
+
+    test('parseSynthesizeResponse 成功解析 hex 音频', () {
+      final resp = {
+        'base_resp': {'status_code': 0, 'status_msg': 'success'},
+        'data': {'audio': '01020304'},
+        'extra_info': {'audio_format': 'mp3'},
+      };
+      final audio = MiniMaxTtsClient.parseSynthesizeResponse(resp, 'tokenPlan');
+      expect(audio.bytes, [1, 2, 3, 4]);
+      expect(audio.format, 'mp3');
+      expect(audio.usedKeyType, 'tokenPlan');
+    });
+
+    test('parseSynthesizeResponse 业务错误抛 TtsException', () {
+      final resp = {
+        'base_resp': {'status_code': 2061, 'status_msg': 'token plan not support'},
+      };
+      expect(
+        () => MiniMaxTtsClient.parseSynthesizeResponse(resp, 'tokenPlan'),
+        throwsA(isA<TtsException>()
+            .having((e) => e.statusCode, 'statusCode', 2061)
+            .having((e) => e.message, 'message', contains('token plan'))),
+      );
+    });
+
+    test('parseSynthesizeResponse 缺音频数据抛 TtsException', () {
+      expect(
+        () => MiniMaxTtsClient.parseSynthesizeResponse(
+            {'base_resp': {'status_code': 0}, 'data': {}}, 'apiKey'),
+        throwsA(isA<TtsException>()),
+      );
+    });
+
+    test('parseVoicesResponse 合并三类音色', () {
+      final voices = MiniMaxTtsClient.parseVoicesResponse({
+        'system_voice': [
+          {'voice_id': 'male-qn-qingse', 'voice_name': '青涩青年'},
+        ],
+        'voice_cloning': [
+          {'voice_id': 'voiceclone_20261230_01', 'voice_name': '我的音色'},
+        ],
+        'voice_generation': [
+          {'voice_id': 'ttv-voice-1', 'voice_name': '文生音色'},
+        ],
+      });
+      expect(voices.map((v) => v.voiceId).toList(), [
+        'male-qn-qingse',
+        'voiceclone_20261230_01',
+        'ttv-voice-1',
+      ]);
+      expect(voices.map((v) => v.type).toList(), ['system', 'cloning', 'generation']);
+    });
+  });
+
+  group('MiniMaxTtsClient 请求行为（MockClient）', () {
+    test('TokenPlan Key 失败时自动回退到 API Key，并携带正确 payload', () async {
+      final calls = <Map<String, dynamic>>[];
+      final mock = MockClient((req) async {
+        final body = jsonDecode(req.body) as Map<String, dynamic>;
+        calls.add({
+          'url': req.url.toString(),
+          'auth': req.headers['Authorization'],
+          'body': body,
+        });
+        if (req.headers['Authorization'] == 'Bearer cp-fail') {
+          return http.Response(
+            jsonEncode({
+              'base_resp': {'status_code': 1008, 'status_msg': 'insufficient balance'}
+            }),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        return http.Response(
+          jsonEncode({
+            'base_resp': {'status_code': 0, 'status_msg': 'success'},
+            'data': {'audio': '0a0b'},
+            'extra_info': {'audio_format': 'mp3'},
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      });
+      final client = MiniMaxTtsClient(client: mock);
+      const config = TtsConfig(
+        enabled: true,
+        tokenPlanKey: 'cp-fail',
+        apiKey: 'api-ok',
+        voiceId: 'v-1',
+        model: 'speech-2.8-turbo',
+      );
+      final audio = await client.synthesize('你好', config);
+      expect(audio.bytes, [10, 11]);
+      expect(audio.usedKeyType, 'apiKey');
+      expect(calls.length, 2);
+      expect(calls[0]['url'], 'https://api.minimax.cn/v1/t2a_v2');
+      expect(calls[0]['auth'], 'Bearer cp-fail');
+      expect(calls[1]['auth'], 'Bearer api-ok');
+
+      final body = calls[1]['body'] as Map<String, dynamic>;
+      expect(body['model'], 'speech-2.8-turbo');
+      expect(body['text'], '你好');
+      expect(body['stream'], false);
+      expect(body['output_format'], 'hex');
+      expect(body['voice_setting']['voice_id'], 'v-1');
+      expect(body['audio_setting']['format'], 'mp3');
+      expect(body['audio_setting']['sample_rate'], 32000);
+    });
+
+    test('全部 Key 失败时抛出最后一次 TtsException', () async {
+      final mock = MockClient((req) async => http.Response(
+            jsonEncode({
+              'base_resp': {'status_code': 1008, 'status_msg': 'insufficient balance'}
+            }),
+            200,
+            headers: {'content-type': 'application/json'},
+          ));
+      final client = MiniMaxTtsClient(client: mock);
+      const config = TtsConfig(enabled: true, tokenPlanKey: 'a', apiKey: 'b', voiceId: 'v');
+      await expectLater(
+        client.synthesize('hi', config),
+        throwsA(isA<TtsException>().having((e) => e.statusCode, 'code', 1008)),
+      );
+    });
+
+    test('未配置密钥或音色时直接抛错，不发请求', () async {
+      var called = 0;
+      final client = MiniMaxTtsClient(client: MockClient((_) async {
+        called++;
+        return http.Response('{}', 200);
+      }));
+      await expectLater(
+        client.synthesize('hi', const TtsConfig(enabled: true, voiceId: 'v')),
+        throwsA(isA<TtsException>()),
+      );
+      await expectLater(
+        client.synthesize('hi', const TtsConfig(enabled: true, apiKey: 'k')),
+        throwsA(isA<TtsException>()),
+      );
+      await expectLater(
+        client.synthesize('   ', const TtsConfig(enabled: true, apiKey: 'k', voiceId: 'v')),
+        throwsA(isA<TtsException>()),
+      );
+      expect(called, 0);
+    });
+
+    test('listVoices 调 /v1/get_voice 并解析', () async {
+      late Map<String, dynamic> sentBody;
+      final mock = MockClient((req) async {
+        sentBody = jsonDecode(req.body) as Map<String, dynamic>;
+        expect(req.url.path, '/v1/get_voice');
+        return http.Response(
+          jsonEncode({
+            'base_resp': {'status_code': 0},
+            'system_voice': [
+              {'voice_id': 's1', 'voice_name': '系统音色'}
+            ],
+            'voice_cloning': [
+              {'voice_id': 'c1', 'voice_name': '克隆音色'}
+            ],
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      });
+      final client = MiniMaxTtsClient(client: mock);
+      final voices = await client.listVoices(
+          const TtsConfig(tokenPlanKey: 'cp', voiceId: 'v'));
+      expect(voices.map((v) => v.voiceId).toList(), ['s1', 'c1']);
+      expect(sentBody['voice_type'], 'all');
+      expect(sentBody['page_size'], 100);
+    });
+  });
+}

@@ -64,6 +64,7 @@ class AIChatMessage {
     DateTime? timestamp,
     bool? isLoading,
     String? feedback,
+    bool clearFeedback = false,
   }) {
     return AIChatMessage(
       id: id ?? this.id,
@@ -71,7 +72,7 @@ class AIChatMessage {
       content: content ?? this.content,
       timestamp: timestamp ?? this.timestamp,
       isLoading: isLoading ?? this.isLoading,
-      feedback: feedback ?? this.feedback,
+      feedback: clearFeedback ? null : (feedback ?? this.feedback),
     );
   }
 
@@ -107,34 +108,38 @@ class AIChatMessage {
   }
 }
 
-/// AI 设置模型
+/// AI 设置模型（仅 LLM 供应商配置；全部由客户端上传，服务端不落库）。
+///
+/// 已移除旧的数据库连接配置（dbHost/dbPort/...）——那是运动事件记录 Agent
+/// 时代遗留的 SQL 工具配置，该链路已下线。
 class AISettings {
   final String apiKey;
   final String model;
   final String baseURL;
   final String type;
-  // 数据库配置
-  final String dbHost;
-  final String dbPort;
-  final String dbName;
-  final String dbUser;
-  final String dbPassword;
-  final String dbType;
 
   AISettings({
     this.apiKey = '',
     this.model = '',
     this.baseURL = '',
     this.type = 'claude',
-    this.dbHost = '0.0.0.0',
-    this.dbPort = '5432',
-    this.dbName = 'postgres',
-    this.dbUser = 'postgres',
-    this.dbPassword = '223456',
-    this.dbType = 'pgsql',
   });
 
   bool get isConfigured => apiKey.isNotEmpty;
+
+  AISettings copyWith({
+    String? apiKey,
+    String? model,
+    String? baseURL,
+    String? type,
+  }) {
+    return AISettings(
+      apiKey: apiKey ?? this.apiKey,
+      model: model ?? this.model,
+      baseURL: baseURL ?? this.baseURL,
+      type: type ?? this.type,
+    );
+  }
 
   Map<String, dynamic> toJson() {
     return {
@@ -142,12 +147,6 @@ class AISettings {
       'model': model,
       'baseURL': baseURL,
       'type': type,
-      'dbHost': dbHost,
-      'dbPort': dbPort,
-      'dbName': dbName,
-      'dbUser': dbUser,
-      'dbPassword': dbPassword,
-      'dbType': dbType,
     };
   }
 
@@ -157,12 +156,6 @@ class AISettings {
       model: json['model'] as String? ?? '',
       baseURL: json['baseURL'] as String? ?? '',
       type: json['type'] as String? ?? 'claude',
-      dbHost: json['dbHost'] as String? ?? '47.110.80.47',
-      dbPort: json['dbPort'] as String? ?? '5432',
-      dbName: json['dbName'] as String? ?? 'postgres',
-      dbUser: json['dbUser'] as String? ?? 'postgres',
-      dbPassword: json['dbPassword'] as String? ?? '223456',
-      dbType: json['dbType'] as String? ?? 'pgsql',
     );
   }
 
