@@ -215,31 +215,171 @@ void main() {
       expect(called, 0);
     });
 
-    test('listVoices 调 /v1/get_voice 并解析', () async {
-      late Map<String, dynamic> sentBody;
+    test('listVoices 按具体 voice_type 逐个请求并合并（不再传 all）', () async {
+      final sentBodies = <Map<String, dynamic>>[];
       final mock = MockClient((req) async {
-        sentBody = jsonDecode(req.body) as Map<String, dynamic>;
+        final body = jsonDecode(req.body) as Map<String, dynamic>;
+        sentBodies.add(body);
         expect(req.url.path, '/v1/get_voice');
+        final type = body['voice_type'];
+        final payload = switch (type) {
+          'system' => {
+              'base_resp': {'status_code': 0},
+              'system_voice': [
+                {'voice_id': 's1', 'voice_name': '系统音色'}
+              ],
+              'has_more': false,
+            },
+          'voice_cloning' => {
+              'base_resp': {'status_code': 0},
+              'voice_cloning': [
+                {'voice_id': 'c1', 'voice_name': '克隆音色'}
+              ],
+              'has_more': false,
+            },
+          'voice_generation' => {
+              'base_resp': {'status_code': 0},
+              'voice_generation': [
+                {'voice_id': 'g1', 'voice_name': '文生音色'}
+              ],
+              'has_more': false,
+            },
+          _ => throw StateError('unexpected voice_type: $type'),
+        };
+        return http.Response(jsonEncode(payload), 200,
+            headers: {'content-type': 'application/json'});
+      });
+      final client = MiniMaxTtsClient(client: mock);
+      final voices = await client.listVoices(
+          const TtsConfig(tokenPlanKey: 'cp', voiceId: 'v'));
+      expect(voices.map((v) => v.voiceId).toList(), ['s1', 'c1', 'g1']);
+      expect(voices.map((v) => v.type).toList(), ['system', 'cloning', 'generation']);
+      expect(sentBodies.map((b) => b['voice_type']).toList(),
+          ['system', 'voice_cloning', 'voice_generation']);
+      expect(sentBodies.every((b) => b['page_size'] == MiniMaxTtsClient.voicePageSize),
+          isTrue);
+      expect(sentBodies.every((b) => b['voice_type'] != 'all'), isTrue);
+    });
+
+    test('listVoices 沿 next_cursor 翻页并去重', () async {
+      final seen = <String?>[];
+      final mock = MockClient((req) async {
+        final body = jsonDecode(req.body) as Map<String, dynamic>;
+        final type = body['voice_type'];
+        if (type != 'system') {
+          return http.Response(
+              jsonEncode({'base_resp': {'status_code': 0}, 'has_more': false}), 200,
+              headers: {'content-type': 'application/json'});
+        }
+        final cursor = body['cursor'] as String?;
+        seen.add(cursor);
+        if (cursor == null) {
+          return http.Response(
+              jsonEncode({
+                'base_resp': {'status_code': 0},
+                'system_voice': [
+                  {'voice_id': 's1', 'voice_name': '一'}
+                ],
+                'has_more': true,
+                'next_cursor': 'cur-2',
+              }),
+              200,
+              headers: {'content-type': 'application/json'});
+        }
+        if (cursor == 'cur-2') {
+          return http.Response(
+              jsonEncode({
+                'base_resp': {'status_code': 0},
+                'system_voice': [
+                  {'voice_id': 's2', 'voice_name': '二'}
+                ],
+                'has_more': true,
+                'next_cursor': 'cur-3',
+              }),
+              200,
+              headers: {'content-type': 'application/json'});
+        }
+        return http.Response(
+            jsonEncode({
+              'base_resp': {'status_code': 0},
+              'system_voice': [
+                {'voice_id': 's3', 'voice_name': '三'}
+              ],
+              'has_more': false,
+            }),
+            200,
+            headers: {'content-type': 'application/json'});
+      });
+      final client = MiniMaxTtsClient(client: mock);
+      final voices = await client.listVoices(
+          const TtsConfig(tokenPlanKey: 'cp', voiceId: 'v'),
+          voiceType: 'system');
+      expect(voices.map((v) => v.voiceId).toList(), ['s1', 's2', 's3']);
+      expect(seen, [null, 'cur-2', 'cur-3']);
+    });
+
+    test('listVoices 参数错误 2013 不回退下一把 Key，直接抛真实原因', () async {
+      var calls = 0;
+      final mock = MockClient((req) async {
+        calls++;
         return http.Response(
           jsonEncode({
-            'base_resp': {'status_code': 0},
-            'system_voice': [
-              {'voice_id': 's1', 'voice_name': '系统音色'}
-            ],
-            'voice_cloning': [
-              {'voice_id': 'c1', 'voice_name': '克隆音色'}
-            ],
+            'base_resp': {
+              'status_code': 2013,
+              'status_msg':
+                  'invalid params, pagination requires a specific voice_type',
+            }
           }),
           200,
           headers: {'content-type': 'application/json'},
         );
       });
       final client = MiniMaxTtsClient(client: mock);
+      await expectLater(
+        client.listVoices(
+            const TtsConfig(tokenPlanKey: 'cp', apiKey: 'api', voiceId: 'v')),
+        throwsA(isA<TtsException>()
+            .having((e) => e.statusCode, 'code', 2013)
+            .having((e) => e.message, 'message', contains('voice_type'))),
+      );
+      expect(calls, 1);
+    });
+
+    test('listVoices TokenPlan 额度用尽(2056)时回退到 API Key', () async {
+      final auths = <String?>[];
+      final mock = MockClient((req) async {
+        auths.add(req.headers['Authorization']);
+        if (req.headers['Authorization'] == 'Bearer cp-quota') {
+          return http.Response(
+            jsonEncode({
+              'base_resp': {'status_code': 2056, 'status_msg': '已达到 Token Plan 用量上限'}
+            }),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        final type = (jsonDecode(req.body) as Map<String, dynamic>)['voice_type'];
+        return http.Response(
+            jsonEncode({
+              'base_resp': {'status_code': 0},
+              'system_voice': type == 'system'
+                  ? [
+                      {'voice_id': 's1', 'voice_name': '系统音色'}
+                    ]
+                  : null,
+              'has_more': false,
+            }),
+            200,
+            headers: {'content-type': 'application/json'});
+      });
+      final client = MiniMaxTtsClient(client: mock);
       final voices = await client.listVoices(
-          const TtsConfig(tokenPlanKey: 'cp', voiceId: 'v'));
-      expect(voices.map((v) => v.voiceId).toList(), ['s1', 'c1']);
-      expect(sentBody['voice_type'], 'all');
-      expect(sentBody['page_size'], 100);
+          const TtsConfig(tokenPlanKey: 'cp-quota', apiKey: 'api-ok', voiceId: 'v'));
+      expect(voices.map((v) => v.voiceId).toList(), ['s1']);
+      // 第一个类型在 TokenPlan Key 上报 2056 → 换 API Key 重新把三个类型走完
+      expect(auths.first, 'Bearer cp-quota');
+      expect(auths.skip(1).every((a) => a == 'Bearer api-ok'), isTrue);
+      expect(auths.length, 4);
     });
   });
 }

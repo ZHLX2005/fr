@@ -38,6 +38,22 @@ class TtsException implements Exception {
 
   const TtsException(this.message, {this.statusCode});
 
+  /// 换下一把 Key 重试是否有意义。
+  ///
+  /// 只有 Key 自身的问题（鉴权失败 1004 / 余额不足 1008 / Key 无效 1039 /
+  /// TokenPlan 额度用尽 2056 / TokenPlan 不支持该接口 2061 / HTTP 401·403·429·5xx /
+  /// 网络错误）才回退下一把 Key；参数错误（2013 invalid params）换 Key 结果
+  /// 一样，必须原样抛出，避免把真实的参数问题藏成「最后一把 Key 的错误」。
+  bool get shouldTryNextKey {
+    const keyFallbackCodes = {1004, 1008, 1039, 2056, 2061};
+    final code = statusCode;
+    if (code == null) return true;
+    if (keyFallbackCodes.contains(code)) return true;
+    if (code == 401 || code == 403 || code == 429) return true;
+    if (code >= 500 && code < 600) return true; // HTTP 5xx
+    return false;
+  }
+
   @override
   String toString() =>
       'TtsException(${statusCode ?? '-'}): $message';
@@ -49,8 +65,42 @@ class TtsException implements Exception {
 ///  - `POST {baseUrl}/v1/t2a_v2` 同步合成，`output_format=hex` 返回 hex 音频
 ///  - 密钥回退顺序：TokenPlan 订阅 Key → 按量付费 API Key
 ///  - `POST {baseUrl}/v1/get_voice` 查询可用音色（设置页选音色用）
+///
+/// get_voice 的实测约束（2026-12-30）：
+///  - `voice_type` 必须是具体类型 `system` / `voice_cloning` / `voice_generation`，
+///    传 `all` 或 `voice_slots` 会返回 2013 invalid params；
+///  - `page_size` 取值 1~500（超过 500 报 2013）；
+///  - 列表分页返回，`has_more` + `next_cursor`，下一页请求带 `cursor`。
+///    所以「全部音色」按类型逐个请求并沿 cursor 翻页再合并。
 class MiniMaxTtsClient {
   final http.Client _client;
+
+  /// 可查询的具体音色类型（也是合并后的展示顺序：系统音色在前）。
+  static const List<String> voiceTypes = [
+    'system',
+    'voice_cloning',
+    'voice_generation',
+  ];
+
+  /// get_voice 单页上限（实测 >500 报 2013）。
+  static const int voicePageSize = 500;
+
+  /// 每类音色最多翻页数（防御异常服务端：500 × 20 = 1 万条足够）。
+  static const int _maxVoicePages = 20;
+
+  /// 响应里的列表 key → 展示用类别（system | cloning | generation）。
+  static const Map<String, String> _voiceJsonKeys = {
+    'system': 'system_voice',
+    'cloning': 'voice_cloning',
+    'generation': 'voice_generation',
+  };
+
+  /// get_voice 请求的 voice_type → 展示用类别。
+  static const Map<String, String> _voiceTypeToKind = {
+    'system': 'system',
+    'voice_cloning': 'cloning',
+    'voice_generation': 'generation',
+  };
 
   MiniMaxTtsClient({http.Client? client}) : _client = client ?? http.Client();
 
@@ -99,7 +149,9 @@ class MiniMaxTtsClient {
         );
         return parseSynthesizeResponse(resp, keyType);
       } on TtsException catch (e) {
-        // 单把 Key 失败（额度不足 / 套餐不支持）时回退下一把
+        // 单把 Key 失败（鉴权失败 / 额度不足 / 套餐不支持）时回退下一把；
+        // 参数错误换 Key 也一样失败，直接抛出。
+        if (!e.shouldTryNextKey) rethrow;
         lastErr = e;
       } catch (e) {
         lastErr = TtsException('请求 MiniMax 失败: $e');
@@ -109,6 +161,9 @@ class MiniMaxTtsClient {
   }
 
   /// 查询账号下可用音色（system / voice_cloning / voice_generation）。
+  ///
+  /// [voiceType] 传 `all`（默认）时按 [voiceTypes] 逐个请求并合并；也可只查
+  /// 某一具体类型。每种类型自动沿 `next_cursor` 翻到 `has_more=false`。
   Future<List<TtsVoice>> listVoices(
     TtsConfig config, {
     String voiceType = 'all',
@@ -117,28 +172,58 @@ class MiniMaxTtsClient {
     if (keys.isEmpty) {
       throw const TtsException('未配置 MiniMax 密钥（TokenPlan Key 或 API Key）');
     }
+    final type = voiceType.trim();
+    final types = (type.isEmpty || type == 'all') ? voiceTypes : [type];
     TtsException? lastErr;
     for (final key in keys) {
       try {
-        final resp = await _postJson(
-          '${config.normalizedBaseUrl}/v1/get_voice',
-          key,
-          {'voice_type': voiceType, 'page_size': 100},
-        );
-        final base = resp['base_resp'];
-        final code = base is Map ? base['status_code'] : null;
-        if (code != null && code != 0) {
-          final msg = (base is Map ? base['status_msg'] : null) ?? '未知错误';
-          throw TtsException('$msg', statusCode: code is int ? code : null);
+        final out = <TtsVoice>[];
+        for (final t in types) {
+          out.addAll(
+            await _fetchVoicesOfType(config.normalizedBaseUrl, key, t),
+          );
         }
-        return parseVoicesResponse(resp);
+        return out;
       } on TtsException catch (e) {
+        if (!e.shouldTryNextKey) rethrow;
         lastErr = e;
       } catch (e) {
         lastErr = TtsException('请求 MiniMax 失败: $e');
       }
     }
     throw lastErr ?? const TtsException('查询音色失败');
+  }
+
+  /// 拉取某一具体 voice_type 的全部音色（按 cursor 翻页）。
+  Future<List<TtsVoice>> _fetchVoicesOfType(
+    String baseUrl,
+    String key,
+    String voiceType,
+  ) async {
+    final kind = _voiceTypeToKind[voiceType] ?? voiceType;
+    final jsonKey = _voiceJsonKeys[kind] ?? '${voiceType}_voice';
+    final out = <TtsVoice>[];
+    String? cursor;
+    final seenCursors = <String>{};
+    for (var page = 0; page < _maxVoicePages; page++) {
+      final resp = await _postJson(
+        '$baseUrl/v1/get_voice',
+        key,
+        <String, dynamic>{
+          'voice_type': voiceType,
+          'page_size': voicePageSize,
+          if (cursor != null) 'cursor': cursor,
+        },
+      );
+      _throwIfBaseError(resp);
+      out.addAll(_parseVoiceItems(resp[jsonKey], kind));
+      final hasMore = resp['has_more'] == true;
+      final next = resp['next_cursor'];
+      if (!hasMore || next is! String || next.isEmpty) break;
+      if (!seenCursors.add(next)) break; // 游标重复：服务端异常，防止死循环
+      cursor = next;
+    }
+    return out;
   }
 
   Future<Map<String, dynamic>> _postJson(
@@ -181,12 +266,7 @@ class MiniMaxTtsClient {
     Map<String, dynamic> json,
     String usedKeyType,
   ) {
-    final base = json['base_resp'];
-    final code = base is Map ? base['status_code'] : null;
-    if (code != null && code != 0) {
-      final msg = (base is Map ? base['status_msg'] : null) ?? '未知错误';
-      throw TtsException('$msg', statusCode: code is int ? code : null);
-    }
+    _throwIfBaseError(json);
     final data = json['data'];
     final hex = data is Map ? data['audio'] : null;
     if (hex is! String || hex.isEmpty) {
@@ -201,24 +281,36 @@ class MiniMaxTtsClient {
     return TtsAudio(bytes: bytes, format: format, usedKeyType: usedKeyType);
   }
 
+  /// 响应 `base_resp.status_code != 0` 时抛 [TtsException]（携带业务码）。
+  static void _throwIfBaseError(Map<String, dynamic> json) {
+    final base = json['base_resp'];
+    final code = base is Map ? base['status_code'] : null;
+    if (code != null && code != 0) {
+      final msg = (base is Map ? base['status_msg'] : null) ?? '未知错误';
+      throw TtsException('$msg', statusCode: code is int ? code : null);
+    }
+  }
+
   /// 解析 get_voice 响应为扁平音色列表（系统音色在前，克隆音色在后）。
   static List<TtsVoice> parseVoicesResponse(Map<String, dynamic> json) {
     final out = <TtsVoice>[];
-    void addList(String key, String type) {
-      final list = json[key];
-      if (list is! List) return;
-      for (final item in list) {
-        if (item is! Map) continue;
-        final id = item['voice_id'];
-        if (id is! String || id.isEmpty) continue;
-        final name = item['voice_name'] ?? item['voice_id'] ?? '';
-        out.add(TtsVoice(voiceId: id, name: '$name', type: type));
-      }
+    for (final entry in _voiceJsonKeys.entries) {
+      out.addAll(_parseVoiceItems(json[entry.value], entry.key));
     }
+    return out;
+  }
 
-    addList('system_voice', 'system');
-    addList('voice_cloning', 'cloning');
-    addList('voice_generation', 'generation');
+  /// 解析 get_voice 响应里某一个列表（`system_voice` / `voice_cloning` / ...）。
+  static List<TtsVoice> _parseVoiceItems(dynamic list, String type) {
+    final out = <TtsVoice>[];
+    if (list is! List) return out;
+    for (final item in list) {
+      if (item is! Map) continue;
+      final id = item['voice_id'];
+      if (id is! String || id.isEmpty) continue;
+      final name = item['voice_name'] ?? item['voice_id'] ?? '';
+      out.add(TtsVoice(voiceId: id, name: '$name', type: type));
+    }
     return out;
   }
 
