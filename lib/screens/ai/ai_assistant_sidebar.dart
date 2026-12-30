@@ -12,15 +12,59 @@ import '../../design_tokens/spacing.dart';
 import '../../services/ai_chat/agent_chat_provider.dart';
 import 'ai_container.dart';
 
+/// 豆包侧栏 1:1 复刻的排版基准（dp）。
+///
+/// 来源：豆包侧栏截图 869×1920（≈@2.228，逻辑宽 390dp，侧栏 334dp）逐项实测：
+/// - 标题「豆包」左缘 25dp、字号约 23~24dp；「最近」标签左缘 27dp、字号约 14dp
+/// - 功能行：图标左缘 27dp、图标约 22dp、文字左缘 61dp、行节距 40dp、字号 16~17dp
+/// - 会话行：无前置图标，文字左缘 26dp、行节距 40dp、字号 16~17dp
+/// - 高亮底：左右各留 12dp、高约 40dp、圆角
+/// - 底栏：图标 22dp、节距 44dp
+///
+/// 统一按「内容左缘 24dp、行高 40dp、条目字号 17dp / 行高 1.35」落版，
+/// 这样图标、标题、会话文字在 334dp 宽的侧栏里落在同一套栅格上。
+class AiSidebarMetrics {
+  AiSidebarMetrics._();
+
+  /// 标题 / 分区标签 / 会话文字 / 行内容共用的左缘。
+  static const double contentInset = 24;
+
+  /// 行高亮容器距侧栏左右边缘的外边距。
+  static const double rowOuterInset = 12;
+
+  /// 行高（豆包实测 89~93px / 2.228 ≈ 40dp）。
+  static const double rowHeight = 40;
+
+  /// 功能行图标尺寸与图文间距（24 + 24 + 12 = 60dp 文字左缘）。
+  static const double iconSize = 22;
+  static const double iconBoxSize = 24;
+  static const double iconTextGap = 12;
+
+  /// 条目文字：字号 / 行高 / 字距（豆包 36px/字 ÷ 2.228 ≈ 16.2dp 字宽 → 17sp）。
+  static const double itemFontSize = 17;
+  static const double itemLineHeight = 1.35;
+  static const double itemLetterSpacing = 0;
+
+  /// 分区标签「最近」字号。
+  static const double sectionLabelFontSize = 14;
+
+  /// 顶部品牌标题字号。
+  static const double headerFontSize = 24;
+
+  /// 底栏按钮尺寸与图标尺寸（豆包图标节距 44dp）。
+  static const double iconButtonSize = 44;
+  static const double footerIconSize = 22;
+}
+
 /// 「AI 助手」侧边栏 —— 内嵌在主页面左侧，主页面展开时压在其上。
 ///
-/// 结构（参考豆包侧栏）：
+/// 结构（1:1 参考豆包侧栏的缩进与字号比例）：
 /// - 头部：「fr·ai」品牌字标标题（语义仍「助手」）
 /// - 功能列表：[kAssistantEntries] 里 `inSidebarList` 的条目，点选 → 主页面
 ///   就地切换（由外壳执行）
-/// - 「最近对话」：服务端会话列表（游标分页），带当前会话高亮、快速切换与删除
+/// - 「最近」：服务端会话列表（游标分页），带当前会话高亮、快速切换与删除
 /// - 「回到主对话」浮钮
-/// - 底部：最左下角用户头像入口（直达用户登录页）+ 系统消息 + 设置
+/// - 底部：快速跳转用户登录页的图标钮 + 系统消息 + 设置（不展示账号信息）
 class AiAssistantSidebar extends ConsumerStatefulWidget {
   const AiAssistantSidebar({
     super.key,
@@ -42,7 +86,7 @@ class AiAssistantSidebar extends ConsumerStatefulWidget {
   /// 选中某个历史会话（外壳切到语音助手并加载该会话消息）。
   final ValueChanged<int> onSelectSession;
 
-  /// 打开用户登录页（侧栏左下角用户入口）。
+  /// 打开用户登录页（底栏快速图标钮，只做跳转，不展示账号）。
   final VoidCallback onOpenLogin;
 
   final VoidCallback onBackToMain;
@@ -85,8 +129,8 @@ class _AiAssistantSidebarState extends ConsumerState<AiAssistantSidebar> {
               _buildFunctionList(theme),
               Divider(
                 height: 1,
-                indent: AppSpacing.lg,
-                endIndent: AppSpacing.lg,
+                indent: AppSpacing.sm,
+                endIndent: AppSpacing.sm,
                 color: scheme.outlineVariant.withValues(alpha: 0.6),
               ),
               // 会话列表吃掉中间剩余高度，下面的「回到主对话」与底栏压底。
@@ -107,10 +151,10 @@ class _AiAssistantSidebarState extends ConsumerState<AiAssistantSidebar> {
     final bean = PeaPodPalette.of(ref.watch(themeNotifierProvider)).dots.first;
     return Padding(
       padding: const EdgeInsets.fromLTRB(
-        AppSpacing.lg,
-        AppSpacing.md,
-        AppSpacing.sm,
-        AppSpacing.sm,
+        AiSidebarMetrics.contentInset,
+        12,
+        AiSidebarMetrics.contentInset,
+        10,
       ),
       child: Row(
         children: [
@@ -123,13 +167,16 @@ class _AiAssistantSidebarState extends ConsumerState<AiAssistantSidebar> {
                 crossAxisAlignment: CrossAxisAlignment.baseline,
                 textBaseline: TextBaseline.alphabetic,
                 children: [
-                  FrWordmark(beanColor: bean, fontSize: 28),
+                  FrWordmark(
+                    beanColor: bean,
+                    fontSize: AiSidebarMetrics.headerFontSize,
+                  ),
                   const SizedBox(width: AppSpacing.xs),
                   Text(
                     'ai',
                     style: TextStyle(
                       fontFamily: 'Nunito',
-                      fontSize: 28,
+                      fontSize: AiSidebarMetrics.headerFontSize,
                       height: 1.0,
                       fontWeight: FontWeight.w800,
                       letterSpacing: -0.5,
@@ -175,19 +222,21 @@ class _AiAssistantSidebarState extends ConsumerState<AiAssistantSidebar> {
           children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(
-                AppSpacing.lg,
-                AppSpacing.md,
-                AppSpacing.sm,
-                AppSpacing.xxs,
+                AiSidebarMetrics.contentInset,
+                18,
+                AiSidebarMetrics.rowOuterInset,
+                4,
               ),
               child: Row(
                 children: [
                   Expanded(
                     child: Text(
-                      '最近对话',
+                      '最近',
                       style: theme.textTheme.labelMedium?.copyWith(
+                        fontSize: AiSidebarMetrics.sectionLabelFontSize,
+                        letterSpacing: 0,
                         color: scheme.onSurfaceVariant,
-                        fontWeight: FontWeight.w600,
+                        fontWeight: FontWeight.w400,
                       ),
                     ),
                   ),
@@ -240,7 +289,7 @@ class _AiAssistantSidebarState extends ConsumerState<AiAssistantSidebar> {
           (err.contains('401') || err.toLowerCase().contains('unauthorized'));
       return Padding(
         padding: const EdgeInsets.symmetric(
-          horizontal: AppSpacing.lg,
+          horizontal: AiSidebarMetrics.contentInset,
           vertical: AppSpacing.md,
         ),
         child: Column(
@@ -282,7 +331,9 @@ class _AiAssistantSidebarState extends ConsumerState<AiAssistantSidebar> {
 
     final hasMore = provider.hasMoreSessions;
     return ListView.builder(
-      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
+      padding: const EdgeInsets.symmetric(
+        horizontal: AiSidebarMetrics.rowOuterInset,
+      ),
       itemCount: sessions.length + (hasMore ? 1 : 0),
       itemBuilder: (context, index) {
         if (index >= sessions.length) {
@@ -310,8 +361,10 @@ class _AiAssistantSidebarState extends ConsumerState<AiAssistantSidebar> {
         final title = s.title.trim();
         final active = provider.sessionId == '$id';
         final radius = BorderRadius.circular(AppRadius.lg);
-        return Padding(
-          padding: const EdgeInsets.symmetric(vertical: AppSpacing.xxs),
+        // 豆包会话行：无前置图标，文字直接落在 24dp 左缘，行高 40dp，
+        // 17sp / 行高 1.35、常规字重、近黑正文色（不缩进到图标后面）。
+        return SizedBox(
+          height: AiSidebarMetrics.rowHeight,
           child: Material(
             color: active ? scheme.surfaceContainerHighest : Colors.transparent,
             borderRadius: radius,
@@ -319,32 +372,24 @@ class _AiAssistantSidebarState extends ConsumerState<AiAssistantSidebar> {
               borderRadius: radius,
               onTap: () => widget.onSelectSession(id),
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(
-                  AppSpacing.sm,
-                  AppSpacing.xs,
-                  2,
-                  AppSpacing.xs,
+                padding: const EdgeInsets.only(
+                  left: AiSidebarMetrics.rowOuterInset,
+                  right: 2,
                 ),
                 child: Row(
                   children: [
-                    Icon(
-                      active
-                          ? Icons.chat_bubble_rounded
-                          : Icons.chat_bubble_outline,
-                      size: 16,
-                      color: active ? scheme.primary : scheme.onSurfaceVariant,
-                    ),
-                    const SizedBox(width: AppSpacing.sm),
                     Expanded(
                       child: Text(
                         title.isEmpty ? '未命名会话' : title,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: theme.textTheme.bodyMedium?.copyWith(
-                          fontWeight: active ? FontWeight.w600 : FontWeight.w400,
-                          color: active
-                              ? scheme.onSurface
-                              : scheme.onSurfaceVariant,
+                          fontSize: AiSidebarMetrics.itemFontSize,
+                          height: AiSidebarMetrics.itemLineHeight,
+                          letterSpacing: AiSidebarMetrics.itemLetterSpacing,
+                          fontWeight:
+                              active ? FontWeight.w500 : FontWeight.w400,
+                          color: scheme.onSurface,
                         ),
                       ),
                     ),
@@ -353,8 +398,8 @@ class _AiAssistantSidebarState extends ConsumerState<AiAssistantSidebar> {
                       tooltip: '删除会话',
                       padding: EdgeInsets.zero,
                       constraints:
-                          const BoxConstraints(minWidth: 30, minHeight: 30),
-                      color: scheme.onSurfaceVariant,
+                          const BoxConstraints(minWidth: 28, minHeight: 28),
+                      color: scheme.onSurfaceVariant.withValues(alpha: 0.7),
                       onPressed: () => provider.deleteSession(id),
                     ),
                   ],
@@ -408,63 +453,22 @@ class _AiAssistantSidebarState extends ConsumerState<AiAssistantSidebar> {
   }
 
   Widget _buildFooter() {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
     return Padding(
       padding: const EdgeInsets.fromLTRB(
         AppSpacing.sm,
-        AppSpacing.xs,
+        2,
         AppSpacing.sm,
-        AppSpacing.xs,
+        2,
       ),
       child: Row(
         children: [
-          // 最左下角：用户头像入口 → 用户登录页（豆包底部用户位的落点）。
-          Expanded(
-            child: Tooltip(
-              message: '用户登录',
-              child: InkWell(
-                borderRadius: BorderRadius.circular(AppRadius.lg),
-                onTap: widget.onOpenLogin,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: AppSpacing.sm,
-                    vertical: AppSpacing.xs,
-                  ),
-                  child: Row(
-                    children: [
-                      CircleAvatar(
-                        radius: 14,
-                        backgroundColor:
-                            scheme.primary.withValues(alpha: 0.12),
-                        child: Icon(
-                          Icons.person_outline,
-                          size: 16,
-                          color: scheme.primary,
-                        ),
-                      ),
-                      const SizedBox(width: AppSpacing.xs),
-                      Expanded(
-                        child: Text(
-                          '登录 / 账号',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.bodyMedium?.copyWith(
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                      ),
-                      Icon(
-                        Icons.chevron_right,
-                        size: 16,
-                        color: scheme.onSurfaceVariant,
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
+          // 快速跳转用户登录页：只放一个图标钮，不展示账号 / 头像 / 文案。
+          _FooterIcon(
+            icon: Icons.person_outline,
+            tooltip: '用户登录',
+            onTap: widget.onOpenLogin,
           ),
+          const Spacer(),
           _FooterIcon(
             icon: Icons.notifications_none,
             tooltip: '系统消息',
@@ -478,7 +482,6 @@ class _AiAssistantSidebarState extends ConsumerState<AiAssistantSidebar> {
               },
             ),
           ),
-          const SizedBox(width: AppSpacing.xs),
           _FooterIcon(
             icon: Icons.settings_outlined,
             tooltip: '设置',
@@ -506,48 +509,53 @@ class _FunctionRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final color = entry.color(context);
     final badge = entry.badgeBuilder?.call(context);
     final radius = BorderRadius.circular(AppRadius.lg);
+    // 豆包功能行的排版：12dp 外边距 + 12dp 内边距 → 图标左缘 24dp；
+    // 24dp 图标盒 + 12dp 间距 → 文字左缘 60dp；行高 40dp；17sp / 行高 1.35。
     return Padding(
       padding: const EdgeInsets.symmetric(
-        horizontal: AppSpacing.sm,
-        vertical: AppSpacing.xxs,
+        horizontal: AiSidebarMetrics.rowOuterInset,
       ),
-      child: Material(
-        color: active ? scheme.surfaceContainerHighest : Colors.transparent,
-        borderRadius: radius,
-        child: InkWell(
+      child: SizedBox(
+        height: AiSidebarMetrics.rowHeight,
+        child: Material(
+          color: active ? scheme.surfaceContainerHighest : Colors.transparent,
           borderRadius: radius,
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: AppSpacing.sm,
-              vertical: AppSpacing.sm,
-            ),
-            child: Row(
-              children: [
-                Container(
-                  width: 26,
-                  height: 26,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: color.withValues(alpha: 0.1),
-                    shape: BoxShape.circle,
-                  ),
-                  child: Icon(entry.icon, size: 16, color: color),
-                ),
-                const SizedBox(width: AppSpacing.sm),
-                Expanded(
-                  child: Text(
-                    entry.title,
-                    style: theme.textTheme.bodyLarge?.copyWith(
-                      fontWeight: FontWeight.w500,
+          child: InkWell(
+            borderRadius: radius,
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: AiSidebarMetrics.rowOuterInset,
+              ),
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: AiSidebarMetrics.iconBoxSize,
+                    height: AiSidebarMetrics.iconBoxSize,
+                    child: Icon(
+                      entry.icon,
+                      size: AiSidebarMetrics.iconSize,
+                      color: scheme.onSurface,
                     ),
                   ),
-                ),
-                if (badge != null) badge,
-              ],
+                  const SizedBox(width: AiSidebarMetrics.iconTextGap),
+                  Expanded(
+                    child: Text(
+                      entry.title,
+                      style: theme.textTheme.bodyLarge?.copyWith(
+                        fontSize: AiSidebarMetrics.itemFontSize,
+                        height: AiSidebarMetrics.itemLineHeight,
+                        letterSpacing: AiSidebarMetrics.itemLetterSpacing,
+                        fontWeight: FontWeight.w500,
+                        color: scheme.onSurface,
+                      ),
+                    ),
+                  ),
+                  if (badge != null) badge,
+                ],
+              ),
             ),
           ),
         ),
@@ -572,17 +580,31 @@ class _FooterIcon extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return Stack(
-      clipBehavior: Clip.none,
-      children: [
-        IconButton(
-          icon: Icon(icon, color: scheme.onSurfaceVariant),
-          tooltip: tooltip,
-          onPressed: onTap,
-        ),
-        if (badge != null)
-          Positioned(right: 4, top: 4, child: badge!),
-      ],
+    return SizedBox(
+      width: AiSidebarMetrics.iconButtonSize,
+      height: AiSidebarMetrics.iconButtonSize,
+      child: Stack(
+        clipBehavior: Clip.none,
+        alignment: Alignment.center,
+        children: [
+          IconButton(
+            icon: Icon(
+              icon,
+              color: scheme.onSurface,
+              size: AiSidebarMetrics.footerIconSize,
+            ),
+            tooltip: tooltip,
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints.tightFor(
+              width: AiSidebarMetrics.iconButtonSize,
+              height: AiSidebarMetrics.iconButtonSize,
+            ),
+            onPressed: onTap,
+          ),
+          if (badge != null)
+            Positioned(right: 4, top: 4, child: badge!),
+        ],
+      ),
     );
   }
 }

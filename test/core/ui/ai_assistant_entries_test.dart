@@ -71,7 +71,7 @@ void main() {
       expect(system.menu.map((m) => m.id), contains('clear-system'));
     });
 
-    test('用户登录是隐藏条目，不在侧栏列表里（由底栏左下角用户入口进入）', () {
+    test('用户登录是隐藏条目，不在侧栏列表里（由底栏快速图标钮进入）', () {
       final login = assistantEntryById(kAssistantLoginId);
       expect(login.id, kAssistantLoginId);
       expect(login.inSidebarList, isFalse);
