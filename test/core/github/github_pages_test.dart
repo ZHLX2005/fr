@@ -194,6 +194,35 @@ void main() {
     expect(find.text('org-service'), findsNothing);
   });
 
+  testWidgets('窄屏 320×640：首页、仓库页、Actions 页不溢出', (tester) async {
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final mock = GithubMock();
+    final api = GithubApi(token: 'tok', client: mock.client);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(useMaterial3: true),
+        home: GithubDashboardPage(api: api, onOpenSettings: () {}),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('alpha'), findsOneWidget);
+
+    await tester.tap(find.text('alpha'));
+    await tester.pumpAndSettle();
+    expect(find.text('zhlx/alpha'), findsOneWidget);
+
+    await tester.tap(find.text('查看全部'));
+    await tester.pumpAndSettle();
+    expect(find.text('Actions · alpha'), findsOneWidget);
+
+    await tester.tap(find.text('CI'));
+    await tester.pumpAndSettle();
+    expect(find.text('analyze'), findsOneWidget);
+  });
+
   testWidgets('切换组织：列表换成组织仓库，并走 organization(login) 查询', (tester) async {
     final mock = await pumpDashboard(tester);
 
@@ -236,6 +265,21 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('alpha'), findsOneWidget);
     expect(find.text('chore: beta 更新'), findsNothing);
+  });
+
+  testWidgets('筛选无结果且还有下一页：保留「加载更多」继续往后翻', (tester) async {
+    await pumpDashboard(tester);
+
+    // gamma 在第二页，第一页里筛不到。
+    await tester.enterText(find.byType(TextField), 'gamma');
+    await tester.pumpAndSettle();
+    expect(find.text('没有匹配的仓库'), findsOneWidget);
+    expect(find.text('加载更多'), findsOneWidget);
+
+    await tester.tap(find.text('加载更多'));
+    await tester.pumpAndSettle();
+    expect(find.text('chore: gamma 更新'), findsOneWidget);
+    expect(find.text('没有匹配的仓库'), findsNothing);
   });
 
   testWidgets('分页：加载更多追加下一页并显示到底文案', (tester) async {

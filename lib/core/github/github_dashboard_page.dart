@@ -443,16 +443,25 @@ class _GithubDashboardPageState extends State<GithubDashboardPage> {
       return GithubErrorView(message: _error, onRetry: () => _refresh());
     }
     if (repos.isEmpty) {
+      final filtered =
+          _query.isNotEmpty || _visibility != GithubVisibilityFilter.all;
       return ListView(
         padding: const EdgeInsets.all(AppSpacing.sm),
         children: [
           GithubEmptyView(
             icon: GithubIconName.repo,
-            message:
-                _query.isNotEmpty || _visibility != GithubVisibilityFilter.all
-                ? '没有匹配的仓库'
-                : '这个账号下还没有仓库',
+            message: filtered ? '没有匹配的仓库' : '这个账号下还没有仓库',
           ),
+          // 筛选只作用于已加载的页：还有下一页时保留「加载更多」，
+          // 让用户能继续往后翻找匹配项。
+          if (filtered && _nextCursor != null)
+            GithubPageFooter(
+              hasMore: true,
+              loading: _loadingMore,
+              itemCount: 0,
+              error: _loadMoreError.isEmpty ? null : _loadMoreError,
+              onLoadMore: () => _loadRepos(reset: false),
+            ),
         ],
       );
     }
