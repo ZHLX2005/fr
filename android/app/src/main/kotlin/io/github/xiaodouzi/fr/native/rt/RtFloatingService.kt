@@ -37,9 +37,10 @@ import kotlin.math.roundToInt
  * 设计参照 dsh-go 的 phone-overlay（docs/design/phone-overlay.md）：
  *   · 圆环：只报连接状态，贴边可拖、闲置变淡、点一下展开、长按关闭悬浮窗；
  *   · 横条：从圆环同一个圆角/表面长出来（窗口矩形 + 圆角 28 连续变形），
- *     展开后聚焦 EditText 拉起输入法；仅横条的「收起」按钮缩回圆环——
- *     点窗口外 / 按返回键不再自动收回（悬浮条是独立输入面，点别处不该
- *     把它收掉；展开/收回只由圆环点按与收起按钮这两个点控制）；
+ *     展开后聚焦 EditText 拉起输入法；收回靠横条左端那颗状态图标——它既是
+ *     拖动抓手也是开关，点一下缩回圆环（圆环点一下再展开），不再单独放一颗
+ *     「收起」箭头按钮；点窗口外 / 按返回键不再自动收回（悬浮条是独立输入面，
+ *     点别处不该把它收掉；展开/收回只由这颗图标控制）；
  *   · 同一份表面语言：实心渐变 + 发丝边 + 顶边高光 + 冷墨阴影。
  *
  * 生命周期（任务点名的易错点）：
@@ -838,9 +839,9 @@ class RtFloatingService : Service(), RtBarView.Listener {
     }
 
     /**
-     * 横条左侧状态圆环：只做拖动移动整条；未连接时点按 = 重连。
-     * 已连接时点按不再收起横条——展开/收回由圆环点按 + 横条「收起」按钮这一对
-     * 显式按钮负责，触碰其他位置不自动收回。
+     * 横条左侧那颗状态图标：拖动 = 移动整条；点按 = 收回圆环（第 4 轮反馈：
+     * 不再单独放一颗「收起」箭头，展开 / 收回就用这颗图标本身），未连接时
+     * 点按同时发一次手动重连。
      */
     private fun bindBarDragHandle(bar: RtBarView) {
         val handle = bar.dragHandle
@@ -850,7 +851,14 @@ class RtFloatingService : Service(), RtBarView.Listener {
         var startX = 0
         var startBaseY = 0
         var dragging = false
-        handle.setOnTouchListener { _, event ->
+        // 点按走 performClick：无障碍（TalkBack 点击动作）与触摸是同一条路径。
+        // 这颗图标在任何状态下都是「展开 / 收回」开关：点了就收回圆环；未连接
+        // 时顺带发一次手动重连（收回不影响重连，圆环会继续显示重连状态）。
+        handle.setOnClickListener {
+            if (!bar.connected) RtFloatingChannel.notifyDart("onOverlayReconnect")
+            collapse()
+        }
+        handle.setOnTouchListener { v, event ->
             val params = barParams ?: return@setOnTouchListener false
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
@@ -859,6 +867,7 @@ class RtFloatingService : Service(), RtBarView.Listener {
                     startX = params.x
                     startBaseY = barBaseY
                     dragging = false
+                    v.isPressed = true
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
@@ -866,6 +875,8 @@ class RtFloatingService : Service(), RtBarView.Listener {
                     val dy = event.rawY - downRawY
                     if (!dragging && (abs(dx) > touchSlop || abs(dy) > touchSlop)) {
                         dragging = true
+                        // 一旦拖动就取消按下态：松手不该被当成一次点按（收回）。
+                        v.isPressed = false
                     }
                     if (dragging) {
                         val metrics = screenMetrics()
@@ -885,13 +896,12 @@ class RtFloatingService : Service(), RtBarView.Listener {
                     true
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    v.isPressed = false
                     if (dragging) {
                         dragging = false
                         applyImeLift(updateLayout = true)
                     } else if (event.actionMasked == MotionEvent.ACTION_UP) {
-                        if (!bar.connected) {
-                            RtFloatingChannel.notifyDart("onOverlayReconnect")
-                        }
+                        v.performClick()
                     }
                     true
                 }
@@ -1035,10 +1045,6 @@ class RtFloatingService : Service(), RtBarView.Listener {
 
     override fun onClear() {
         RtFloatingChannel.notifyDart("onOverlayClear")
-    }
-
-    override fun onCollapse() {
-        collapse()
     }
 
     override fun onClose() {

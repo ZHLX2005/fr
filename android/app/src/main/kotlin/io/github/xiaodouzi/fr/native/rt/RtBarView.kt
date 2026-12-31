@@ -48,10 +48,13 @@ import android.widget.TextView
  *     内部上下滚动；高度变化经 onBarHeightChanged 通知服务重新避让键盘/底边；
  *   · 输入法发送键 / 回车 → onSubmit（Dart 补换行，enterMode=enter 时发送并清空）；
  *   · ⌫ 空框退格 → onEmptyBackspace（Dart 补一次 PC backspace 热键）；
- *   · 清空键 → onClear；收起键 → onCollapse（横条收回圆环的唯一入口）；
- *   · 关闭键 → onClose（隐藏悬浮窗，连接保持）；左侧状态圆环只负责拖动整条
- *     （未连接时点按重连）。点窗口外 / 返回键不再自动收回——只让显式按钮
- *     控制展开与收回，碰其他位置不把输入条收掉。
+ *   · 清空键 → onClear；关闭键 → onClose（隐藏悬浮窗，连接保持）；
+ *   · 左端那颗状态图标就是展开 / 收回开关：横条里点它收回圆环，圆环里点它
+ *     展开横条（与圆环共用同一个手势，不再单独放一颗「收起」箭头按钮）；
+ *     它同时是拖动抓手，拖动不触发收回；未连接时点它除了收回还顺手发一次
+ *     手动重连。
+ *     点窗口外 / 返回键不再自动收回——只让显式点按控制展开与收回，碰其他
+ *     位置不把输入条收掉。
  */
 class RtBarView(
     context: Context,
@@ -67,7 +70,6 @@ class RtBarView(
         fun onEmptyBackspace()
         fun onSubmit()
         fun onClear()
-        fun onCollapse()
         fun onClose()
         fun onReconnect()
         fun onIme(imeBottomPx: Int, visible: Boolean)
@@ -141,8 +143,10 @@ class RtBarView(
         statusHandle = RtStatusHandleView(context, palette).apply {
             layoutParams = LinearLayout.LayoutParams(dp(40f), dp(RtGeometry.BAR_HEIGHT_DP.toFloat()))
             isFocusable = false
-            isClickable = false
-            contentDescription = "拖动横条 / 连接状态"
+            // 可点击（performClick / 无障碍动作都走这条）：点它把横条收回圆环，
+            // 与圆环点按展开是同一个开关；未连接时点它是重连（服务决定行为）。
+            isClickable = true
+            contentDescription = "拖动横条 / 点按收回圆环（未连接时重连）"
         }
 
         edit = EditText(context).apply {
@@ -208,7 +212,6 @@ class RtBarView(
         row.addView(statusHandle)
         row.addView(edit)
         row.addView(makeGlyphButton(RtGlyphButton.Kind.CLEAR) { listener.onClear() })
-        row.addView(makeGlyphButton(RtGlyphButton.Kind.COLLAPSE) { listener.onCollapse() })
         row.addView(makeGlyphButton(RtGlyphButton.Kind.CLOSE) { listener.onClose() })
         surface.addView(row)
 
@@ -250,7 +253,6 @@ class RtBarView(
             }
             contentDescription = when (kind) {
                 RtGlyphButton.Kind.CLEAR -> "清空输入"
-                RtGlyphButton.Kind.COLLAPSE -> "收起为圆环"
                 RtGlyphButton.Kind.CLOSE -> "关闭悬浮窗"
             }
             setOnClickListener { onClick() }
@@ -288,7 +290,7 @@ class RtBarView(
                 "输入并同步到 ${state.targetLabel}…（电脑端暂未确认）"
             state.connected -> "输入并同步到 ${state.targetLabel}…"
             state.connecting -> "连接中…"
-            else -> "未连接电脑 · 点左侧圆环重试"
+            else -> "未连接电脑 · 点左侧图标重连"
         }
         edit.setHintTextColor(palette.muted)
         edit.setTextColor(palette.ink)
@@ -627,7 +629,12 @@ private class RtSurfaceLayout(context: Context, private val palette: RtPalette) 
     }
 }
 
-/** 横条左端的状态小圆环 + 拖动抓手。 */
+/**
+ * 横条左端的状态小圆环 + 拖动抓手 + 展开 / 收回开关。
+ *
+ * 点按（未拖动）= 收回圆环，未连接时同时发一次手动重连。按下时圈一层浅底，
+ * 让这颗图标看得出「可以点」，不必再加第二颗收起箭头。
+ */
 private class RtStatusHandleView(
     context: Context,
     private val palette: RtPalette,
@@ -707,6 +714,11 @@ private class RtStatusHandleView(
         val cx = width / 2f
         val cy = height / 2f
         val r = dp(13f)
+        // 按下反馈：先铺一层浅底（比小圆环大一圈），表示这颗图标可点。
+        if (isPressed) {
+            fill.color = palette.pressed
+            canvas.drawCircle(cx, cy, dp(16f), fill)
+        }
         fill.color = palette.surfaceTop
         canvas.drawCircle(cx, cy, r, fill)
         fill.color = palette.surfaceBottom
@@ -767,13 +779,13 @@ private class RtStatusHandleView(
     }
 }
 
-/** 横条右端的矢量小图标按钮（清空 / 收起 / 关闭）。 */
+/** 横条右端的矢量小图标按钮（清空 / 关闭）。 */
 private class RtGlyphButton(
     context: Context,
     private val palette: RtPalette,
     private val kind: Kind,
 ) : View(context) {
-    enum class Kind { CLEAR, COLLAPSE, CLOSE }
+    enum class Kind { CLEAR, CLOSE }
 
     private val density = resources.displayMetrics.density
     private fun dp(v: Float): Float = v * density
@@ -825,15 +837,6 @@ private class RtGlyphButton(
                 canvas.drawCircle(cx, cy, dp(6.2f), glyph)
                 canvas.drawLine(cx - dp(2.6f), cy - dp(2.6f), cx + dp(2.6f), cy + dp(2.6f), glyph)
                 canvas.drawLine(cx + dp(2.6f), cy - dp(2.6f), cx - dp(2.6f), cy + dp(2.6f), glyph)
-            }
-            Kind.COLLAPSE -> {
-                val p = Path().apply {
-                    moveTo(cx - dp(5f), cy - dp(2f))
-                    lineTo(cx, cy + dp(3.2f))
-                    lineTo(cx + dp(5f), cy - dp(2f))
-                }
-                canvas.drawPath(p, glyph)
-                canvas.drawLine(cx - dp(4.2f), cy - dp(5f), cx + dp(4.2f), cy - dp(5f), glyph)
             }
             Kind.CLOSE -> {
                 canvas.drawLine(cx - dp(4.4f), cy - dp(4.4f), cx + dp(4.4f), cy + dp(4.4f), glyph)
