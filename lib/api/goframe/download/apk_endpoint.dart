@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import '../../api_config.dart';
+import 'apk_download_request.dart';
 import 'download_controller.dart';
 
 /// APK 流式下载 — 边收边写、断点续传。
@@ -41,10 +42,20 @@ class ApkDownloadEndpoint {
 
       final client = http.Client();
       try {
-        final request = http.Request('GET', Uri.parse(url));
-        if (existingLength > 0) request.headers['Range'] = 'bytes=$existingLength-';
-        final sr = await client.send(request);
-        if (sr.statusCode != 200 && sr.statusCode != 206) return null;
+        final sr = await sendApkDownloadRequest(
+          client: client,
+          uri: Uri.parse(url),
+          cursor: existingLength,
+          resetCursor: () async {
+            // 416：续传游标超过服务器当前文件，清掉临时文件后从 0 重下。
+            if (await tempFile.exists()) await tempFile.delete();
+            existingLength = 0;
+          },
+        );
+        if (sr.statusCode != 200 && sr.statusCode != 206) {
+          await sr.stream.drain<void>();
+          return null;
+        }
 
         int totalSize = existingLength;
         final cl = sr.headers['content-length'];

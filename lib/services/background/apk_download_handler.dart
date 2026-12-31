@@ -10,6 +10,7 @@ import 'package:flutter_background_service/flutter_background_service.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
+import '../../api/goframe/download/apk_download_request.dart';
 import 'background_hub.dart';
 
 class _BgController {
@@ -98,13 +99,21 @@ Future<void> _runDownload(
 
     final client = http.Client();
     try {
-      final request = http.Request('GET', Uri.parse(url));
-      if (existingLength > 0) {
-        request.headers['Range'] = 'bytes=$existingLength-';
-      }
-      final streamedResponse = await client.send(request);
+      // 416（续传游标失效）时重置本地下载游标缓存：删临时文件、通知主
+      // isolate 清掉持久化暂停进度，再由 sendApkDownloadRequest 从 0 重发。
+      final streamedResponse = await sendApkDownloadRequest(
+        client: client,
+        uri: Uri.parse(url),
+        cursor: existingLength,
+        resetCursor: () async {
+          if (await tempFile.exists()) await tempFile.delete();
+          existingLength = 0;
+          service.invoke('data', {'type': 'cursor_reset'});
+        },
+      );
       if (streamedResponse.statusCode != 200 &&
           streamedResponse.statusCode != 206) {
+        await streamedResponse.stream.drain<void>();
         service.invoke('data', {
           'type': 'error',
           'message': '服务器返回 ${streamedResponse.statusCode}',

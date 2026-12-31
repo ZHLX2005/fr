@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import '../api/api_config.dart';
+import '../api/goframe/download/apk_download_request.dart';
 import '../api/goframe/download/apk_endpoint.dart';
 
 // API 响应包装类
@@ -83,6 +84,7 @@ class ApiService {
   static Future<String?> downloadApkToLocal({
     void Function(int received, int total)? onProgress,
     DownloadController? controller,
+    void Function()? onCursorReset,
   }) async {
     // Web 平台不支持文件操作，返回 null 让调用方回退到浏览器下载
     if (!Platform.isAndroid && !Platform.isIOS) {
@@ -106,16 +108,23 @@ class ApiService {
       final client = http.Client();
 
       try {
-        // 使用 StreamedResponse 实现真正的流式下载
-        final request = http.Request('GET', Uri.parse(url));
-        if (existingLength > 0) {
-          request.headers['Range'] = 'bytes=$existingLength-';
-        }
-
-        final streamedResponse = await client.send(request);
+        // 使用 StreamedResponse 实现真正的流式下载。
+        // 416（续传游标失效）时由 sendApkDownloadRequest 重置本地游标缓存后
+        // 不带 Range 从 0 重发一次；回调通知上层清掉持久化进度。
+        final streamedResponse = await sendApkDownloadRequest(
+          client: client,
+          uri: Uri.parse(url),
+          cursor: existingLength,
+          resetCursor: () async {
+            if (await tempFile.exists()) await tempFile.delete();
+            existingLength = 0;
+            onCursorReset?.call();
+          },
+        );
 
         if (streamedResponse.statusCode != 200 &&
             streamedResponse.statusCode != 206) {
+          await streamedResponse.stream.drain<void>();
           return null;
         }
 

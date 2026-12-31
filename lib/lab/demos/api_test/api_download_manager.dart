@@ -254,6 +254,21 @@ class ApkDownloadManager {
           }
           _bgService.stopService();
           break;
+        case 'cursor_reset':
+          // HTTP 416：后台 isolate 已删掉失效的临时文件（本地续传游标）
+          // 并从 0 重新下载。这里同步清掉持久化的暂停进度缓存与 UI 进度。
+          _bgStartWatchdog?.cancel();
+          _bgStartWatchdog = null;
+          unawaited(_clearPausedCursorCache());
+          state.value = state.value.copyWith(
+            isDownloading: true,
+            isPaused: false,
+            progress: 0.0,
+            receivedBytes: 0,
+            totalBytes: 0,
+            statusMessage: '续传游标已失效（416），已重置并从 0 重新下载',
+          );
+          break;
         case 'error':
           _bgStartWatchdog?.cancel();
           _bgStartWatchdog = null;
@@ -582,6 +597,17 @@ class ApkDownloadManager {
 
     try {
       final filePath = await ApiService.downloadApkToLocal(
+        onCursorReset: () {
+          // HTTP 416：本地续传游标失效，已清临时文件并从 0 重下；同步清
+          // 持久化暂停进度缓存并重置 UI 进度。
+          unawaited(_clearPausedCursorCache());
+          state.value = state.value.copyWith(
+            progress: 0.0,
+            receivedBytes: 0,
+            totalBytes: 0,
+            statusMessage: '续传游标已失效（416），已重置并从 0 重新下载',
+          );
+        },
         onProgress: (received, total) {
           if (controller.shouldStop) return;
           final progress = total > 0 ? received / total : 0.0;
@@ -800,6 +826,12 @@ class ApkDownloadManager {
       downloadedPath: null,
       downloadedSize: null,
     );
+  }
+
+  /// 清掉本地持久化的暂停进度（续传游标相关的缓存）。
+  Future<void> _clearPausedCursorCache() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_kApkPausedTotalKey);
   }
 
   Future<void> _saveDownloadedApk(String path, int size) async {
