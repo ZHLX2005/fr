@@ -7,6 +7,7 @@ import '../github_exception.dart';
 import '../github_page.dart';
 import '../repos/repos_models.dart';
 import '../users/users_models.dart';
+import 'graphql_queries.dart';
 
 /// GitHub GraphQL 端点 —— 首页仓库列表、提交列表与账号快照。
 ///
@@ -27,109 +28,9 @@ class GithubGraphqlEndpoint {
 
   static const int defaultFirst = 20;
 
-  static const String _repoFields = '''
-fragment RepoFields on Repository {
-  id
-  name
-  nameWithOwner
-  owner { login }
-  description
-  isPrivate
-  isFork
-  isArchived
-  defaultBranchRef {
-    name
-    target {
-      ... on Commit {
-        oid
-        messageHeadline
-        committedDate
-        url
-        author { name user { login } }
-      }
-    }
-  }
-  primaryLanguage { name }
-  stargazerCount
-  forkCount
-  pushedAt
-  updatedAt
-  url
-}
-''';
-
-  static const String _viewerQuery = '''
-query Viewer {
-  viewer {
-    login
-    name
-    avatarUrl
-    url
-    organizations(first: 100) {
-      nodes { login description avatarUrl url }
-    }
-  }
-}
-''';
-
-  static const String _viewerReposQuery = '''
-query ViewerRepos(\$first: Int!, \$after: String) {
-  viewer {
-    repositories(
-      first: \$first
-      after: \$after
-      affiliations: [OWNER]
-      ownerAffiliations: [OWNER]
-      orderBy: {field: PUSHED_AT, direction: DESC}
-    ) {
-      pageInfo { hasNextPage endCursor }
-      nodes { ...RepoFields }
-    }
-  }
-}
-$_repoFields''';
-
-  static const String _orgReposQuery = '''
-query OrgRepos(\$login: String!, \$first: Int!, \$after: String) {
-  organization(login: \$login) {
-    repositories(
-      first: \$first
-      after: \$after
-      orderBy: {field: PUSHED_AT, direction: DESC}
-    ) {
-      pageInfo { hasNextPage endCursor }
-      nodes { ...RepoFields }
-    }
-  }
-}
-$_repoFields''';
-
-  static const String _repoCommitsQuery = '''
-query RepoCommits(\$owner: String!, \$name: String!, \$first: Int!, \$after: String) {
-  repository(owner: \$owner, name: \$name) {
-    defaultBranchRef {
-      target {
-        ... on Commit {
-          history(first: \$first, after: \$after) {
-            pageInfo { hasNextPage endCursor }
-            nodes {
-              oid
-              messageHeadline
-              committedDate
-              url
-              author { name user { login } }
-            }
-          }
-        }
-      }
-    }
-  }
-}
-''';
-
   /// 当前 token 对应的用户 + 所属组织（1 个请求）。
   Future<GithubViewerSnapshot> viewer() async {
-    final data = await _post(_viewerQuery, const {});
+    final data = await _post(githubViewerQuery, const {});
     final viewer = data['viewer'] as Map<String, dynamic>?;
     if (viewer == null) {
       throw const GithubApiException(401, '当前 Token 无法读取 GitHub 账号');
@@ -151,7 +52,7 @@ query RepoCommits(\$owner: String!, \$name: String!, \$first: Int!, \$after: Str
     int first = defaultFirst,
     String? after,
   }) async {
-    final data = await _post(_viewerReposQuery, {
+    final data = await _post(githubViewerReposQuery, {
       'first': first,
       if (after != null) 'after': after,
     });
@@ -167,7 +68,7 @@ query RepoCommits(\$owner: String!, \$name: String!, \$first: Int!, \$after: Str
     int first = defaultFirst,
     String? after,
   }) async {
-    final data = await _post(_orgReposQuery, {
+    final data = await _post(githubOrgReposQuery, {
       'login': login,
       'first': first,
       if (after != null) 'after': after,
@@ -186,7 +87,7 @@ query RepoCommits(\$owner: String!, \$name: String!, \$first: Int!, \$after: Str
     int first = defaultFirst,
     String? after,
   }) async {
-    final data = await _post(_repoCommitsQuery, {
+    final data = await _post(githubRepoCommitsQuery, {
       'owner': owner,
       'name': repo,
       'first': first,

@@ -50,7 +50,7 @@ lib/api/                                 33 files / 1424 lines
 │   ├── github_config.dart              ← baseUrl / graphqlUrl / version / 统一 headers
 │   ├── github_exception.dart           ← GithubApiException（含速率限制语义）
 │   ├── github_page.dart                ← 分页结果（游标 nextCursor / 页码 nextPage）
-│   ├── graphql/                        ← viewer+orgs、仓库列表、提交历史（游标分页）
+│   ├── graphql/                        ← graphql_endpoint（发请求/解析）+ graphql_queries（查询文档）
 │   ├── users/                          ← 账号模型（GithubUser / GithubOrg / GithubAccount）
 │   ├── repos/                          ← 仓库模型（REST 详情 / GraphQL 节点）
 │   └── actions/                        ← workflow runs（状态筛选 / REST 页码）+ jobs
