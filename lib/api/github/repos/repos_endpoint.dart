@@ -22,9 +22,11 @@ class GithubReposEndpoint {
 
   /// 单个仓库详情。
   Future<GithubRepo> get({required String owner, required String repo}) async {
-    final response = await _client.get(
-      Uri.parse('${GithubConfig.baseUrl}/repos/$owner/$repo'),
-      headers: _headers,
+    final response = await sendGithubRequest(
+      _client.get(
+        Uri.parse('${GithubConfig.baseUrl}/repos/$owner/$repo'),
+        headers: _headers,
+      ),
     );
     checkGithubResponse(response);
     return GithubRepo.fromJson(

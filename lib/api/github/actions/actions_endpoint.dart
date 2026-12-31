@@ -43,11 +43,13 @@ class GithubActionsEndpoint {
     required String repo,
     required int runId,
   }) async {
-    final response = await _client.get(
-      Uri.parse(
-        '${GithubConfig.baseUrl}/repos/$owner/$repo/actions/runs/$runId/jobs',
-      ).replace(queryParameters: {'per_page': '100'}),
-      headers: _headers,
+    final response = await sendGithubRequest(
+      _client.get(
+        Uri.parse(
+          '${GithubConfig.baseUrl}/repos/$owner/$repo/actions/runs/$runId/jobs',
+        ).replace(queryParameters: {'per_page': '100'}),
+        headers: _headers,
+      ),
     );
     checkGithubResponse(response);
     final payload = json.decode(response.body) as Map<String, dynamic>;
@@ -57,7 +59,9 @@ class GithubActionsEndpoint {
   }
 
   Future<GithubPage<WorkflowRunModel>> _list(Uri uri) async {
-    final response = await _client.get(uri, headers: _headers);
+    final response = await sendGithubRequest(
+      _client.get(uri, headers: _headers),
+    );
     return parseWrappedPage<WorkflowRunModel>(
       response,
       'workflow_runs',

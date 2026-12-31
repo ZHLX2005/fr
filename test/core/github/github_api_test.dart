@@ -320,6 +320,41 @@ void main() {
       );
     });
 
+    test('请求超时 → GithubApiException(408)，不会永远挂起', () async {
+      expect(
+        () => sendGithubRequest(
+          Future.delayed(
+            const Duration(milliseconds: 80),
+            () => http.Response('', 200),
+          ),
+          timeout: const Duration(milliseconds: 5),
+        ),
+        throwsA(
+          isA<GithubApiException>()
+              .having((e) => e.statusCode, 'statusCode', 408)
+              .having((e) => e.message, 'message', contains('超时')),
+        ),
+      );
+    });
+
+    test('连接失败（ClientException）→ 友好文案的 GithubApiException', () async {
+      final api = GithubApi(
+        token: 'tok',
+        client: MockClient(
+          (_) async => throw http.ClientException('Connection closed'),
+        ),
+      );
+
+      expect(
+        () => api.actions.listRuns(owner: 'zhlx', repo: 'alpha'),
+        throwsA(
+          isA<GithubApiException>()
+              .having((e) => e.statusCode, 'statusCode', 0)
+              .having((e) => e.message, 'message', contains('无法连接 GitHub')),
+        ),
+      );
+    });
+
     test('非 ASCII 的 error message 按 UTF-8 解码，不出现乱码', () async {
       final api = GithubApi(
         token: 'tok',

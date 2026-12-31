@@ -138,13 +138,15 @@ class GithubGraphqlEndpoint {
     String query,
     Map<String, dynamic> variables,
   ) async {
-    final response = await _client.post(
-      Uri.parse(GithubConfig.graphqlUrl),
-      headers: {
-        ...GithubConfig.headers(token),
-        'Content-Type': 'application/json',
-      },
-      body: json.encode({'query': query, 'variables': variables}),
+    final response = await sendGithubRequest(
+      _client.post(
+        Uri.parse(GithubConfig.graphqlUrl),
+        headers: {
+          ...GithubConfig.headers(token),
+          'Content-Type': 'application/json',
+        },
+        body: json.encode({'query': query, 'variables': variables}),
+      ),
     );
     if (response.statusCode >= 400) {
       throw GithubApiException.fromResponse(response);

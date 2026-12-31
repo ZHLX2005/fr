@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
@@ -60,6 +61,24 @@ GithubPage<T> parseWrappedPage<T>(
     items: items,
     nextPage: parseNextPage(response.headers['link']),
   );
+}
+
+/// 单个 GitHub 请求的超时上限：网络挂起时让页面尽快落到错误态 + 重试，
+/// 而不是永远转圈。
+const Duration kGithubRequestTimeout = Duration(seconds: 20);
+
+/// 发请求的统一出口：超时 / 连不上都转成 [GithubApiException]。
+Future<http.Response> sendGithubRequest(
+  Future<http.Response> request, {
+  Duration timeout = kGithubRequestTimeout,
+}) async {
+  try {
+    return await request.timeout(timeout);
+  } on TimeoutException {
+    throw const GithubApiException(408, '请求 GitHub 超时，请检查网络后重试');
+  } on http.ClientException catch (e) {
+    throw GithubApiException(0, '无法连接 GitHub：${e.message}');
+  }
 }
 
 /// 非 2xx 统一转 [GithubApiException]。
