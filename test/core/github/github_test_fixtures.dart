@@ -146,6 +146,15 @@ class GithubMock {
   /// 下一次 run 11 的 jobs 请求返回 500，之后恢复正常（校验展开失败可重试）。
   bool failJobsOnce = false;
 
+  /// 这些组织的仓库查询返回 GraphQL errors（校验组织失败可切回个人恢复）。
+  final Set<String> failOrgRepos = {};
+
+  /// 下一次仓库提交历史查询返回 500（校验仓库页提交区行内错误可重试）。
+  bool failCommitsOnce = false;
+
+  /// 下一次 Actions 第二页请求返回 500（校验 Actions 加载更多失败可重试）。
+  bool failRunsPage2Once = false;
+
   late final http.Client client = MockClient((request) async {
     requests.add(request);
     return _handle(request);
@@ -285,6 +294,18 @@ class GithubMock {
       final gate = orgReposGate;
       if (gate != null) await gate.future;
       final login = variables['login'] as String?;
+      if (failOrgRepos.contains(login)) {
+        return http.Response(
+          jsonEncode({
+            'data': null,
+            'errors': [
+              {'message': 'Could not resolve to an Organization'},
+            ],
+          }),
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+      }
       final nodes = switch (login) {
         'acme' => [
           repoNodeJson(
@@ -334,6 +355,14 @@ class GithubMock {
         return _graphql({
           'repository': {'defaultBranchRef': null},
         });
+      }
+      if (failCommitsOnce) {
+        failCommitsOnce = false;
+        return http.Response(
+          jsonEncode({'message': 'Server Error'}),
+          500,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
       }
       if (name == 'alpha') {
         if (after == null) {
@@ -447,6 +476,14 @@ class GithubMock {
         });
       }
       if (page == 2) {
+        if (failRunsPage2Once) {
+          failRunsPage2Once = false;
+          return http.Response(
+            jsonEncode({'message': 'Server Error'}),
+            500,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
         return _json({
           'total_count': 3,
           'workflow_runs': [

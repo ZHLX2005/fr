@@ -152,6 +152,89 @@ void main() {
     );
   });
 
+  testWidgets('组织仓库读取失败：显示错误，切回个人恢复', (tester) async {
+    tester.view.physicalSize = const Size(420, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final mock = GithubMock()..failOrgRepos.add('acme');
+    final api = GithubApi(token: 'tok', client: mock.client);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(useMaterial3: true),
+        home: GithubDashboardPage(api: api, onOpenSettings: () {}),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('github-account-acme')));
+    await tester.pumpAndSettle();
+    expect(find.text('Could not resolve to an Organization'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('github-account-zhlx')));
+    await tester.pumpAndSettle();
+    expect(find.text('alpha'), findsOneWidget);
+    expect(find.text('Could not resolve to an Organization'), findsNothing);
+  });
+
+  testWidgets('仓库页提交读取失败：行内错误可重试', (tester) async {
+    tester.view.physicalSize = const Size(420, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final mock = GithubMock()..failCommitsOnce = true;
+    final api = GithubApi(token: 'tok', client: mock.client);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(useMaterial3: true),
+        home: GithubRepoPage(
+          api: api,
+          repo: const GithubRepo(
+            id: '1',
+            name: 'alpha',
+            fullName: 'zhlx/alpha',
+            ownerLogin: 'zhlx',
+            defaultBranch: 'main',
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Server Error'), findsOneWidget);
+
+    await tester.tap(find.text('重试'));
+    await tester.pumpAndSettle();
+    expect(find.text('Server Error'), findsNothing);
+    expect(find.text('fix: 最新提交'), findsOneWidget);
+  });
+
+  testWidgets('Actions 加载更多失败：保留列表，重试成功', (tester) async {
+    tester.view.physicalSize = const Size(420, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final mock = GithubMock()..failRunsPage2Once = true;
+    final api = GithubApi(token: 'tok', client: mock.client);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(useMaterial3: true),
+        home: GithubActionsPage(api: api, owner: 'zhlx', repo: 'alpha'),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('加载更多'));
+    await tester.pumpAndSettle();
+    expect(find.text('CI'), findsOneWidget);
+    expect(find.text('Server Error'), findsOneWidget);
+    expect(find.text('Docs'), findsNothing);
+
+    await tester.tap(find.text('重试'));
+    await tester.pumpAndSettle();
+    expect(find.text('Docs'), findsOneWidget);
+    expect(find.text('Server Error'), findsNothing);
+  });
+
   testWidgets('空仓库：仓库页提交与 Actions 都显示空态', (tester) async {
     tester.view.physicalSize = const Size(420, 900);
     tester.view.devicePixelRatio = 1;
