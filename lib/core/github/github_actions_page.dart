@@ -38,6 +38,9 @@ class _GithubActionsPageState extends State<GithubActionsPage> {
   bool _loadingMore = false;
   String _error = '';
 
+  /// 「加载更多」失败的原文：保留已加载的 runs，只在页脚显示原因 + 重试。
+  String _loadMoreError = '';
+
   int? _expandedRunId;
   final Map<int, List<WorkflowJobModel>> _jobs = {};
   final Map<int, String> _jobErrors = {};
@@ -59,11 +62,13 @@ class _GithubActionsPageState extends State<GithubActionsPage> {
       if (reset) {
         _loading = true;
         _error = '';
+        _loadMoreError = '';
         _runs = const [];
         _nextPage = null;
         _expandedRunId = null;
       } else {
         _loadingMore = true;
+        _loadMoreError = '';
       }
     });
 
@@ -84,15 +89,23 @@ class _GithubActionsPageState extends State<GithubActionsPage> {
     } on GithubApiException catch (e) {
       if (!mounted || reloadId != _reloadId) return;
       setState(() {
-        _error = e.message;
-        _loading = false;
+        if (reset) {
+          _error = e.message;
+          _loading = false;
+        } else {
+          _loadMoreError = e.message;
+        }
         _loadingMore = false;
       });
     } catch (e) {
       if (!mounted || reloadId != _reloadId) return;
       setState(() {
-        _error = '读取 Actions 失败：$e';
-        _loading = false;
+        if (reset) {
+          _error = '读取 Actions 失败：$e';
+          _loading = false;
+        } else {
+          _loadMoreError = '读取下一页失败：$e';
+        }
         _loadingMore = false;
       });
     }
@@ -241,6 +254,7 @@ class _GithubActionsPageState extends State<GithubActionsPage> {
               hasMore: _nextPage != null,
               loading: _loadingMore,
               itemCount: _runs.length,
+              error: _loadMoreError.isEmpty ? null : _loadMoreError,
               onLoadMore: () => _loadRuns(reset: false),
             );
           }

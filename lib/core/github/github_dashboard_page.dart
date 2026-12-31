@@ -60,6 +60,9 @@ class _GithubDashboardPageState extends State<GithubDashboardPage> {
   bool _loadingMore = false;
   String _error = '';
 
+  /// 「加载更多」失败的原文：保留已加载的仓库，只在页脚显示原因 + 重试。
+  String _loadMoreError = '';
+
   String _query = '';
   GithubRepoSort _sort = GithubRepoSort.recent;
   GithubVisibilityFilter _visibility = GithubVisibilityFilter.all;
@@ -124,10 +127,12 @@ class _GithubDashboardPageState extends State<GithubDashboardPage> {
       if (reset) {
         _loadingRepos = true;
         _error = '';
+        _loadMoreError = '';
         _repos = const [];
         _nextCursor = null;
       } else {
         _loadingMore = true;
+        _loadMoreError = '';
       }
     });
 
@@ -153,15 +158,23 @@ class _GithubDashboardPageState extends State<GithubDashboardPage> {
     } on GithubApiException catch (e) {
       if (!mounted || requestId != _requestId) return;
       setState(() {
-        _error = e.message;
-        _loadingRepos = false;
+        if (reset) {
+          _error = e.message;
+          _loadingRepos = false;
+        } else {
+          _loadMoreError = e.message;
+        }
         _loadingMore = false;
       });
     } catch (e) {
       if (!mounted || requestId != _requestId) return;
       setState(() {
-        _error = '读取仓库失败：$e';
-        _loadingRepos = false;
+        if (reset) {
+          _error = '读取仓库失败：$e';
+          _loadingRepos = false;
+        } else {
+          _loadMoreError = '读取下一页失败：$e';
+        }
         _loadingMore = false;
       });
     }
@@ -460,6 +473,7 @@ class _GithubDashboardPageState extends State<GithubDashboardPage> {
               hasMore: _nextCursor != null,
               loading: _loadingMore,
               itemCount: repos.length,
+              error: _loadMoreError.isEmpty ? null : _loadMoreError,
               onLoadMore: () => _loadRepos(reset: false),
             );
           }

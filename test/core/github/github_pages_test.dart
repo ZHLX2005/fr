@@ -7,6 +7,8 @@
 //
 // MockClient 按真实 GitHub 路由返回固定数据，断言用户看到的信息与发出的请求。
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -101,6 +103,95 @@ void main() {
         .map((t) => t.message ?? '')
         .toList();
     expect(tooltips.join(' | '), contains('暂无提交记录'));
+  });
+
+  testWidgets('空仓库：仓库页提交与 Actions 都显示空态', (tester) async {
+    tester.view.physicalSize = const Size(420, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final mock = GithubMock()..noBranchRepos.add('beta');
+    final api = GithubApi(token: 'tok', client: mock.client);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(useMaterial3: true),
+        home: GithubDashboardPage(api: api, onOpenSettings: () {}),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('beta'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('zhlx/beta'), findsOneWidget);
+    expect(find.text('默认分支上还没有提交'), findsOneWidget);
+    expect(find.text('这个仓库还没有 workflow run'), findsOneWidget);
+  });
+
+  testWidgets('加载更多失败：保留已加载仓库，行内错误可重试', (tester) async {
+    tester.view.physicalSize = const Size(420, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final mock = GithubMock()..failViewerReposAfterCursor = true;
+    final api = GithubApi(token: 'tok', client: mock.client);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(useMaterial3: true),
+        home: GithubDashboardPage(api: api, onOpenSettings: () {}),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('加载更多'));
+    await tester.pumpAndSettle();
+
+    // 已加载的列表还在，页脚显示失败原因而不是整页错误。
+    expect(find.text('alpha'), findsOneWidget);
+    expect(find.text('beta'), findsOneWidget);
+    expect(find.text('Resource not accessible'), findsOneWidget);
+    expect(find.text('gamma'), findsNothing);
+
+    // 恢复后点「重试」：仍用同一个游标，拿到第二页。
+    mock.failViewerReposAfterCursor = false;
+    await tester.tap(find.text('重试'));
+    await tester.pumpAndSettle();
+    expect(find.text('gamma'), findsOneWidget);
+    expect(find.text('Resource not accessible'), findsNothing);
+    expect(
+      mock.ops('ViewerRepos').last.variables['after'],
+      'cursor-personal-2',
+    );
+  });
+
+  testWidgets('切换账号时迟到的旧响应不覆盖新列表', (tester) async {
+    tester.view.physicalSize = const Size(420, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final gate = Completer<void>();
+    final mock = GithubMock()..orgReposGate = gate;
+    final api = GithubApi(token: 'tok', client: mock.client);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(useMaterial3: true),
+        home: GithubDashboardPage(api: api, onOpenSettings: () {}),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 请求组织仓库（挂起）→ 立刻切回个人。
+    await tester.tap(find.byKey(const ValueKey('github-account-acme')));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('github-account-zhlx')));
+    await tester.pumpAndSettle();
+    expect(find.text('alpha'), findsOneWidget);
+
+    // 迟到的组织响应到达：必须被丢弃，不能覆盖个人列表。
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('alpha'), findsOneWidget);
+    expect(find.text('org-service'), findsNothing);
   });
 
   testWidgets('切换组织：列表换成组织仓库，并走 organization(login) 查询', (tester) async {
@@ -298,5 +389,29 @@ void main() {
     expect(saved, isNull);
     final prefs = await SharedPreferences.getInstance();
     expect(prefs.containsKey(GithubTokenStore.prefKey), isFalse);
+  });
+
+  testWidgets('设置页：空 Token 不保存', (tester) async {
+    tester.view.physicalSize = const Size(420, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    var called = false;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(useMaterial3: true),
+        home: GithubSettingsPage(
+          initialToken: '',
+          onTokenChanged: (_) => called = true,
+          showBack: false,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('保存并进入'));
+    await tester.pumpAndSettle();
+    expect(called, isFalse);
+    expect(find.text('请先填入 GitHub Personal Access Token'), findsOneWidget);
   });
 }

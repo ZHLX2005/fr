@@ -250,6 +250,9 @@ class GithubSectionHeader extends StatelessWidget {
 }
 
 /// 分页页脚：还有下一页给「加载更多」，到底了给一行弱色说明。
+///
+/// [error] 非空 = 上一次「加载更多」失败：已加载的列表保持不动，页脚换成
+/// 失败原因 + 重试（游标仍停在失败的那一页）。
 class GithubPageFooter extends StatelessWidget {
   const GithubPageFooter({
     super.key,
@@ -257,17 +260,58 @@ class GithubPageFooter extends StatelessWidget {
     required this.loading,
     required this.onLoadMore,
     this.itemCount = 0,
+    this.error,
   });
 
   final bool hasMore;
   final bool loading;
   final VoidCallback onLoadMore;
   final int itemCount;
+  final String? error;
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    if (!hasMore && itemCount == 0) return const SizedBox.shrink();
+    if (!hasMore && itemCount == 0 && error == null) {
+      return const SizedBox.shrink();
+    }
+    if (error != null) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: AppSpacing.md),
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(
+            AppSpacing.sm,
+            AppSpacing.xs,
+            AppSpacing.xs,
+            AppSpacing.xs,
+          ),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(AppRadius.md),
+            border: Border.all(color: c.outline),
+          ),
+          child: Row(
+            children: [
+              GithubIcon(GithubIconName.info, size: 14, color: c.textMuted),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  error!,
+                  style: Theme.of(
+                    context,
+                  ).textTheme.labelSmall?.copyWith(color: c.textMuted),
+                ),
+              ),
+              const SizedBox(width: 8),
+              OutlinedButton(
+                onPressed: loading ? null : onLoadMore,
+                style: githubLineButtonStyle(context, color: c.textMuted),
+                child: const Text('重试'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: AppSpacing.md),
       child: Center(

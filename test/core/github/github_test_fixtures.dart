@@ -6,6 +6,7 @@
 //
 // 所有时间都相对「测试开始的 testNow」构造，保证相对时间文案稳定。
 
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
@@ -136,6 +137,12 @@ class GithubMock {
   /// viewer 查询失败（模拟 401）。
   bool failViewer = false;
 
+  /// 个人仓库第二页（带 after 的请求）返回 403（校验「加载更多」失败保留列表）。
+  bool failViewerReposAfterCursor = false;
+
+  /// 设置后，OrgRepos 请求挂起直到 complete（模拟慢请求，校验竞态丢弃）。
+  Completer<void>? orgReposGate;
+
   late final http.Client client = MockClient((request) async {
     requests.add(request);
     return _handle(request);
@@ -198,6 +205,13 @@ class GithubMock {
     if (query.contains('query ViewerRepos')) {
       graphqlOps.add(GqlCall('ViewerRepos', variables));
       final after = variables['after'] as String?;
+      if (after != null && failViewerReposAfterCursor) {
+        return http.Response(
+          jsonEncode({'message': 'Resource not accessible'}),
+          403,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+      }
       if (after == null) {
         return _graphql({
           'viewer': {
@@ -265,6 +279,8 @@ class GithubMock {
 
     if (query.contains('query OrgRepos')) {
       graphqlOps.add(GqlCall('OrgRepos', variables));
+      final gate = orgReposGate;
+      if (gate != null) await gate.future;
       final login = variables['login'] as String?;
       final nodes = switch (login) {
         'acme' => [
@@ -311,6 +327,11 @@ class GithubMock {
       graphqlOps.add(GqlCall('RepoCommits', variables));
       final name = variables['name'] as String?;
       final after = variables['after'] as String?;
+      if (noBranchRepos.contains(name)) {
+        return _graphql({
+          'repository': {'defaultBranchRef': null},
+        });
+      }
       if (name == 'alpha') {
         if (after == null) {
           return _graphql({
