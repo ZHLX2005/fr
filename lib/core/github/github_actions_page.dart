@@ -129,6 +129,8 @@ class _GithubActionsPageState extends State<GithubActionsPage> {
       if (!mounted) return;
       setState(() {
         _jobs[run.id] = jobs;
+        // 重试成功要清掉上一次的失败原因，否则 _buildJobs 仍优先显示旧错误。
+        _jobErrors.remove(run.id);
         _jobsLoading.remove(run.id);
       });
     } on GithubApiException catch (e) {

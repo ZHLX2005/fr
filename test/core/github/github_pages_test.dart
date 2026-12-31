@@ -105,6 +105,53 @@ void main() {
     expect(tooltips.join(' | '), contains('暂无提交记录'));
   });
 
+  testWidgets('展开 jobs 失败：显示原因，收起再展开可重试成功', (tester) async {
+    tester.view.physicalSize = const Size(420, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final mock = GithubMock()..failJobsOnce = true;
+    final api = GithubApi(token: 'tok', client: mock.client);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(useMaterial3: true),
+        home: GithubActionsPage(api: api, owner: 'zhlx', repo: 'alpha'),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('CI'));
+    await tester.pumpAndSettle();
+    expect(find.text('Server Error'), findsOneWidget);
+    expect(find.text('analyze'), findsNothing);
+
+    // 收起再展开 = 重试；成功后旧错误必须消失。
+    await tester.tap(find.text('CI'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('CI'));
+    await tester.pumpAndSettle();
+    expect(find.text('Server Error'), findsNothing);
+    expect(find.text('analyze'), findsOneWidget);
+    expect(find.text('test'), findsOneWidget);
+  });
+
+  testWidgets('刷新后游标归零：只保留第一页', (tester) async {
+    final mock = await pumpDashboard(tester);
+    await tester.tap(find.text('加载更多'));
+    await tester.pumpAndSettle();
+    expect(find.text('gamma'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('刷新'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('alpha'), findsOneWidget);
+    expect(find.text('gamma'), findsNothing);
+    expect(
+      mock.ops('ViewerRepos').last.variables.containsKey('after'),
+      isFalse,
+    );
+  });
+
   testWidgets('空仓库：仓库页提交与 Actions 都显示空态', (tester) async {
     tester.view.physicalSize = const Size(420, 900);
     tester.view.devicePixelRatio = 1;

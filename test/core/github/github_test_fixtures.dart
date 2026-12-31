@@ -143,6 +143,9 @@ class GithubMock {
   /// 设置后，OrgRepos 请求挂起直到 complete（模拟慢请求，校验竞态丢弃）。
   Completer<void>? orgReposGate;
 
+  /// 下一次 run 11 的 jobs 请求返回 500，之后恢复正常（校验展开失败可重试）。
+  bool failJobsOnce = false;
+
   late final http.Client client = MockClient((request) async {
     requests.add(request);
     return _handle(request);
@@ -480,6 +483,14 @@ class GithubMock {
       });
     }
     if (path == '/repos/zhlx/alpha/actions/runs/11/jobs') {
+      if (failJobsOnce) {
+        failJobsOnce = false;
+        return http.Response(
+          jsonEncode({'message': 'Server Error'}),
+          500,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+      }
       return _json({
         'total_count': 2,
         'jobs': [
