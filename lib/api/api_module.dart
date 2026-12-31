@@ -2,7 +2,7 @@
 ///
 /// 子目录即子模块，同级排列：
 /// - `goframe/` — 小豆子 GoFrame 后端：KV、文件、APK 下载、文章编辑
-/// - `github/`  — GitHub REST API：Actions、Issues
+/// - `github/`  — GitHub REST API：账号 / 组织、仓库、提交、Actions
 /// - `notion/`  — Notion REST API：Database / Page / File Upload（图床）
 /// - `authhub/` — 统一认证中心（go-ah auth-hub）：OIDC 登录 + 扫码批准
 /// - `llm/`     — 直连大模型：OpenAI 兼容 + Anthropic 双协议（base64 视觉输入）

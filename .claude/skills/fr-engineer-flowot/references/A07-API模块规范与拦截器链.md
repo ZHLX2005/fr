@@ -44,18 +44,16 @@ lib/api/                                 33 files / 1424 lines
 │       ├── article.dart       (1行)    ← barrel
 │       └── article_endpoint.dart (51行) ← AI 文章编辑
 │
-├── github/                             ── GitHub REST API
-│   ├── github.dart            (13行)   ← barrel
-│   ├── github_config.dart      (8行)   ← baseUrl / version 常量
-│   ├── github_exception.dart   (12行)  ← GithubApiException
-│   ├── actions/
-│   │   ├── actions.dart        (2行)   ← barrel
-│   │   ├── actions_endpoint.dart (87行) ← listRuns / listJobs
-│   │   └── actions_models.dart (86行)  ← WorkflowRunModel / WorkflowJobModel
-│   └── issues/
-│       ├── issues.dart         (2行)   ← barrel
-│       ├── issues_endpoint.dart (101行)← CRUD + close/reopen
-│       └── issues_models.dart  (63行)  ← IssueModel / CreateIssueRequest
+├── github/                             ── GitHub API（2026-12 重做，issues 已删除）
+│   ├── github.dart                     ← barrel
+│   ├── github_api.dart                 ← GithubApi 组合入口（token + 共享 client）
+│   ├── github_config.dart              ← baseUrl / graphqlUrl / version / 统一 headers
+│   ├── github_exception.dart           ← GithubApiException（含速率限制语义）
+│   ├── github_page.dart                ← 分页结果（游标 nextCursor / 页码 nextPage）
+│   ├── graphql/                        ← viewer+orgs、仓库列表、提交历史（游标分页）
+│   ├── users/                          ← 账号模型（GithubUser / GithubOrg / GithubAccount）
+│   ├── repos/                          ← 仓库模型（REST 详情 / GraphQL 节点）
+│   └── actions/                        ← workflow runs（状态筛选 / REST 页码）+ jobs
 │
 ├── minimax/                            ── MiniMax TTS
 │   ├── minimax.dart           (8行)    ← barrel
@@ -89,8 +87,7 @@ lib/api/                                 33 files / 1424 lines
 | `goframe/*/file_endpoint.dart` | api_client, api_response | 103 | **端点** |
 | `goframe/*/apk_endpoint.dart` | api_config, download_controller, http, path_provider, io | 131 | **端点**（流式，直连 http） |
 | `goframe/*/article_endpoint.dart` | api_client, api_response | 51 | **端点** |
-| `github/*/actions_endpoint.dart` | github_config, github_exception, actions_models, http | 87 | **端点**（独立 baseUrl，自持 http） |
-| `github/*/issues_endpoint.dart` | github_config, github_exception, issues_models, http | 101 | **端点** |
+| `github/*/*_endpoint.dart` | github_config, github_page, *_models, http | <200 | **端点**（独立 baseUrl，自持 http） |
 | `minimax/models/*` | — | 67 | **纯模型** |
 | `providers/api_providers.dart` | 全部 goframe endpoint + api_client + token | 49 | DI 组装 |
 
@@ -319,7 +316,8 @@ echo "export 'newbackend/newbackend.dart';" >> lib/api/api_module.dart
 ### 已有后端参考
 
 - **简单 CRUD** → `goframe/kv/` 模式（走 ApiClient 拦截器链）
-- **第三方 API + Bearer token + 自持 http.Client** → `github/issues/` 模式
+- **第三方 API + Bearer token + 自持 http.Client** → `github/repos/` 模式
+- **游标分页（避免 N+1）** → `github/graphql/` 模式：列表节点自带详情字段，`after: endCursor` 翻页
 - **多步上传（图床）** → `notion/file_endpoint.dart` 模式（3 步上传 + 手工 multipart）
 
 ### 业务代码中使用的正确姿势

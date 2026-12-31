@@ -1,11 +1,12 @@
 import 'package:flutter/material.dart';
-import '../../core/theme/context/colors.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
-import '../../core/ui/global/button/main.dart';
-import '../../core/github/github.dart';
+import '../../api/github/github.dart';
+import '../../core/github/github_dashboard_page.dart';
+import '../../core/github/github_settings_page.dart';
+import '../../core/github/github_token_store.dart';
 import '../lab_container.dart';
 
+/// GitHub 演示入口：首次进入先要 PAT，之后是「账号/组织 → 仓库 → 提交 / Actions」。
 class GithubDemo extends DemoPage {
   @override
   String get title => 'GitHub';
@@ -17,161 +18,95 @@ class GithubDemo extends DemoPage {
   String get iconAsset => '23-github';
 
   @override
-  String get description => 'GitHub Issues 和 Actions';
+  String get description => '仓库、最新提交与 Actions';
 
   @override
   bool get preferFullScreen => true;
 
   @override
   Widget buildPage(BuildContext context) {
-    return const _GithubDemoShell();
+    return const _GithubShell();
   }
 }
 
-class _GithubDemoShell extends StatefulWidget {
-  const _GithubDemoShell();
+class _GithubShell extends StatefulWidget {
+  const _GithubShell();
 
   @override
-  State<_GithubDemoShell> createState() => _GithubDemoShellState();
+  State<_GithubShell> createState() => _GithubShellState();
 }
 
-class _GithubDemoShellState extends State<_GithubDemoShell> {
-  static const String _owner = 'ZHLX2005';
-  static const String _repo = 'is';
-  static const String _actionsRepo = 'fr';
-  static const String _tokenKey = 'github_pat_token';
+class _GithubShellState extends State<_GithubShell> {
+  static const _store = GithubTokenStore();
 
-  final _tokenController = TextEditingController();
-  bool _tokenConfirmed = false;
-  String _inputToken = '';
-  bool _isLoading = true;
+  bool _loading = true;
+  String? _token;
+  GithubApi? _api;
 
   @override
   void initState() {
     super.initState();
-    _loadSavedToken();
+    _restoreToken();
   }
 
-  Future<void> _loadSavedToken() async {
-    final prefs = await SharedPreferences.getInstance();
-    final saved = prefs.getString(_tokenKey);
-    if (saved != null && saved.isNotEmpty) {
-      _inputToken = saved;
-      _tokenController.text = saved;
-      setState(() => _tokenConfirmed = true);
-    }
-    setState(() => _isLoading = false);
+  Future<void> _restoreToken() async {
+    final token = await _store.read();
+    if (!mounted) return;
+    setState(() {
+      _token = token;
+      _api = token == null ? null : GithubApi(token: token);
+      _loading = false;
+    });
   }
 
-  Future<void> _saveToken(String token) async {
-    final prefs = await SharedPreferences.getInstance();
-    if (token.isNotEmpty) {
-      await prefs.setString(_tokenKey, token);
-    } else {
-      await prefs.remove(_tokenKey);
-    }
+  /// token 变化后整条链路重建：旧 client 关掉，首页用新的 token 重新拉数据。
+  void _applyToken(String? token) {
+    final previous = _api;
+    if (previous != null) previous.dispose();
+    setState(() {
+      _token = token;
+      _api = token == null ? null : GithubApi(token: token);
+    });
   }
 
-  @override
-  void dispose() {
-    _tokenController.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (_isLoading) {
-      return const Scaffold(body: Center(child: CircularProgressIndicator()));
-    }
-    if (!_tokenConfirmed) {
-      return _buildTokenInput();
-    }
-    return GithubPage(
-      issuesOwner: _owner,
-      issuesRepo: _repo,
-      actionsOwner: _owner,
-      actionsRepo: _actionsRepo,
-      token: _inputToken,
-    );
-  }
-
-  Widget _buildTokenInput() {
-    return Scaffold(
-      body: Center(
-        child: Container(
-          constraints: BoxConstraints(maxWidth: 400),
-          padding: EdgeInsets.all(24),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(
-                Icons.key,
-                size: 64,
-                color: context.colors.accent,
-              ),
-              SizedBox(height: 24),
-              Text(
-                'GitHub PAT Token',
-                style: Theme.of(context).textTheme.headlineSmall,
-              ),
-              SizedBox(height: 8),
-              Text(
-                '访问 $_owner/$_repo 的 Issues 与 $_owner/$_actionsRepo 的 Actions 需要认证',
-                style: TextStyle(color: context.colors.outline),
-                textAlign: TextAlign.center,
-              ),
-              SizedBox(height: 32),
-              TextField(
-                controller: _tokenController,
-                decoration: const InputDecoration(
-                  labelText: 'Personal Access Token',
-                  border: OutlineInputBorder(),
-                  hintText: 'ghp_xxxxxxxxxxxx',
-                ),
-                obscureText: true,
-                onSubmitted: (_) => _confirm(),
-              ),
-              SizedBox(height: 16),
-              SizedBox(
-                width: double.infinity,
-                child: OutlinedButton(
-                  onPressed: _confirm,
-                  style: EmphasisButton.borderEmphasis(
-                    context,
-                    color: context.colors.accent,
-                  ),
-                  child: const Text('确认并进入'),
-                ),
-              ),
-              SizedBox(height: 16),
-              TextButton(
-                onPressed: () {
-                  _inputToken = _tokenController.text.trim();
-                  if (_inputToken.isNotEmpty) {
-                    _saveToken(_inputToken);
-                  }
-                  setState(() => _tokenConfirmed = true);
-                },
-                child: const Text('使用空 Token（仅 public）'),
-              ),
-            ],
-          ),
+  void _openSettings() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => GithubSettingsPage(
+          initialToken: _token ?? '',
+          onTokenChanged: _applyToken,
         ),
       ),
     );
   }
 
-  void _confirm() {
-    final token = _tokenController.text.trim();
-    if (token.isEmpty) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('请输入 PAT Token')));
-      return;
+  @override
+  void dispose() {
+    _api?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_loading) {
+      return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
-    _inputToken = token;
-    _saveToken(token);
-    setState(() => _tokenConfirmed = true);
+
+    final api = _api;
+    if (api == null) {
+      return GithubSettingsPage(
+        initialToken: '',
+        onTokenChanged: _applyToken,
+        showBack: false,
+      );
+    }
+
+    return GithubDashboardPage(
+      // token 变更时强制重建首页，避免沿用旧账号的缓存状态。
+      key: ValueKey(_token),
+      api: api,
+      onOpenSettings: _openSettings,
+    );
   }
 }
 

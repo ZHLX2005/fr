@@ -1,343 +1,512 @@
 import 'package:flutter/material.dart';
 
-import '../ui/global/empty_state/main.dart';
-import '../ui/global/button/main.dart';
-import 'github_actions_models.dart';
-import 'github_actions_service.dart';
-import 'github_api_exception.dart';
+import '../../api/github/github.dart';
+import '../../design_tokens/spacing.dart';
+import '../theme/context/colors.dart';
+import '../ui/global/nav/main.dart';
+import 'github_format.dart';
+import 'github_icons.dart';
+import 'github_launcher.dart';
+import 'github_run_status.dart';
+import 'github_widgets.dart';
 
-class GithubActionsTab extends StatefulWidget {
-  final GithubActionsService service;
-  final String repoLabel;
-
-  const GithubActionsTab({
+/// 仓库的 Actions 列表：状态筛选 + 分页 + 按需展开 jobs。
+///
+/// jobs 只在点开某个 run 时才请求（GitHub 的 runs 列表不带 job 明细），
+/// 不展开就只花一次列表请求。
+class GithubActionsPage extends StatefulWidget {
+  const GithubActionsPage({
     super.key,
-    required this.service,
-    required this.repoLabel,
+    required this.api,
+    required this.owner,
+    required this.repo,
   });
 
+  final GithubApi api;
+  final String owner;
+  final String repo;
+
   @override
-  State<GithubActionsTab> createState() => _GithubActionsTabState();
+  State<GithubActionsPage> createState() => _GithubActionsPageState();
 }
 
-class _GithubActionsTabState extends State<GithubActionsTab> {
-  List<WorkflowRunModel> _runs = [];
-  bool _loading = false;
+class _GithubActionsPageState extends State<GithubActionsPage> {
+  WorkflowRunFilter _filter = WorkflowRunFilter.all;
+  List<WorkflowRunModel> _runs = const [];
+  int? _nextPage;
+  bool _loading = true;
+  bool _loadingMore = false;
   String _error = '';
+
+  int? _expandedRunId;
+  final Map<int, List<WorkflowJobModel>> _jobs = {};
+  final Map<int, String> _jobErrors = {};
+  final Set<int> _jobsLoading = {};
+
+  int _reloadId = 0;
 
   @override
   void initState() {
     super.initState();
-    _fetchRuns();
+    _loadRuns();
   }
 
-  Future<void> _fetchRuns() async {
+  Future<void> _loadRuns({bool reset = true}) async {
+    final reloadId = reset ? ++_reloadId : _reloadId;
+    final page = reset ? 1 : (_nextPage ?? 1);
+
     setState(() {
-      _loading = true;
-      _error = '';
+      if (reset) {
+        _loading = true;
+        _error = '';
+        _runs = const [];
+        _nextPage = null;
+        _expandedRunId = null;
+      } else {
+        _loadingMore = true;
+      }
     });
+
     try {
-      final runs = await widget.service.listLatestWorkflowRunsWithJobs(
-        perPage: 3,
+      final result = await widget.api.actions.listRuns(
+        owner: widget.owner,
+        repo: widget.repo,
+        page: page,
+        filter: _filter,
       );
+      if (!mounted || reloadId != _reloadId) return;
       setState(() {
-        _runs = runs;
+        _runs = reset ? result.items : [..._runs, ...result.items];
+        _nextPage = result.nextPage;
+        _loading = false;
+        _loadingMore = false;
       });
     } on GithubApiException catch (e) {
-      setState(() => _error = e.message);
-    } finally {
-      setState(() => _loading = false);
+      if (!mounted || reloadId != _reloadId) return;
+      setState(() {
+        _error = e.message;
+        _loading = false;
+        _loadingMore = false;
+      });
+    } catch (e) {
+      if (!mounted || reloadId != _reloadId) return;
+      setState(() {
+        _error = '读取 Actions 失败：$e';
+        _loading = false;
+        _loadingMore = false;
+      });
     }
   }
 
-  @override
-  Widget build(BuildContext context) {
-    if (_loading && _runs.isEmpty) {
-      return const Center(child: CircularProgressIndicator());
+  Future<void> _toggleRun(WorkflowRunModel run) async {
+    if (_expandedRunId == run.id) {
+      setState(() => _expandedRunId = null);
+      return;
     }
+    setState(() => _expandedRunId = run.id);
+    if (_jobs.containsKey(run.id) || _jobsLoading.contains(run.id)) return;
 
-    if (_error.isNotEmpty && _runs.isEmpty) {
-      return _GithubActionsErrorState(message: _error, onRetry: _fetchRuns);
-    }
-
-    if (_runs.isEmpty) {
-      return RefreshIndicator(
-        onRefresh: _fetchRuns,
-        child: ListView(
-          children: [
-            const SizedBox(height: 120),
-            BaseEmptyState(
-              icon: Icons.account_tree_outlined,
-              title: '没有 workflow runs',
-              message: '仓库: ${widget.repoLabel}',
-            ),
-          ],
-        ),
+    setState(() => _jobsLoading.add(run.id));
+    try {
+      final jobs = await widget.api.actions.listJobs(
+        owner: widget.owner,
+        repo: widget.repo,
+        runId: run.id,
       );
+      if (!mounted) return;
+      setState(() {
+        _jobs[run.id] = jobs;
+        _jobsLoading.remove(run.id);
+      });
+    } on GithubApiException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _jobErrors[run.id] = e.message;
+        _jobsLoading.remove(run.id);
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _jobErrors[run.id] = '读取 jobs 失败：$e';
+        _jobsLoading.remove(run.id);
+      });
     }
-
-    return RefreshIndicator(
-      onRefresh: _fetchRuns,
-      child: ListView(
-        padding: const EdgeInsets.all(12),
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  '仅显示最新 3 个 runs，用于快速判断是否完成',
-                  style: TextStyle(
-                    color: Theme.of(context).colorScheme.outline,
-                    fontSize: 13,
-                  ),
-                ),
-              ),
-              IconButton(
-                onPressed: _loading ? null : _fetchRuns,
-                icon: _loading
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : Icon(Icons.refresh),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          ..._runs.map((run) => _WorkflowRunCard(run: run)),
-        ],
-      ),
-    );
   }
-}
 
-class _WorkflowRunCard extends StatelessWidget {
-  final WorkflowRunModel run;
-
-  const _WorkflowRunCard({required this.run});
+  void _changeFilter(WorkflowRunFilter filter) {
+    if (_filter == filter) return;
+    setState(() {
+      _filter = filter;
+      _jobs.clear();
+      _jobErrors.clear();
+    });
+    _loadRuns();
+  }
 
   @override
   Widget build(BuildContext context) {
-    final color = _statusColor(context, run.status, run.conclusion);
-
-    return Card(
-      margin: const EdgeInsets.only(bottom: 12),
-      child: ExpansionTile(
-        tilePadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-        childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-        leading: CircleAvatar(
-          backgroundColor: color.withValues(alpha: 0.14),
-          child: Icon(_statusIcon(run.status, run.conclusion), color: color),
-        ),
-        title: Text(
-          run.name,
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(fontWeight: FontWeight.w700),
-        ),
-        subtitle: Padding(
-          padding: const EdgeInsets.only(top: 4),
-          child: Text(
-            'Run #${run.id} · ${run.branch} · ${run.event}',
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
+    final c = context.colors;
+    return Scaffold(
+      appBar: AppNavBar.standard(
+        title: 'Actions · ${widget.repo}',
+        actions: [
+          GithubIconButton(
+            icon: GithubIconName.refresh,
+            tooltip: '刷新',
+            onPressed: _loading ? null : () => _loadRuns(),
           ),
-        ),
-        trailing: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: [
-            Text(
-              _statusText(run.status, run.conclusion),
-              style: TextStyle(
-                color: color,
-                fontWeight: FontWeight.w700,
-                fontSize: 12,
-              ),
+          GithubIconButton(
+            icon: GithubIconName.external,
+            tooltip: '在 GitHub 打开 Actions',
+            onPressed: () => openGithubUrl(
+              context,
+              'https://github.com/${widget.owner}/${widget.repo}/actions',
             ),
-            const SizedBox(height: 4),
-            Text(
-              run.isCompleted ? (run.isSuccess ? '已完成' : '未通过') : '进行中',
-              style: TextStyle(
-                color: Theme.of(context).colorScheme.outline,
-                fontSize: 12,
-              ),
-            ),
-          ],
-        ),
-        children: [
-          _GithubActionsMetaRow(
-            label: 'Updated',
-            value: run.updatedAt == null ? '-' : _fmtDateTime(run.updatedAt!),
           ),
-          const SizedBox(height: 8),
-          _GithubActionsMetaRow(
-            label: 'URL',
-            value: run.url.isEmpty ? '-' : run.url,
-          ),
-          const SizedBox(height: 12),
-          if (run.jobs.isEmpty)
-            const Text('没有 jobs')
-          else
-            ...run.jobs.map(
-              (job) => Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: _WorkflowJobTile(job: job),
-              ),
-            ),
+          const SizedBox(width: AppSpacing.xs),
         ],
       ),
-    );
-  }
-}
-
-class _WorkflowJobTile extends StatelessWidget {
-  final WorkflowJobModel job;
-
-  const _WorkflowJobTile({required this.job});
-
-  @override
-  Widget build(BuildContext context) {
-    final color = _statusColor(context, job.status, job.conclusion);
-
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.08),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: color.withValues(alpha: 0.2)),
-      ),
-      child: Row(
+      body: Column(
         children: [
-          Icon(_statusIcon(job.status, job.conclusion), color: color),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              AppSpacing.sm,
+              AppSpacing.xs,
+              AppSpacing.sm,
+              AppSpacing.xs,
+            ),
+            child: Row(
               children: [
-                Text(
-                  job.name,
-                  style: TextStyle(fontWeight: FontWeight.w600),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  'status=${job.status}, conclusion=${job.conclusion ?? '-'}',
-                  style: TextStyle(
-                    color: Theme.of(context).colorScheme.outline,
-                    fontSize: 12,
+                for (final filter in WorkflowRunFilter.values) ...[
+                  GithubFilterChip(
+                    key: ValueKey('github-run-filter-${filter.name}'),
+                    label: filter.label,
+                    selected: _filter == filter,
+                    onTap: () => _changeFilter(filter),
                   ),
+                  if (filter != WorkflowRunFilter.values.last)
+                    const SizedBox(width: 6),
+                ],
+                const Spacer(),
+                Text(
+                  '${_runs.length} 个 run',
+                  style: Theme.of(
+                    context,
+                  ).textTheme.labelSmall?.copyWith(color: c.textMuted),
                 ),
               ],
             ),
           ),
+          const Divider(height: 1),
+          Expanded(child: _buildList()),
         ],
+      ),
+    );
+  }
+
+  Widget _buildList() {
+    if (_loading) {
+      return const GithubLoadingView(label: '正在读取 Actions…');
+    }
+    if (_error.isNotEmpty) {
+      return GithubErrorView(message: _error, onRetry: () => _loadRuns());
+    }
+    if (_runs.isEmpty) {
+      return ListView(
+        padding: const EdgeInsets.all(AppSpacing.sm),
+        children: [
+          GithubEmptyView(
+            icon: GithubIconName.actions,
+            message: _filter == WorkflowRunFilter.all
+                ? '这个仓库还没有 workflow run'
+                : '没有「${_filter.label}」状态的 run',
+          ),
+        ],
+      );
+    }
+
+    return RefreshIndicator(
+      onRefresh: () => _loadRuns(),
+      child: ListView.builder(
+        padding: const EdgeInsets.fromLTRB(
+          AppSpacing.sm,
+          AppSpacing.xs,
+          AppSpacing.sm,
+          AppSpacing.lg,
+        ),
+        itemCount: _runs.length + 1,
+        itemBuilder: (context, index) {
+          if (index == _runs.length) {
+            return GithubPageFooter(
+              hasMore: _nextPage != null,
+              loading: _loadingMore,
+              itemCount: _runs.length,
+              onLoadMore: () => _loadRuns(reset: false),
+            );
+          }
+          final run = _runs[index];
+          return _RunCard(
+            run: run,
+            expanded: _expandedRunId == run.id,
+            jobs: _jobs[run.id],
+            jobError: _jobErrors[run.id],
+            jobsLoading: _jobsLoading.contains(run.id),
+            onToggle: () => _toggleRun(run),
+            onOpenOnGithub: () => openGithubUrl(context, run.htmlUrl),
+          );
+        },
       ),
     );
   }
 }
 
-class _GithubActionsMetaRow extends StatelessWidget {
-  final String label;
-  final String value;
+class _RunCard extends StatelessWidget {
+  const _RunCard({
+    required this.run,
+    required this.expanded,
+    required this.jobs,
+    required this.jobError,
+    required this.jobsLoading,
+    required this.onToggle,
+    required this.onOpenOnGithub,
+  });
 
-  const _GithubActionsMetaRow({required this.label, required this.value});
+  final WorkflowRunModel run;
+  final bool expanded;
+  final List<WorkflowJobModel>? jobs;
+  final String? jobError;
+  final bool jobsLoading;
+  final VoidCallback onToggle;
+  final VoidCallback onOpenOnGithub;
 
   @override
   Widget build(BuildContext context) {
-    return Row(
+    final c = context.colors;
+    final color = githubRunColor(context, run.status, run.conclusion);
+
+    return GithubOutlinePanel(
+      onTap: onToggle,
+      margin: const EdgeInsets.only(bottom: AppSpacing.xs),
+      padding: const EdgeInsets.fromLTRB(
+        AppSpacing.sm,
+        AppSpacing.xs + 2,
+        4,
+        AppSpacing.xs + 2,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              GithubIcon(
+                githubRunIcon(run.status, run.conclusion),
+                size: 16,
+                color: color,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      run.name.isEmpty ? '(未命名 workflow)' : run.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                        color: c.text,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      run.displayTitle.isEmpty
+                          ? run.shortSha
+                          : run.displayTitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(
+                        context,
+                      ).textTheme.labelSmall?.copyWith(color: c.textMuted),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    githubRunLabel(run.status, run.conclusion),
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                      color: color,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Tooltip(
+                    message: formatAbsoluteTime(run.updatedAt ?? run.createdAt),
+                    child: Text(
+                      formatRelativeTime(run.updatedAt ?? run.createdAt),
+                      style: Theme.of(
+                        context,
+                      ).textTheme.labelSmall?.copyWith(color: c.textMuted),
+                    ),
+                  ),
+                ],
+              ),
+              AnimatedRotation(
+                turns: expanded ? 0.25 : 0,
+                duration: const Duration(milliseconds: 160),
+                child: GithubIcon(
+                  GithubIconName.chevronRight,
+                  size: 15,
+                  color: c.textMuted,
+                ),
+              ),
+              const SizedBox(width: 4),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Padding(
+            padding: const EdgeInsets.only(right: AppSpacing.xs),
+            child: Text(
+              [
+                if (run.branch.isNotEmpty) run.branch,
+                if (run.event.isNotEmpty) run.event,
+                '#${run.runNumber}',
+                run.shortSha,
+                if (run.actorLogin != null) run.actorLogin!,
+              ].join(' · '),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(
+                context,
+              ).textTheme.labelSmall?.copyWith(color: c.textMuted),
+            ),
+          ),
+          if (expanded) ...[
+            const SizedBox(height: AppSpacing.xs),
+            Padding(
+              padding: const EdgeInsets.only(right: AppSpacing.xs),
+              child: _buildJobs(context),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildJobs(BuildContext context) {
+    final c = context.colors;
+    if (jobsLoading) {
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: AppSpacing.xs),
+        child: SizedBox(
+          height: 20,
+          width: 20,
+          child: CircularProgressIndicator(strokeWidth: 2),
+        ),
+      );
+    }
+    if (jobError != null) {
+      return Row(
+        children: [
+          Expanded(
+            child: Text(
+              jobError!,
+              style: Theme.of(
+                context,
+              ).textTheme.labelSmall?.copyWith(color: c.textMuted),
+            ),
+          ),
+          GithubIconButton(
+            icon: GithubIconName.external,
+            tooltip: '在 GitHub 打开 run',
+            onPressed: onOpenOnGithub,
+          ),
+        ],
+      );
+    }
+
+    final list = jobs ?? const <WorkflowJobModel>[];
+    return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        SizedBox(
-          width: 64,
-          child: Text(
-            label,
-            style: TextStyle(color: Theme.of(context).colorScheme.outline),
+        const Divider(height: 1),
+        const SizedBox(height: AppSpacing.xs),
+        if (list.isEmpty)
+          Text(
+            '这个 run 没有 job 明细',
+            style: Theme.of(
+              context,
+            ).textTheme.labelSmall?.copyWith(color: c.textMuted),
+          )
+        else
+          for (final job in list)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Row(
+                children: [
+                  GithubIcon(
+                    githubRunIcon(job.status, job.conclusion),
+                    size: 13,
+                    color: githubRunColor(context, job.status, job.conclusion),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      job.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(
+                        context,
+                      ).textTheme.labelSmall?.copyWith(color: c.text),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    [
+                      githubRunLabel(job.status, job.conclusion),
+                      if (job.startedAt != null && job.completedAt != null)
+                        _durationLabel(job.startedAt!, job.completedAt!),
+                    ].join(' · '),
+                    style: Theme.of(
+                      context,
+                    ).textTheme.labelSmall?.copyWith(color: c.textMuted),
+                  ),
+                ],
+              ),
+            ),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            onPressed: onOpenOnGithub,
+            icon: GithubIcon(
+              GithubIconName.external,
+              size: 13,
+              color: c.textMuted,
+            ),
+            label: const Text(
+              '在 GitHub 打开 run',
+              style: TextStyle(fontSize: 12),
+            ),
+            style: TextButton.styleFrom(
+              foregroundColor: c.textMuted,
+              minimumSize: Size.zero,
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
           ),
         ),
-        Expanded(child: SelectableText(value)),
       ],
     );
   }
-}
 
-class _GithubActionsErrorState extends StatelessWidget {
-  final String message;
-  final VoidCallback onRetry;
-
-  const _GithubActionsErrorState({
-    required this.message,
-    required this.onRetry,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(Icons.error_outline, size: 64, color: Theme.of(context).colorScheme.error),
-          const SizedBox(height: 16),
-          Text(message, style: TextStyle(color: Theme.of(context).colorScheme.error)),
-          const SizedBox(height: 16),
-          OutlinedButton.icon(
-            onPressed: onRetry,
-            icon: Icon(Icons.refresh),
-            label: Text('重试'),
-            style: EmphasisButton.borderEmphasis(
-              context,
-              color: Theme.of(context).colorScheme.primary,
-            ),
-          ),
-        ],
-      ),
-    );
+  static String _durationLabel(DateTime start, DateTime end) {
+    final d = end.difference(start);
+    if (d.inMinutes < 1) return '${d.inSeconds}s';
+    if (d.inHours < 1) return '${d.inMinutes}m ${d.inSeconds % 60}s';
+    return '${d.inHours}h ${d.inMinutes % 60}m';
   }
-}
-
-Color _statusColor(BuildContext context, String status, String? conclusion) {
-  if (status != 'completed') {
-    return Theme.of(context).colorScheme.tertiary;
-  }
-  switch (conclusion) {
-    case 'success':
-      return Theme.of(context).colorScheme.primary;
-    case 'failure':
-    case 'timed_out':
-    case 'cancelled':
-      return Theme.of(context).colorScheme.error;
-    default:
-      return Theme.of(context).colorScheme.outlineVariant;
-  }
-}
-
-IconData _statusIcon(String status, String? conclusion) {
-  if (status != 'completed') {
-    return Icons.hourglass_top_rounded;
-  }
-  switch (conclusion) {
-    case 'success':
-      return Icons.check_circle_rounded;
-    case 'failure':
-    case 'timed_out':
-      return Icons.error_rounded;
-    case 'cancelled':
-      return Icons.cancel_rounded;
-    default:
-      return Icons.help_outline_rounded;
-  }
-}
-
-String _statusText(String status, String? conclusion) {
-  if (status != 'completed') {
-    return 'IN PROGRESS';
-  }
-  return (conclusion ?? 'completed').toUpperCase();
-}
-
-String _fmtDateTime(DateTime d) {
-  return '${d.year}-${d.month.toString().padLeft(2, '0')}-'
-      '${d.day.toString().padLeft(2, '0')} '
-      '${d.hour.toString().padLeft(2, '0')}:'
-      '${d.minute.toString().padLeft(2, '0')}';
 }

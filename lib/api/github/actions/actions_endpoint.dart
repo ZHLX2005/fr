@@ -1,87 +1,67 @@
 import 'dart:convert';
+
 import 'package:http/http.dart' as http;
+
 import '../github_config.dart';
-import '../github_exception.dart';
+import '../github_page.dart';
 import 'actions_models.dart';
 
-/// GitHub Actions API 端点。
-///
-/// GitHub API 不走统一拦截器链（baseUrl 不同），自持 http.Client。
+/// GitHub Actions 端点。
 class GithubActionsEndpoint {
+  GithubActionsEndpoint({required this.token, http.Client? client})
+    : _client = client ?? http.Client();
+
   final String token;
   final http.Client _client;
 
-  GithubActionsEndpoint({required this.token, http.Client? client})
-      : _client = client ?? http.Client();
+  Map<String, String> get _headers => GithubConfig.headers(token);
 
-  Map<String, String> get _headers => {
-        'Accept': GithubConfig.acceptHeader,
-        'Authorization': 'Bearer $token',
-        'Content-Type': 'application/json',
-        'X-GitHub-Api-Version': GithubConfig.version,
-      };
-
-  /// 列出最近 workflow runs。
-  Future<List<WorkflowRunModel>> listRuns({
+  /// 列出 workflow runs（按创建时间倒序，GitHub 默认）。
+  Future<GithubPage<WorkflowRunModel>> listRuns({
     required String owner,
     required String repo,
-    int perPage = 3,
-  }) async {
-    final uri = Uri.parse(
-      '${GithubConfig.baseUrl}/repos/$owner/$repo/actions/runs',
-    ).replace(queryParameters: {'per_page': '$perPage'});
-    final response = await _client.get(uri, headers: _headers);
-    _checkError(response);
-    final payload = json.decode(response.body) as Map<String, dynamic>;
-    return (payload['workflow_runs'] as List<dynamic>?)
-            ?.map((e) => WorkflowRunModel.fromJson(e as Map<String, dynamic>))
-            .toList() ??
-        [];
+    int page = 1,
+    int perPage = 10,
+    WorkflowRunFilter filter = WorkflowRunFilter.all,
+  }) {
+    final uri =
+        Uri.parse(
+          '${GithubConfig.baseUrl}/repos/$owner/$repo/actions/runs',
+        ).replace(
+          queryParameters: {
+            'per_page': '$perPage',
+            'page': '$page',
+            if (filter.query.isNotEmpty) 'status': filter.query,
+          },
+        );
+    return _list(uri);
   }
 
-  /// 列出 run 的 jobs。
+  /// 某次 run 的 jobs（点开 run 时才请求，避免首页 N+1）。
   Future<List<WorkflowJobModel>> listJobs({
     required String owner,
     required String repo,
     required int runId,
   }) async {
     final response = await _client.get(
-      Uri.parse('${GithubConfig.baseUrl}/repos/$owner/$repo/actions/runs/$runId/jobs'),
+      Uri.parse(
+        '${GithubConfig.baseUrl}/repos/$owner/$repo/actions/runs/$runId/jobs',
+      ).replace(queryParameters: {'per_page': '100'}),
       headers: _headers,
     );
-    _checkError(response);
+    checkGithubResponse(response);
     final payload = json.decode(response.body) as Map<String, dynamic>;
-    return (payload['jobs'] as List<dynamic>?)
-            ?.map((e) => WorkflowJobModel.fromJson(e as Map<String, dynamic>))
-            .toList() ??
-        [];
+    return (payload['jobs'] as List<dynamic>? ?? const [])
+        .map((e) => WorkflowJobModel.fromJson(e as Map<String, dynamic>))
+        .toList();
   }
 
-  /// 一次调用获取 runs + 各自的 jobs。
-  Future<List<WorkflowRunModel>> listRunsWithJobs({
-    required String owner,
-    required String repo,
-    int perPage = 3,
-  }) async {
-    final runs = await listRuns(owner: owner, repo: repo, perPage: perPage);
-    final result = <WorkflowRunModel>[];
-    for (final run in runs) {
-      final jobs = await listJobs(owner: owner, repo: repo, runId: run.id);
-      result.add(run.copyWith(jobs: jobs));
-    }
-    return result;
-  }
-
-  void dispose() => _client.close();
-
-  static void _checkError(http.Response response) {
-    if (response.statusCode >= 400) {
-      String msg = 'HTTP ${response.statusCode}';
-      try {
-        final body = json.decode(response.body) as Map<String, dynamic>;
-        msg = body['message'] as String? ?? msg;
-      } catch (_) {}
-      throw GithubApiException(response.statusCode, msg);
-    }
+  Future<GithubPage<WorkflowRunModel>> _list(Uri uri) async {
+    final response = await _client.get(uri, headers: _headers);
+    return parseWrappedPage<WorkflowRunModel>(
+      response,
+      'workflow_runs',
+      WorkflowRunModel.fromJson,
+    );
   }
 }
