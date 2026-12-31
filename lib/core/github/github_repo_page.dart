@@ -31,8 +31,11 @@ class GithubRepoPage extends StatefulWidget {
 class _GithubRepoPageState extends State<GithubRepoPage> {
   late GithubRepo _repo = widget.repo;
 
+  final _commitFilterController = TextEditingController();
+
   List<GithubCommit> _commits = const [];
   String? _commitCursor;
+  String _commitQuery = '';
   bool _loadingCommits = true;
   bool _loadingMoreCommits = false;
   String _commitsError = '';
@@ -50,6 +53,26 @@ class _GithubRepoPageState extends State<GithubRepoPage> {
   void initState() {
     super.initState();
     _reload();
+  }
+
+  @override
+  void dispose() {
+    _commitFilterController.dispose();
+    super.dispose();
+  }
+
+  /// 已加载提交里按「信息 / sha / 作者」筛选（服务端没有提交搜索接口，
+  /// 历史本身就按时间倒序加载，本地筛当前已加载页即可）。
+  List<GithubCommit> get _visibleCommits {
+    final query = _commitQuery.trim().toLowerCase();
+    if (query.isEmpty) return _commits;
+    return _commits.where((commit) {
+      return commit.sha.toLowerCase().contains(query) ||
+          commit.message.toLowerCase().contains(query) ||
+          (commit.authorLogin ?? commit.authorName ?? '')
+              .toLowerCase()
+              .contains(query);
+    }).toList();
   }
 
   Future<void> _reload() async {
@@ -246,29 +269,44 @@ class _GithubRepoPageState extends State<GithubRepoPage> {
       );
     }
 
+    final visible = _visibleCommits;
+    final footer = GithubPageFooter(
+      hasMore: _commitCursor != null,
+      loading: _loadingMoreCommits,
+      itemCount: _commits.length,
+      onLoadMore: () =>
+          _loadCommits(reloadId: _reloadId, after: _commitCursor, append: true),
+    );
+
     return Column(
       children: [
-        _BorderedList(
-          children: [
-            for (var i = 0; i < _commits.length; i++) ...[
-              if (i > 0) const Divider(height: 1),
-              _CommitRow(
-                commit: _commits[i],
-                onOpen: () => openGithubUrl(context, _commits[i].htmlUrl),
-              ),
-            ],
-          ],
+        GithubSearchField(
+          controller: _commitFilterController,
+          hintText: '筛选提交（信息 / sha / 作者）',
+          onChanged: (value) => setState(() => _commitQuery = value),
         ),
-        GithubPageFooter(
-          hasMore: _commitCursor != null,
-          loading: _loadingMoreCommits,
-          itemCount: _commits.length,
-          onLoadMore: () => _loadCommits(
-            reloadId: _reloadId,
-            after: _commitCursor,
-            append: true,
+        const SizedBox(height: AppSpacing.xs),
+        if (visible.isEmpty) ...[
+          const GithubEmptyView(
+            icon: GithubIconName.commit,
+            message: '没有匹配的提交',
           ),
-        ),
+          // 筛选只作用于已加载的页：还有下一页时保留「加载更多」。
+          if (_commitCursor != null) footer,
+        ] else ...[
+          _BorderedList(
+            children: [
+              for (var i = 0; i < visible.length; i++) ...[
+                if (i > 0) const Divider(height: 1),
+                _CommitRow(
+                  commit: visible[i],
+                  onOpen: () => openGithubUrl(context, visible[i].htmlUrl),
+                ),
+              ],
+            ],
+          ),
+          footer,
+        ],
       ],
     );
   }

@@ -6,8 +6,15 @@ import '../../core/github/github_settings_page.dart';
 import '../../core/github/github_token_store.dart';
 import '../lab_container.dart';
 
+/// 由 token 造出 [GithubApi]；测试注入 MockClient，默认走真实网络。
+typedef GithubApiFactory = GithubApi Function(String token);
+
 /// GitHub 演示入口：首次进入先要 PAT，之后是「账号/组织 → 仓库 → 提交 / Actions」。
 class GithubDemo extends DemoPage {
+  GithubDemo({this.apiFactory});
+
+  final GithubApiFactory? apiFactory;
+
   @override
   String get title => 'GitHub';
 
@@ -25,12 +32,14 @@ class GithubDemo extends DemoPage {
 
   @override
   Widget buildPage(BuildContext context) {
-    return const _GithubShell();
+    return _GithubShell(apiFactory: apiFactory);
   }
 }
 
 class _GithubShell extends StatefulWidget {
-  const _GithubShell();
+  const _GithubShell({this.apiFactory});
+
+  final GithubApiFactory? apiFactory;
 
   @override
   State<_GithubShell> createState() => _GithubShellState();
@@ -49,12 +58,17 @@ class _GithubShellState extends State<_GithubShell> {
     _restoreToken();
   }
 
+  GithubApi _createApi(String token) {
+    final factory = widget.apiFactory;
+    return factory != null ? factory(token) : GithubApi(token: token);
+  }
+
   Future<void> _restoreToken() async {
     final token = await _store.read();
     if (!mounted) return;
     setState(() {
       _token = token;
-      _api = token == null ? null : GithubApi(token: token);
+      _api = token == null ? null : _createApi(token);
       _loading = false;
     });
   }
@@ -65,7 +79,7 @@ class _GithubShellState extends State<_GithubShell> {
     if (previous != null) previous.dispose();
     setState(() {
       _token = token;
-      _api = token == null ? null : GithubApi(token: token);
+      _api = token == null ? null : _createApi(token);
     });
   }
 

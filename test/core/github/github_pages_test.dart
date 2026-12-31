@@ -223,6 +223,30 @@ void main() {
     expect(find.text('analyze'), findsOneWidget);
   });
 
+  testWidgets('仓库页提交筛选：按信息 / sha 过滤，无结果保留加载更多', (tester) async {
+    await pumpDashboard(tester);
+
+    await tester.tap(find.text('alpha'));
+    await tester.pumpAndSettle();
+    expect(find.text('fix: 最新提交'), findsOneWidget);
+    expect(find.text('feat: 上一条提交'), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField), '上一条');
+    await tester.pumpAndSettle();
+    expect(find.text('feat: 上一条提交'), findsOneWidget);
+    expect(find.text('fix: 最新提交'), findsNothing);
+
+    await tester.enterText(find.byType(TextField), 'zzz');
+    await tester.pumpAndSettle();
+    expect(find.text('没有匹配的提交'), findsOneWidget);
+    expect(find.text('加载更多'), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField), 'abcdef1');
+    await tester.pumpAndSettle();
+    expect(find.text('fix: 最新提交'), findsOneWidget);
+    expect(find.text('feat: 上一条提交'), findsNothing);
+  });
+
   testWidgets('切换组织：列表换成组织仓库，并走 organization(login) 查询', (tester) async {
     final mock = await pumpDashboard(tester);
 

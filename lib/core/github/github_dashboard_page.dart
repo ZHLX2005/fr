@@ -337,44 +337,11 @@ class _GithubDashboardPageState extends State<GithubDashboardPage> {
           Row(
             children: [
               Expanded(
-                child: SizedBox(
+                child: GithubSearchField(
+                  controller: _searchController,
+                  hintText: '筛选仓库',
                   height: 38,
-                  child: TextField(
-                    controller: _searchController,
-                    onChanged: (value) => setState(() => _query = value),
-                    style: Theme.of(context).textTheme.bodySmall,
-                    decoration: InputDecoration(
-                      isDense: true,
-                      hintText: '筛选仓库',
-                      hintStyle: Theme.of(
-                        context,
-                      ).textTheme.bodySmall?.copyWith(color: c.textMuted),
-                      prefixIcon: Padding(
-                        padding: const EdgeInsets.only(left: 10, right: 6),
-                        child: GithubIcon(
-                          GithubIconName.search,
-                          size: 15,
-                          color: c.textMuted,
-                        ),
-                      ),
-                      prefixIconConstraints: const BoxConstraints(
-                        minWidth: 30,
-                        minHeight: 30,
-                      ),
-                      contentPadding: const EdgeInsets.symmetric(
-                        vertical: 10,
-                        horizontal: 8,
-                      ),
-                      enabledBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(8),
-                        borderSide: BorderSide(color: c.outline),
-                      ),
-                      focusedBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(8),
-                        borderSide: BorderSide(color: c.accent),
-                      ),
-                    ),
-                  ),
+                  onChanged: (value) => setState(() => _query = value),
                 ),
               ),
               const SizedBox(width: 6),
