@@ -34,7 +34,9 @@ class GithubApiException implements Exception {
   factory GithubApiException.fromResponse(http.Response response) {
     String message = 'HTTP ${response.statusCode}';
     try {
-      final body = json.decode(response.body) as Map<String, dynamic>;
+      // body 按 UTF-8 解码：GitHub 的 message 不保证是 ASCII。
+      final body =
+          json.decode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
       message = body['message'] as String? ?? message;
     } catch (_) {}
 

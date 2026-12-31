@@ -320,6 +320,30 @@ void main() {
       );
     });
 
+    test('非 ASCII 的 error message 按 UTF-8 解码，不出现乱码', () async {
+      final api = GithubApi(
+        token: 'tok',
+        client: MockClient(
+          (_) async => http.Response.bytes(
+            utf8.encode(jsonEncode({'message': '仓库访问被拒绝'})),
+            403,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          ),
+        ),
+      );
+
+      expect(
+        () => api.actions.listRuns(owner: 'zhlx', repo: 'alpha'),
+        throwsA(
+          isA<GithubApiException>().having(
+            (e) => e.message,
+            'message',
+            '仓库访问被拒绝',
+          ),
+        ),
+      );
+    });
+
     test('403 + 配额为 0 → 速率限制，并给出重置时间（GraphQL / REST 同规则）', () async {
       final resetSeconds =
           DateTime.now()

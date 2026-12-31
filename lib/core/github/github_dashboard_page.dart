@@ -126,6 +126,7 @@ class _GithubDashboardPageState extends State<GithubDashboardPage> {
     setState(() {
       if (reset) {
         _loadingRepos = true;
+        _loadingMore = false;
         _error = '';
         _loadMoreError = '';
         _repos = const [];
