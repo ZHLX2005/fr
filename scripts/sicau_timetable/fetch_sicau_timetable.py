@@ -14,9 +14,16 @@ SICAU 教务系统课表抓取脚本（无 AI 参与版）
 安装： pip install requests beautifulsoup4
 
 用法：
-  python fetch_sicau_timetable.py --user 202308648 --password zhaozhao11
-  python fetch_sicau_timetable.py --user 202308648 --password zhaozhao11 \
-      --semester 2025-2026-2 --output timetable_dsl.txt
+  python fetch_sicau_timetable.py --user <学号> --password <密码>
+  python fetch_sicau_timetable.py --user <学号> --password <密码> \
+      --semester 2026-2027-1 --output timetable_dsl.txt
+
+注意（2027-01 无头浏览器实测）：
+  - 川农教务已对大量学生账号强制"扫码或统一身份认证"登录，密码直投 check.asp
+    会在服务端策略层被拒（返回 alert，不校验密码）。此类账号请改用
+    fetch_sicau_timetable_browser.py（Playwright 无头浏览器走统一身份认证流程）。
+  - 校外公网访问 jiaowu.sicau.edu.cn 很慢（登录页可达 20–50s），脚本超时已放宽；
+    建议在校内网或 UniVPN 内运行。
 """
 
 import argparse
@@ -38,11 +45,42 @@ except ImportError:
 BASE = "https://jiaowu.sicau.edu.cn"
 LOGIN_PAGE = f"{BASE}/web/web/web/index.asp"
 LOGIN_POST = f"{BASE}/jiaoshi/bangong/check.asp"
+CAS_SSO_PAGE = f"{BASE}/jiaoshi/aspsso/caslogin.asp"
 SEMESTER_PAGE = f"{BASE}/xuesheng/gongxuan/gongxuan/xszhinan.asp"
 TIMETABLE_PAGE = f"{BASE}/xuesheng/gongxuan/gongxuan/kbbanji.asp"
 
-# 默认抓取学期，可通过 --semester 覆盖
-DEFAULT_SEMESTER = "2025-2026-2"
+# 默认抓取学期，可通过 --semester 覆盖。
+# 学校当前学期随年份滚动，旧值 2025-2026-2 已过时；2027-01 实测教务首页为
+# 2026-2027 学年（第 17 教学周 / 2027-01），故默认切到 2026-2027-1。
+DEFAULT_SEMESTER = "2026-2027-1"
+
+# 单次请求超时（秒）。2027-01 实测 jiaowu.sicau.edu.cn 登录页 GET 单程耗时
+# 22–49s、check.asp POST 约 16s（校外走公网到川农教育网很慢），旧值 15s 会
+# 直接触发 ReadTimeout/ConnectTimeout，表现为"无法正常导入"。放宽到 40s。
+DEFAULT_TIMEOUT = 40
+
+# 服务端在密码校验前就返回的策略提示关键词（无验证码，纯策略拦截）。
+# 命中这些关键词说明账号被强制走扫码 / 统一身份认证，requests 直投密码不可能登录。
+_LOGIN_POLICY_KEYWORDS = (
+    "扫码",
+    "统一身份认证",
+    "必须采用",
+)
+# 账号本身不存在 / 密码错误的提示（用于区分"策略拦截" vs "凭据错误"）
+_LOGIN_BAD_CRED_KEYWORDS = (
+    "登录信息错误",
+    "密码错误",
+    "账号不存在",
+    "用户名或密码",
+)
+
+
+class SicauLoginPolicyError(RuntimeError):
+    """账号被教务系统强制要求扫码 / 统一身份认证登录，密码直投无法绕过。"""
+
+
+class SicauBadCredentialError(RuntimeError):
+    """学号不存在或密码错误（凭据本身问题，非策略拦截）。"""
 
 # 段次上限不由 DSL 格式硬编码，而是 parseDsl 调用方传入的 defaultSlotCount 决定
 # （实际项目里从 TimetableConfig.slotsPerDay 取，默认 5，用户可在设置里改大到 10）
@@ -77,10 +115,17 @@ COLUMN_NAMES = [
 
 # ----------------------------- 登录 -----------------------------
 
-def login(session: requests.Session, user: str, password: str) -> None:
-    """模拟登录教务处，返回登录后的 session（带 ASPSESSIONID cookie）"""
+def login(session: requests.Session, user: str, password: str,
+          timeout: int = DEFAULT_TIMEOUT) -> None:
+    """模拟登录教务处，返回登录后的 session（带 ASPSESSIONID cookie）
+
+    Raises:
+      SicauLoginPolicyError: 账号被强制要求扫码 / 统一身份认证（密码直投不可能过）。
+      SicauBadCredentialError: 学号不存在 / 密码错误。
+      RuntimeError: 网络、页面结构或其它未知失败。
+    """
     # 1. 拉取登录页：拿到 sign / hour_key 这两个动态 token
-    r = session.get(LOGIN_PAGE, headers=HEADERS, timeout=15)
+    r = session.get(LOGIN_PAGE, headers=HEADERS, timeout=timeout)
     r.raise_for_status()
     r.encoding = "gbk"  # SICAU 一律 GBK
 
@@ -112,18 +157,28 @@ def login(session: requests.Session, user: str, password: str) -> None:
         headers={**HEADERS, "Content-Type": "application/x-www-form-urlencoded",
                  "Referer": LOGIN_PAGE},
         allow_redirects=True,
-        timeout=15,
+        timeout=timeout,
     )
     r.raise_for_status()
     r.encoding = "gbk"  # SICAU 一律 GBK
 
-    # 3. 校验是否真的登录成功：登录后页面里包含学号或“学生-课业信息”
+    # 3. 校验是否真的登录成功：登录后页面里包含学号或"学生-课业信息"
     if "index1.asp" not in r.url and "学生-课业信息" not in r.text and user not in r.text:
-        # 尝试拿一个错误提示
+        # 尝试拿一个错误提示（服务端一般用 alert 返回一句话）
         m = re.search(r"alert\(['\"]([^'\"]+)", r.text) or re.search(
             r"<font[^>]*color=red[^>]*>([^<]+)</font>", r.text
         )
         msg = m.group(1) if m else "登录失败，可能是学号/密码错误"
+
+        # 分类：策略拦截（扫码/统一身份认证）vs 凭据错误，二者处置完全不同。
+        if any(k in msg for k in _LOGIN_POLICY_KEYWORDS):
+            raise SicauLoginPolicyError(
+                f"登录被教务系统策略拦截：{msg}\n"
+                f"该账号不允许密码直投，请用 fetch_sicau_timetable_browser.py "
+                f"（Playwright 无头浏览器走扫码/统一身份认证）登录。"
+            )
+        if any(k in msg for k in _LOGIN_BAD_CRED_KEYWORDS):
+            raise SicauBadCredentialError(f"学号或密码错误：{msg}")
         raise RuntimeError(f"登录失败：{msg}")
 
 
@@ -146,14 +201,15 @@ def _decode_sicau_bytes(content: bytes) -> str:
     return content.decode(encoding, errors="replace")
 
 
-def fetch_timetable_html(session: requests.Session, semester: str) -> str:
+def fetch_timetable_html(session: requests.Session, semester: str,
+                         timeout: int = DEFAULT_TIMEOUT) -> str:
     """登录后跳到指定学期的选课情况(课表)页面，返回 HTML 字符串"""
     # 中转页：切换学期
     r = session.get(
         SEMESTER_PAGE,
         params={"title_id1": "9", "xueqi": semester},
         headers=HEADERS,
-        timeout=15,
+        timeout=timeout,
     )
     r.raise_for_status()
     # 不用 r.text，自己按 GBK 解码
@@ -164,7 +220,7 @@ def fetch_timetable_html(session: requests.Session, semester: str) -> str:
         TIMETABLE_PAGE,
         params={"title_id1": "4"},
         headers=HEADERS,
-        timeout=15,
+        timeout=timeout,
     )
     r.raise_for_status()
     return _decode_sicau_bytes(r.content)
@@ -476,23 +532,32 @@ def main() -> int:
     p = argparse.ArgumentParser(description="SICAU 教务系统课表抓取 → DSL")
     p.add_argument("--user", required=True, help="学号/工号")
     p.add_argument("--password", required=True, help="密码")
-    p.add_argument("--semester", default=DEFAULT_SEMESTER, help="学期，如 2025-2026-2")
+    p.add_argument("--semester", default=DEFAULT_SEMESTER, help="学期，如 2026-2027-1")
     p.add_argument("--output", "-o", default="timetable.dsl", help="DSL 输出文件路径")
     p.add_argument("--json-output", default=None, help="可选，结构化 JSON 输出路径")
     p.add_argument("--debug-html", default=None,
                    help="解析失败时保存原始 HTML 到该路径，便于排查")
     p.add_argument("--include-online", action="store_true",
                    help="保留线上课（默认过滤掉：教室为空的 Mooc/在线学习等）")
+    p.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT,
+                   help=f"单次 HTTP 请求超时秒数（默认 {DEFAULT_TIMEOUT}；校外公网实测登录页需 20-50s）")
     args = p.parse_args()
 
     session = requests.Session()
 
     print(f"[1/4] 登录 SICAU 教务系统 ... user={args.user}")
-    login(session, args.user, args.password)
+    try:
+        login(session, args.user, args.password, timeout=args.timeout)
+    except SicauLoginPolicyError as e:
+        print(f"\n[策略拦截] {e}", file=sys.stderr)
+        return 2
+    except SicauBadCredentialError as e:
+        print(f"\n[凭据错误] {e}", file=sys.stderr)
+        return 3
     print("      登录成功 ✓")
 
     print(f"[2/4] 切到学期 {args.semester} 并拉取课表 HTML ...")
-    html = fetch_timetable_html(session, args.semester)
+    html = fetch_timetable_html(session, args.semester, timeout=args.timeout)
     print(f"      HTML 大小 {len(html)} 字节")
 
     print("[3/4] 解析课表 ...")
