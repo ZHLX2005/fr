@@ -300,7 +300,8 @@ class SicauSsoClient {
     final decoded = jsonDecode(text);
     if (decoded is Map<String, dynamic>) return decoded;
     if (decoded is Map) return decoded.cast<String, dynamic>();
-    throw const FormatException('响应不是 JSON 对象');
+    // fr #184：带上 HTTP 状态码，上层报错才能定位真实原因（网关 502/HTML 等）。
+    throw FormatException('HTTP ${resp.statusCode}：响应不是 JSON 对象');
   }
 
   void close() => _client.close();

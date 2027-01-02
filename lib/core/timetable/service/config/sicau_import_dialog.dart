@@ -288,6 +288,27 @@ class _SicauImportDialogState extends ConsumerState<SicauImportDialog> {
     }
   }
 
+  /// 解析后端错误 body 里的可读信息摘要（fr #184）。
+  ///
+  /// 只认 JSON 对象里常见字段的字符串值（detail/message/msg/error），
+  /// 取第一个非空；body 非 JSON 或无字段时返回 null（上层保持原文案）。
+  /// 绝不编造内容，也不透传含凭据形状的字段。
+  static String? _backendMessage(String body) {
+    if (body.trim().isEmpty) return null;
+    try {
+      final obj = jsonDecode(body);
+      if (obj is Map) {
+        for (final key in ['detail', 'message', 'msg', 'error']) {
+          final v = obj[key];
+          if (v is String && v.trim().isNotEmpty) return v.trim();
+        }
+      }
+    } on FormatException {
+      return null;
+    }
+    return null;
+  }
+
   /// 解析 DSL、按格落库并关闭对话框（两条路径共用）。
   Future<void> _applyDslAndPop(String dsl) async {
     if (dsl.isEmpty) {
@@ -383,9 +404,21 @@ class _SicauImportDialogState extends ConsumerState<SicauImportDialog> {
           setState(() => _error = '验证码挑战响应解析失败');
         }
       } else if (response.statusCode == 401) {
-        setState(() => _error = '学号或密码错误');
+        // fr #184：改前无条件硬编码「学号或密码错误」，把后端真实 detail
+        // （#182 实测：登录失败：用户不存在或未激活）盖掉。后端 body 是
+        // JSON 时如实转述状态码 + 信息摘要；body 非 JSON 时保持 #180 原文案。
+        final detail = _backendMessage(response.body);
+        setState(() {
+          _error = detail == null
+              ? '学号或密码错误'
+              : '学号或密码错误（后端 HTTP 401：$detail）';
+        });
       } else {
-        setState(() => _error = '导入失败 (HTTP ${response.statusCode})');
+        final detail = _backendMessage(response.body);
+        setState(() {
+          _error = '导入失败 (HTTP ${response.statusCode})'
+              '${detail == null ? '' : '：$detail'}';
+        });
       }
     } catch (e) {
       setState(() => _error = '网络错误: $e');
@@ -657,19 +690,25 @@ class _SicauImportDialogState extends ConsumerState<SicauImportDialog> {
                             ],
                             if (_error != null) ...[
                               const SizedBox(height: 12),
+                              // fr #184：改前背景与文字同为 colorScheme.error
+                              // （红底红字，对比度 1:1 物理不可读）。改用既有
+                              // errorContainer + onErrorContainer token 组合
+                              // （与 realtime_call_page 报错条同款），文字完整换行。
                               Container(
+                                key: const Key('sicau-import-error-box'),
                                 padding: const EdgeInsets.all(10),
                                 decoration: BoxDecoration(
-                                  color: Theme.of(context).colorScheme.error,
+                                  color: theme.colorScheme.errorContainer,
                                   borderRadius: BorderRadius.circular(8),
                                   border: Border.all(
-                                    color: Theme.of(context).colorScheme.error,
+                                    color: theme.colorScheme.error,
                                   ),
                                 ),
                                 child: Text(
                                   _error!,
+                                  key: const Key('sicau-import-error-text'),
                                   style: TextStyle(
-                                    color: Theme.of(context).colorScheme.error,
+                                    color: theme.colorScheme.onErrorContainer,
                                     fontSize: 12,
                                   ),
                                 ),
