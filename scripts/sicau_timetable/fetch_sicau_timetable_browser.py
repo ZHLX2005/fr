@@ -320,6 +320,35 @@ def cookies_to_session(cookies: List[Dict[str, Any]], session) -> None:
             continue
 
 
+# ----------------------------- 纯函数：机器可读交接 -----------------------------
+
+def captcha_handoff_json(png: bytes, captcha_id: Optional[str],
+                         png_path: str, source: str) -> Dict[str, Any]:
+    """组装「验证码交接」的机器可读 JSON（fr #181 --emit-captcha-json）。
+
+    上层（App 桌面端 / nx-kv 面板 / 任意脚本）读这个 JSON 就能把验证码图渲染给
+    用户，再把用户输入的验证码经 --captcha / --captcha-stdin 喂回同一进程。
+
+    字段与 App 侧后端 428 契约同名（captcha_image_base64 / captcha_id），
+    DOM 路径拿不到 id 时 captcha_id 为 None（页面内由站点 JS 自行管理）。
+    不含任何凭据。
+    """
+    return {
+        "captcha_image_base64": base64.b64encode(png).decode("ascii"),
+        "captcha_id": captcha_id,
+        "captcha_png_path": os.path.abspath(png_path),
+        "captcha_bytes": len(png),
+        "captcha_source": source,
+    }
+
+
+def write_captcha_json(path: str, payload: Dict[str, Any]) -> None:
+    """把交接 JSON 写到 path（目录不存在则创建）；失败抛 OSError 交给主流程分型。"""
+    os.makedirs(os.path.dirname(os.path.abspath(path)) or ".", exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(payload, f, ensure_ascii=False, indent=2)
+
+
 # ----------------------------- 浏览器流程 -----------------------------
 
 def _js_collect_candidates() -> str:
@@ -428,14 +457,15 @@ class BrowserSession:
         page.wait_for_timeout(3000)
 
     # -- 取验证码图片 --
-    def capture_captcha(self, network_payloads: List[Dict[str, Any]]) -> Tuple[bytes, str, List[str]]:
+    def capture_captcha(self, network_payloads: List[Dict[str, Any]]
+                        ) -> Tuple[bytes, str, List[str], Optional[str]]:
         """取图形验证码图片。
 
         优先 DOM（<img> 的 data URI），DOM 不通则退回网络拦截（/api/v1/captcha 的
         加密响应，解密后拿 data URI）。两条路都不通则抛 RuntimeError。
 
         Returns:
-            (png 字节, 来源说明, 候选图说明行)
+            (png 字节, 来源说明, 候选图说明行, 验证码 id 或 None)
         """
         info = self.page.evaluate(_js_collect_candidates())
         candidates = info.get("candidates") or []
@@ -450,12 +480,16 @@ class BrowserSession:
                 note_lines.append(f"  => 选中：DOM <img> data URI，原始尺寸 "
                                   f"{chosen.get('nat_w')}x{chosen.get('nat_h')}，"
                                   f"判定依据 {chosen.get('_why')}")
-                return png, "dom-img-data-uri", note_lines
+                # DOM 命中时仍尝试从拦截到的 /api/v1/captcha 响应里拿外层 id，
+                # 供机器可读交接（站点 JS 用它做登录 uuid）。
+                net_id = next((str(p.get("id")) for p in reversed(network_payloads)
+                              if p.get("id")), None)
+                return png, "dom-img-data-uri", note_lines, net_id
             note_lines.append("  => DOM 候选的 src 不是 data URI，尝试网络拦截兜底")
 
         for payload in reversed(network_payloads):
             try:
-                png, _captcha_id = decrypt_captcha_payload(payload)
+                png, cap_id = decrypt_captcha_payload(payload)
             except Exception as exc:
                 note_lines.append(f"  => 网络响应解密失败：{exc}")
                 continue
@@ -463,7 +497,7 @@ class BrowserSession:
                 f"  => 选中：网络响应 {CAPTCHA_API}（AES-CBC 解密），"
                 f"{len(png)} 字节"
             )
-            return png, "network-api-decrypted", note_lines
+            return png, "network-api-decrypted", note_lines, (cap_id or None)
 
         raise RuntimeError(
             "未能取得图形验证码图片：DOM 里没有符合尺寸/宽高比判据的图，"
@@ -527,6 +561,12 @@ def _build_parser() -> argparse.ArgumentParser:
                    help="验证码图片输出目录（默认与 --output 同目录）")
     p.add_argument("--captcha-base64", action="store_true",
                    help="额外把验证码图片的 base64 打到 stdout（便于上层/ App 传输）")
+    p.add_argument("--emit-captcha-json", default=None, metavar="PATH",
+                   help="机器可读交接（fr #181）：取到验证码后把 "
+                        "{captcha_image_base64, captcha_id, captcha_png_path, "
+                        "captcha_bytes, captcha_source} 写到该 JSON 文件；"
+                        "上层渲染图片收用户输入后，用 --captcha / --captcha-stdin "
+                        "重新调用本脚本完成登录")
     p.add_argument("--headful", action="store_true", help="显示浏览器窗口（默认无头）")
     p.add_argument("--keep-open", action="store_true", help="结束后不关闭浏览器（调试用）")
     p.add_argument("--log", default=None, help="可选，把本次运行的证据日志写到这个文件")
@@ -635,7 +675,7 @@ def main() -> int:
             print(f"      已到达 {page.url}")
 
             print("[2/5] 定位图形验证码图片 ...")
-            png, source, note_lines = session.capture_captcha(captcha_payloads)
+            png, source, note_lines, captcha_id = session.capture_captcha(captcha_payloads)
             for line in note_lines:
                 print(line)
             captcha_path = captcha_filename(captcha_out_dir)
@@ -645,6 +685,15 @@ def main() -> int:
             print(f"      绝对路径：{captcha_path}")
             if args.captcha_base64:
                 print(f"CAPTCHA_BASE64:{base64.b64encode(png).decode('ascii')}")
+            if args.emit_captcha_json:
+                handoff = captcha_handoff_json(png, captcha_id, captcha_path, source)
+                try:
+                    write_captcha_json(args.emit_captcha_json, handoff)
+                    print(f"      交接 JSON 已写入 "
+                          f"{os.path.abspath(args.emit_captcha_json)}")
+                except OSError as exc:
+                    print(f"[失败] 交接 JSON 写入失败：{exc}", file=sys.stderr)
+                    return EXIT_RUNTIME
 
             print("[3/5] 请打开该图片查看验证码并输入 ...")
             captcha = _read_captcha(args)
@@ -653,6 +702,7 @@ def main() -> int:
                       file=sys.stderr)
                 evidence.update({
                     "captcha_path": captcha_path, "captcha_source": source,
+                    "captcha_id": captcha_id,
                     "captcha_bytes": len(png), "captcha_notes": note_lines,
                 })
                 _write_log(args.log, evidence)
@@ -670,6 +720,7 @@ def main() -> int:
             message = api_msg or toast
             evidence.update({
                 "captcha_path": captcha_path, "captcha_source": source,
+                "captcha_id": captcha_id,
                 "captcha_bytes": len(png), "captcha_notes": note_lines,
                 "api_code": api_code, "api_msg": api_msg, "toast": toast,
                 "page_url_after_submit": page.url,

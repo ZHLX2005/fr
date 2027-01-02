@@ -7,6 +7,14 @@
 
 ---
 
+## 2027-01-02
+
+### 课程表（timetable）
+
+- **feat** **SICAU 导入新增「教务直连取验证码」路径，App 内可见真实验证码图（任务 #181）**：承接 #180 反馈「更新后没有在 sicau 导入那里看到验证码图片」。实测根因：仓库外后端 `47.110.80.47:81/api/sicau/timetable` 已可达（CONNECT 0.15s），坏凭据 6 次探测（12.01s / 13.87s / 14.20s / 18.64s / 19.54s / 26.50s）返回 **HTTP 401**（detail=登录失败：用户不存在或未激活），既无验证码接口、也静默忽略 `captcha_id/captcha_code` 字段、**从不返回 428** —— 而 #180 的验证码面板只在 428 分支赋值，因此永远不出现。另实测 App 仅发 Android APK（CI 无桌面构建），本机 Playwright 脚本（#180 交付）在手机上不可能被 App 调用。新增 `lib/core/timetable/service/config/sicau_sso.dart`：纯 Dart 直连统一身份认证站（`crypto`+`cryptography`，零新增依赖，Android 可跑）——`GET auth.sicau.edu.cn/api/v1/captcha?appid=…`（无状态、不需要 cookie）→ 按站点同法解密（key = MD5(requestId+":sicau-cas")，AES-128-CBC、IV=密文前 16 字节、去 PKCS7 得 data URI；已用真实响应与 Python 参考实现对拍字节全等）→ 渲染真实 240×80 验证码图；用户输入后 `POST /api/v1/cas/login`（body 明文 number/password/appid/uuid/code，实测抓站点真实请求确认），失败文案分型口径与脚本一致。对话框新增「教务直连取验证码」按钮 + 验证码来源标注 + 换图按钮，#180 的后端 428 分支原样保留（后端哪天按契约配合仍可用）。登录成功后的课表 DSL 回流注入 `SicauDslFetcher`：纯 Dart 在 Android 端拿不动教务课表页（GBK 编码无内置编解码 + jiaowu 证书过期实测 ERR_CERT_DATE_INVALID），默认实现如实给出「登录已通过，课表数据需在桌面端/后端回流」提示；桌面端可配 #180 脚本新增的 `--emit-captcha-json` 机器可读交接（输出 captcha_image_base64/captcha_id/captcha_png_path 供上层渲染回收）。验证：`flutter test test/core/timetable/` 89 全过（新增 sicau_sso_test 15 + 本地直连对话框测试 4，含真实 240×80 验证码 PNG 的解码断言）；`pytest scripts/sicau_timetable/` 81 全过（交接纯函数 5 例）；全量 flutter test 失败集与 #180 基线逐条一致（25 条，无新增）；真机交接实测：无头 Chrome 取到 1844 字节真实验证码并写交接 JSON，stdin 回喂假验证码 → 服务端「验证码错误」→ exit 4 分型正确。
+
+---
+
 ## 2026-12-31
 
 ### Lab（lab）

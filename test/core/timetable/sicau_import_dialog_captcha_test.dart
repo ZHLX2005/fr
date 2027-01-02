@@ -43,6 +43,13 @@ class FakeBackend {
 }
 
 Future<void> _pumpDialog(WidgetTester tester, SicauTimetablePoster poster) async {
+  // fr #181：对话框内容变高（新增「教务直连取验证码」按钮 + 来源行），
+  // 默认 800x600 测试窗口会把主按钮挤出滚动视口导致点不到；本 App 是手机应用，
+  // 用竖屏手机尺寸（宽 420 逻辑像素）。断言逻辑全部保持不变。
+  tester.view.physicalSize = const Size(420, 1400);
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
   await tester.pumpWidget(
     ProviderScope(
       child: MaterialApp(

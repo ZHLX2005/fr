@@ -21,6 +21,7 @@ import hashlib
 import json
 import os
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -310,6 +311,65 @@ class TestConstants(unittest.TestCase):
 
     def test_sso_host(self):
         self.assertIn("auth.sicau.edu.cn", br.SSO_PAGE)
+
+
+class TestCaptchaHandoffJson(unittest.TestCase):
+    """fr #181 机器可读交接：上层（App/面板）凭 JSON 渲染验证码并回收用户输入。"""
+
+    def test_fields_and_base64_roundtrip(self):
+        png = b"\x89PNG\r\n\x1a\n" + bytes(range(48))
+        payload = br.captcha_handoff_json(png, "cap-id-9", "out/cap.png", "dom-img-data-uri")
+        self.assertEqual(payload["captcha_id"], "cap-id-9")
+        self.assertEqual(payload["captcha_source"], "dom-img-data-uri")
+        self.assertEqual(payload["captcha_bytes"], len(png))
+        self.assertTrue(os.path.isabs(payload["captcha_png_path"]))
+        self.assertEqual(base64.b64decode(payload["captcha_image_base64"]), png)
+        # 交接 JSON 不含任何凭据字段
+        for banned in ("password", "user", "number", "pwd"):
+            self.assertNotIn(banned, payload)
+
+    def test_dom_path_id_may_be_none(self):
+        payload = br.captcha_handoff_json(b"IMG", None, "cap.png", "dom-img-data-uri")
+        self.assertIsNone(payload["captcha_id"])
+        # JSON 可序列化（App 侧 jsonDecode 要求）
+        json.dumps(payload, ensure_ascii=False)
+
+    def test_write_captcha_json_creates_dirs(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = os.path.join(td, "nested", "deep", "handoff.json")
+            br.write_captcha_json(path, {"captcha_id": "x"})
+            with open(path, encoding="utf-8") as f:
+                self.assertEqual(json.load(f)["captcha_id"], "x")
+
+    def test_capture_returns_id_from_network_payload(self):
+        """DOM 命中时，若拦截到过 /api/v1/captcha，交接要带上其外层 id。"""
+        png = b"\x89PNG\r\n\x1a\nfake"
+        data_uri = "data:image/png;base64," + base64.b64encode(png).decode()
+        page = mock.Mock()
+        page.evaluate.return_value = {
+            "candidates": [_img(src=data_uri, nat_w=240, nat_h=80, idx=0)],
+            "captcha_input": None,
+        }
+        page.locator.return_value.nth.return_value.get_attribute.return_value = data_uri
+        session = br.BrowserSession(page, mock.Mock(), [], [])
+        out, source, notes, cap_id = session.capture_captcha(
+            [{"code": 200, "id": "net-id-7", "requestId": "r", "data": "x"}])
+        self.assertEqual(source, "dom-img-data-uri")
+        self.assertEqual(out, png)
+        self.assertEqual(cap_id, "net-id-7")
+
+    def test_capture_dom_only_no_payload_id_none(self):
+        png = b"\x89PNG\r\n\x1a\nfake"
+        data_uri = "data:image/png;base64," + base64.b64encode(png).decode()
+        page = mock.Mock()
+        page.evaluate.return_value = {
+            "candidates": [_img(src=data_uri, nat_w=240, nat_h=80, idx=0)],
+            "captcha_input": None,
+        }
+        page.locator.return_value.nth.return_value.get_attribute.return_value = data_uri
+        session = br.BrowserSession(page, mock.Mock(), [], [])
+        _, _, _, cap_id = session.capture_captcha([])
+        self.assertIsNone(cap_id)
 
 
 if __name__ == "__main__":
